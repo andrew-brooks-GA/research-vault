@@ -84,16 +84,15 @@ test('fresh Codex review declares exact evidence and preserves policy, without w
   assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
 });
 
-test('Codex refuses repository evidence before starting a review', t => {
+test('Codex refuses a missing repository evidence file before starting a review', t => {
   const options = setup(t);
   writeFileSync(options.draft, '# Claim\n\n<!-- evidence-file: source facts.md -->\n');
-  writeFileSync(join(options.root, 'facts.md'), 'Repository facts.\n');
   const before = vaultSnapshot(options.root);
   let started = false;
   assert.throws(() => runCodexReview(teachGate, options, { spawn: () => {
     started = true;
     return response('');
-  } }), { message: "this draft names files of its repository; add --parts '<new folder>'" });
+  } }), { message: 'evidence-file: facts.md: does not exist' });
   assert.equal(started, false);
   assert.deepEqual(vaultSnapshot(options.root), before);
 });

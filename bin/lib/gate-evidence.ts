@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { checkIndexedCitations, citationIndex, extractCitations } from './citations.ts';
 import { checkCodeLinks, codeRowsWithUnits, codeUnits, extractCodeLinks, worstStatus } from './codelinks.ts';
 import { assertInsideVault, compareContainment } from './containment.ts';
+import { evidenceFileEntry } from './evidence-files.ts';
 import { excerptProblemFrom } from './excerpt.ts';
 import { sha256Tagged } from './hash.ts';
 import { contentHash } from './gate-format.ts';
@@ -106,6 +107,7 @@ function evidenceSelection(text: string, cut: GateCut, all: readonly Citation[])
   return { select, all };
 }
 
+type RepositoryEntry = { id: string; type: string; text: string };
 type VaultView = ReturnType<typeof readVault>;
 export type VaultViews = Map<string, VaultReplayView>;
 type VaultReplayView = { evidence?: VaultView; readableEvidence?: VaultView | null; paths?: string[]; pins?: ReturnType<typeof pinEvidencePrints> };
@@ -266,7 +268,7 @@ function evidenceRange({ unit, start, end, row }: GateRange): UnitRange {
 
 export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCode }: {
   pluginRoot: string;
-  draftCut: (content: string | Buffer, page: string) => GateCut;
+  draftCut: (content: string | Buffer, page: string, language?: null, vaultPath?: string) => GateCut;
   isCode: (repoRoot: string, filePath: string) => boolean;
   decisionForCode: (page: string, bytes: Buffer, code: CodeContext, vaultPath: string) => CodeApproval;
 }) {
@@ -284,6 +286,8 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     const resolver = (current: VaultView) => resolved ??= resolveEvidence(selection, current.list);
     const read = (id: string) => view()?.files.get(id);
     const prints = new Map<string, string | null>();
+    let repository: RepositoryEntry[] | undefined;
+    const repositoryEntries = () => repository ??= (cut.evidenceFiles?.files ?? []).map(file => ({ id: file.id, type: file.type, text: evidenceFileEntry(file) }));
     const readable = (charge?: ChargeReplay) => {
       if (vaultPath === undefined) return undefined;
       if (vault.evidence) return vault.evidence;
@@ -357,7 +361,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       },
       render: options => {
         const current = view();
-        return current ? renderEvidenceList(text, cut, current, resolver(current), links, code, options) : { entries: [], uncovered: [] };
+        return current ? renderEvidenceList(text, cut, current, resolver(current), links, code, options, repositoryEntries()) : { entries: [], uncovered: [] };
       },
       citationRows: schema => {
         const current = view();
@@ -384,7 +388,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
         }
         return prints.get(id) ?? null;
       },
-      text: id => read(id)?.raw,
+      text: id => repositoryEntries().find(entry => entry.id === id)?.text ?? read(id)?.raw,
       isExcerpt: id => Boolean(read(id)?.data.excerpt_of),
       printPin: (id, charge) => {
         const entry = view(charge)?.files.get(id);
@@ -402,6 +406,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     text: string, cut: GateCut, view: VaultView, resolved: ReturnType<typeof resolveEvidence>,
     links: ReturnType<typeof extractCodeLinks> | null, code: CodeContext | null | undefined,
     { extra = [], changed = null, decision, includeCodeAgeExemptions }: RoundEvidenceOptions,
+    repositoryEntries: readonly RepositoryEntry[] = [],
   ): Evidence {
     const { manifest, schema, day, stale } = view;
     const selected = code ? [] : resolved.units(changed);
@@ -422,8 +427,11 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
         ...(entry.excerpt_of && { excerptOf: entry.excerpt_of }),
       };
     });
+    for (const { id, type, text } of repositoryEntries) {
+      entries.push({ id, type, status: 'active', stale: false, noBody: false, bytes: Buffer.byteLength(text) });
+    }
     const wholeFileUnits = cut?.ranges.length ? selected.filter(unit => unit.basis === 'whole-draft').map(unit => unit.unit) : [];
-    const uncitedUnits = selected.filter(unit => unit.basis === 'none').map(unit => unit.unit);
+    const uncitedUnits = repositoryEntries.length ? [] : selected.filter(unit => unit.basis === 'none').map(unit => unit.unit);
     const out: Evidence = { entries, uncovered, ...(wholeFileUnits.length && { wholeFileUnits }), ...(uncitedUnits.length && { uncitedUnits }) };
     if (code && links) {
       if (!decision) throw new Error('evidenceFor: expected a code decision');
@@ -461,7 +469,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     if (compareContainment(vaultPath, draftPath, undefined, null)) assertInsideVault(vaultPath, draftPath);
     const bytes = content ?? readFileSync(draftPath);
     const text = bytes.toString('utf8');
-    const cut = code ? { units: [], ranges: [] } : draftCut(text, draftPath);
+    const cut = code ? { units: [], ranges: [] } : draftCut(text, draftPath, null, vaultPath);
     const evidence = unitEvidence(text, cut, vaultPath, now, code);
     return evidence.render({ ...round, decision: decision ?? (code ? decisionForCode(resolve(draftPath), bytes, code, vaultPath) : undefined) });
   }
@@ -474,7 +482,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       const abs = resolve(repoRoot, filePath);
       if (isCode(repoRoot, abs)) return 0;
       const text = (content ?? readFileSync(abs)).toString('utf8');
-      const cut = draftCut(text, abs);
+      const cut = draftCut(text, abs, null, vaultPath);
       const all = extractCitations(text);
       const list = views?.get(vaultPath)?.evidence?.list ?? (cache.list ??= evidenceList(buildManifest(vaultPath, now), loadSchema(pluginRoot), isoDay(now)));
       const resolved = resolveEvidence(evidenceSelection(text, cut, all), list);

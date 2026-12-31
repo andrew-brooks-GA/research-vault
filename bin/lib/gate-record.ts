@@ -9,7 +9,7 @@ import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
 import { atxHeading } from './gate-markdown.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
-import { checkQuotes, claimsTable, claimTotals, readReply, readReplyFile, REPLY_MAX_BYTES } from './gate-reply.ts';
+import { checkQuotes, claimsTable, claimTotals, readReply, readReplyFile, replyRoundCode, REPLY_MAX_BYTES } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
 import { findingLine } from './gate-state.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
@@ -345,6 +345,15 @@ function partFiles(folder: string) {
   }).sort((left, right) => left.number - right.number);
 }
 
+// A review of every unit has other codes than one of the changed units. The first reply shows which it is.
+function roundOfFolder(prepared: Prepared, folder: string, current: PlannedRound, plan: () => PlannedRound): PlannedRound {
+  let code;
+  try { code = replyRoundCode(readReplyFile(join(folder, partReplyName(1)), REPLY_MAX_BYTES).toString('utf8')); }
+  catch { return current; }
+  const whole = plan();
+  return code === cutParts(prepared, whole)[0]?.round.reply.code ? whole : current;
+}
+
 function summarizeUnusableParts(unusable: readonly string[]): string {
   let details = '';
   let summary = `${unusable.length} more to replace`;
@@ -484,7 +493,10 @@ export function createGateRecorder(gate: Gate) {
       const final = request.final || unusableParts.length
         ? planRound(prepared, { attempt, changed: true, final: true, extra: request.extra }) : undefined;
       const waiting = unusableParts.findLast(({ row }) => pendingParts(row, current, final));
-      const submission = request.final && final ? final : current;
+      const submission = request.final && final ? final
+        : request.replies && prepared.review.cut.evidenceFiles
+          ? roundOfFolder(prepared, request.replies, current, () => planRound(prepared, { attempt, extra: request.extra }))
+          : current;
       if (waiting && (request.reply || request.replies) && (!request.replies || waiting.row.round !== submission.reviewHash)) {
         const flag = waiting.row.round === final?.reviewHash ? ' --final' : '';
         result = refusal(prepared, `this round has part replies; use --replies${flag} to submit the corrected files`);

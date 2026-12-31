@@ -1,9 +1,8 @@
 // Claims-gate CLI: derive a draft's evidence list, record a reviewer verdict keyed to the
 // draft's content hash, and report whether the current content carries a passing verdict.
 import { resolve, dirname, join, relative } from 'node:path';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { evidenceFileProblems } from '../lib/evidence-files.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
@@ -17,6 +16,7 @@ import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts
 import { draftHistory, listLedgers } from '../lib/gate-history.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
+import { evidenceFileProblems, REVIEW_COPY, writeReviewCopy } from '../lib/evidence-files.ts';
 import { CORRECT_PART_REPLIES, gateInvocation, nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
@@ -39,6 +39,7 @@ type StagedGate = ReturnType<typeof teachGate.stagedGates>[number];
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GATE_HASH_DISPLAY_HEX_DIGITS = 12;
 const SHA256_HEX = /^[0-9a-f]{64}$/i;
+const PRIVATE_FOLDER = 0o700;
 const REPORT_MAX_MIB = 16;
 const REPORT_MAX_BYTES = REPORT_MAX_MIB * MIB;
 // Keep packet refusal messages readable at their usual lengths.
@@ -129,7 +130,7 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
       const parts = textFlag(args, 'parts');
       if (args.final && !args.changed) return usage;
       if (args.bare && (!args.changed || args.json || 'parts' in args || 'packet' in args)) return usage;
-      if ('parts' in args && (!parts || !args.changed || 'packet' in args || verdict !== undefined)) return usage;
+      if ('parts' in args && (!parts || 'packet' in args || verdict !== undefined)) return usage;
       return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), final: Boolean(args.final), json: Boolean(args.json), packet, ...(args.bare && { bare: true }), ...(parts && { parts }) };
     }
     case 'next':
@@ -205,7 +206,7 @@ function packetRefusal(error: unknown): GateResult {
   return refusal(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}`);
 }
 
-function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, vaultPath }: DraftContext,
+function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repoRoot, vaultPath }: DraftContext,
   prepared: ReturnType<typeof prepareRound>, round: ReturnType<typeof planRound>,
 ): GateResult {
   const fail = (message: string) => refusal(`gate: --parts: ${message}`);
@@ -215,6 +216,9 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, vaul
   if (mayBeInside(vaultPath, folder)) return fail('the directory must be outside the vault');
   const parts = cutParts(prepared, round);
   if (!parts.length) return fail('no unit to review');
+  const files = prepared.review.cut.evidenceFiles?.files ?? [];
+  if (files.length && mayBeInside(repoRoot, folder)) return fail('the directory must be outside the repository, since it holds a copy of its files');
+  const reviewVault = files.length ? join(folder, REVIEW_COPY) : vaultPath;
   const { reviewHash, extra } = round;
   const kept = [...round.kept.keys()];
   const size = evidenceSize(round.evidence, round.asked);
@@ -223,19 +227,21 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, vaul
   if (extra.some(id => screenText(id, Infinity) !== id)) return fail('use evidence ids that print as written');
   const prompts = parts.map(({ number, size, round }) => ({
     path: join(folder, partPromptName(number)),
-    text: `Draft: ${absoluteFile}\nVault: ${vaultPath}\nEvidence (read ONLY these vault entries):\n` +
+    text: `Draft: ${absoluteFile}\nVault: ${reviewVault}\nEvidence (read ONLY these vault entries):\n` +
       renderRound(prepared.review.snapshot.file, round),
     number, units: round.asked, entries: size.entries, bytes: size.bytes,
   }));
-  try { mkdirSync(folder); }
+  try { mkdirSync(folder, files.length ? { mode: PRIVATE_FOLDER } : undefined); }
   catch (error) { return fail(errorCode(error) === 'EEXIST' ? 'the directory already exists' : screenText(error instanceof Error ? error.message : error, ERROR_DISPLAY_MAX)); }
   try {
+    if (files.length) writeReviewCopy(vaultPath, reviewVault, files);
     for (const { path, text } of prompts) {
       if (mayBeInside(vaultPath, path) || !lstatSync(folder).isDirectory()) throw new Error('the prompt directory changed');
       writeFileSync(path, text, { flag: 'wx' });
     }
   }
   catch (error) {
+    if (files.length) rmSync(folder, { recursive: true, force: true });
     return fail(`writing prompts in ${folder} failed: ${screenText(error instanceof Error ? error.message : error, ERROR_DISPLAY_MAX)}`);
   }
   const summary = prompts.map(({ text: _text, ...part }) => part);
@@ -263,11 +269,11 @@ function evidencePolicy(
   const { cwd, absoluteFile, repoRoot, vaultPath, now } = context;
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
   if (prepared.review.replayLimited) return refusal(`gate: ${REPLAY_LIMIT_REASON}; run gate next for the draft`);
+  const named = prepared.review.cut.evidenceFiles;
+  if (parts && !changed && !named) return refusal(USAGE, EXIT_ERROR);
   const problems = evidenceFileProblems(prepared.review, extra);
   if (problems.length) return refusal(problems.map(problem => `gate: ${problem}`).join('\n'));
-  if (prepared.review.cut.evidenceFiles) {
-    return refusal("gate: this draft names files of its repository; add --parts '<new folder>'");
-  }
+  if (named && !parts) return refusal("gate: this draft names files of its repository; add --parts '<new folder>'");
   const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
   if (round.finalProblem) return refusal(`gate: ${round.finalProblem}`);
   if (parts) return partsPolicy(parts, json, context, prepared, round);
@@ -320,6 +326,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
     const pending = reduced.units.get(unit);
     return pending ? [{ unit, needs: pending.needs, failedRounds: pending.failedRounds, findings: pending.findings }] : [];
   });
+  const named = prepared.review.cut.evidenceFiles;
   let merit = null;
   let review;
   let replies;
@@ -333,7 +340,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
     const round = planRound(prepared, { attempt, changed: true, extra });
     const last = rows.at(-1);
     const final = !reduced.final && deciding ? planRound(prepared, { attempt, changed: true, final: true, extra }) : undefined;
-    if (markdown && final && !final.finalProblem && evidenceSize(final.evidence, final.asked).bytes > LARGE_EVIDENCE_BYTES) {
+    if (markdown && final && !final.finalProblem && (named || evidenceSize(final.evidence, final.asked).bytes > LARGE_EVIDENCE_BYTES)) {
       finalOptions += " --parts '<new folder>'";
     }
     const waiting = last && pendingParts(last, round, final);
@@ -348,7 +355,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
     if (mayDecide && (deciding || toReview.length)) {
       merit = { reviewHash: round.reviewHash, command: invocation('record', `MERIT '<heading>' --expect ${round.reviewHash}`), unreviewed };
     }
-    if (markdown && evidenceSize(round.evidence, round.asked).bytes > LARGE_EVIDENCE_BYTES) options += " --parts '<new folder>'";
+    if (markdown && (named || evidenceSize(round.evidence, round.asked).bytes > LARGE_EVIDENCE_BYTES)) options += " --parts '<new folder>'";
   }
   return nextAction({
     file, verdict: typeof decision.verdict === 'string' ? decision.verdict : null, final: reduced.final,

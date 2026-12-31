@@ -1,16 +1,22 @@
 // Files of the bound repository that a draft names as evidence. The reviewer reads them as entries of a
 // throwaway copy of the vault. They never enter the vault, and the ledger keeps only hashes that cover them.
-import { basename, dirname, extname, relative, resolve, sep } from 'node:path';
+import { constants, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { evidenceFileDeclarations } from './citations.ts';
 import { compareContainment, isInside, mayBeInside, realLocation } from './containment.ts';
 import type { EvidenceFile, GateCut } from './gate-contract.ts';
+import { ENTRY_FOLDERS, TYPE_FOLDER, walkEntries } from './fsutil.ts';
+import { serializeFrontmatter } from './frontmatter.ts';
 import { contentHash } from './gate-format.ts';
 import { LEDGER_FILENAME } from './gate-ledger.ts';
 import { readReplyFile } from './gate-reply.ts';
 import { findProjectConfigPath, isRelativeInside, loadProjectConfig } from './projectconfig.ts';
 import { isPlainName, screenName } from './screen.ts';
+import { fencedBlock, sourceHeading } from './stored-body.ts';
+import { isoDay } from './time.ts';
 import { errorCode } from './unknowns.ts';
 
+export const REVIEW_COPY = 'review-copy';
 const EVIDENCE_FILE_MAX_BYTES = 1_000_000;
 const NOT_EVIDENCE = new Set(['NOTES.md', 'MISSION.md', 'GATE-LOG.md', LEDGER_FILENAME]);
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -113,4 +119,20 @@ export function withEvidenceFiles(cut: GateCut, text: string, evidenceFiles: Nam
   // A draft without a heading is one section, so that it can be reviewed in parts.
   return { units: units.map(unit => ({ ...unit, earlier: { hashInput: text, section: unit.id, enclosing: [], tables: 0 } })),
     ranges: units.map(({ id }) => ({ unit: id, start: 1, end: text.split(/\r?\n/).length })), markdown: true, evidenceFiles };
+}
+
+// The rules for the entry's type in agents/claims-reviewer.md apply to it. It gives no run data for a log, since the gate knows none.
+export function evidenceFileEntry({ id, type, path, sha256, bytes }: EvidenceFile): string {
+  const title = `Repository file ${path}`;
+  const data = { id, type, title, status: 'active', repository_path: path, content_hash: `sha256:${sha256}`,
+    ...(type === 'source' && { verifications: [{ date: isoDay(new Date()), method: 'refetched-source', result: 'confirmed',
+      notes: 'read from this file of the repository when this copy was made' }] }) };
+  return serializeFrontmatter(data, `${sourceHeading(title)}${type === 'experiment' ? '\n## Result\n\n' : '\n'}${fencedBlock(decoder.decode(bytes))}\n`);
+}
+
+// The reviewer searches the whole vault for contradictions, so the copy holds every entry.
+export function writeReviewCopy(vaultPath: string, folder: string, files: readonly EvidenceFile[]): void {
+  for (const name of ENTRY_FOLDERS) mkdirSync(join(folder, name), { recursive: true });
+  for (const path of walkEntries(vaultPath)) copyFileSync(path, join(folder, relative(vaultPath, path)), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+  for (const file of files) writeFileSync(join(folder, TYPE_FOLDER[file.type], `${file.id}.md`), evidenceFileEntry(file), { flag: 'wx' });
 }

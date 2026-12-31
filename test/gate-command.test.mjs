@@ -114,7 +114,7 @@ test('gate renderer writes indented JSON and diagnostics to their streams and re
 });
 
 const CLI = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
-test('gate evidence refuses repository files before making a parts folder', async t => {
+test('gate evidence refuses a packet for a repository evidence draft without making a folder', async t => {
   const { cwd, vault, draft } = outsideVaultRepo(t);
   writeFileSync(draft, '# Claim\n\n<!-- evidence-file: source facts.md -->\n');
   writeFileSync(join(cwd, 'facts.md'), 'Repository facts.\n');
@@ -125,7 +125,7 @@ test('gate evidence refuses repository files before making a parts folder', asyn
   const out = t.mock.method(process.stdout, 'write', text => { stdout += text; return true; });
   const err = t.mock.method(process.stderr, 'write', text => { stderr += text; return true; });
   let result;
-  try { result = gate.run({ _: ['gate', 'evidence', draft], cwd, vault, changed: true, parts: folder }); }
+  try { result = gate.run({ _: ['gate', 'evidence', draft], cwd, vault, changed: true, packet: folder, run: 'fixture' }); }
   finally { out.mock.restore(); err.mock.restore(); }
   const status = await result;
   assert.deepEqual(vaultSnapshot(parent), before);

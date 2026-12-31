@@ -111,7 +111,8 @@ export function planRound(prepared: ReturnType<typeof prepareRound>, {
   const others = cut.units.filter(unit => !asked.includes(unit.id)).map(unit => unit.id);
   const reply: ReplyRound = {
     code: `r-${reviewHash.slice(0, ROUND_CODE_DIGITS)}`, units,
-    extra: new Set(extra),
+    extra: new Set([...extra, ...(cut.evidenceFiles?.files ?? []).map(({ id }) => id)]),
+    ...(cut.evidenceFiles?.files.length && { repositoryFiles: true }),
     evidence: new Set([...evidence.entries.map(({ id }) => id), ...(evidence.images ?? []).map(({ path }) => path)]),
     ...(cut.markdown ? { markdown: true, ranges: review.evidence.ranges, lineCount: review.content.toString('utf8').split(/\r?\n/).length }
       : { markdown: false, other: new Map(others.map((unit, index) => [`o${index + 1}`, unit])) }),

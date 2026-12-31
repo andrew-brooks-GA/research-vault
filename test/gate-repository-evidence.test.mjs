@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { run } from '../bin/commands/gate.ts';
+import { runCodexReview } from '../bin/lib/codex-review.ts';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { planRound, prepareRound, roundAttempts } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -220,4 +222,314 @@ test('the ledger withholds the claim and fix of a finding from a repository evid
   const { findings } = JSON.parse(saved);
   assert.equal(findings[0].claim, 'words not kept, see the reply; it names line 3, repository-file-1');
   assert.equal(findings[0].fix, '');
+});
+
+function partAnswer(prompt, answers = {}, outside = []) {
+  const round = /^  "round": "(r-[a-f0-9]{12})",$/m.exec(prompt)?.[1];
+  assert.ok(round);
+  const units = [...prompt.matchAll(/^unit (\S+)(?: [^\n]+)? (u\d+) evidence:/gm)].map(([, name, unit]) => ({
+    unit, ...(answers[name] ?? { result: 'no-claims', claims: [] }),
+  }));
+  assert.ok(units.length);
+  return { round, units, outside };
+}
+
+async function makeParts(fixture, folder, flags = {}) {
+  const made = await fixture.command('evidence', { parts: folder, json: true, ...flags });
+  assert.equal(made.status, 0, made.stderr);
+  const { parts } = JSON.parse(made.stdout);
+  assert.equal(parts.length, 1);
+  const prompt = readFileSync(join(folder, 'part-1-prompt.md'), 'utf8');
+  return {
+    prompt,
+    answer: (answers, outside) => writeFileSync(join(folder, 'part-1-reply.md'), JSON.stringify(partAnswer(prompt, answers, outside))),
+    record: () => fixture.command('record', { replies: folder }),
+  };
+}
+
+test('the parts prompt uses a private copy holding every vault entry', async t => {
+  const fixture = setup(t);
+  const folder = join(fixture.parent, 'parts');
+  const { prompt } = await makeParts(fixture, folder, { changed: true });
+  assert.equal(statSync(folder).mode & 0o777, 0o700);
+  const copy = join(folder, 'review-copy');
+  assert.ok(prompt.includes(`\nVault: ${copy}\n`));
+  for (const [path, bytes] of Object.entries(vaultSnapshot(fixture.vault))) {
+    if (bytes !== null) assert.deepEqual(readFileSync(join(copy, path.slice(fixture.vault.length + 1))), bytes);
+  }
+  const entry = readFileSync(join(copy, 'sources', 'repository-file-1.md'), 'utf8');
+  assert.match(entry, /^repository_path: facts\.md$/m);
+  assert.match(entry, /content_hash: .*sha256:[0-9a-f]{64}/);
+  assert.match(entry, /method: refetched-source/);
+  assert.match(entry, /notes: read from this file of the repository when this copy was made/);
+  assert.match(prompt, /repository-file-1 \[source, active\]/);
+  assert.ok(prompt.includes('- Each "repository-file-<n>" entry holds the n-th file that the draft names on an "evidence-file:" line. Such a line only cites the file and makes no claim of its own.'));
+});
+
+test('backticks in a repository experiment stay inside its Result fence', async t => {
+  const fixture = setup(t, draftText(evidenceLine.replace('source', 'experiment')));
+  const folder = join(fixture.parent, 'parts');
+  writeFileSync(fixture.file, '````\nThe fixture switch is on.\n````\n');
+  await makeParts(fixture, folder, { changed: true });
+  const entry = readFileSync(join(folder, 'review-copy', 'experiments', 'repository-file-1.md'), 'utf8');
+  assert.ok(entry.endsWith('## Result\n\n`````\n````\nThe fixture switch is on.\n````\n\n`````\n'));
+  assert.doesNotMatch(entry, /^(provider|date_run|outcome):/m);
+});
+
+test('a failed review copy removes its parts folder', async t => {
+  const fixture = setup(t);
+  const parts = join(fixture.parent, 'parts');
+  const before = vaultSnapshot(fixture.parent);
+  const mock = t.mock.method(fs, 'copyFileSync', () => { throw new Error('fixture copy failure'); });
+  syncBuiltinESMExports();
+  let result;
+  try { result = await fixture.command('evidence', { changed: true, parts }); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /writing prompts .* failed: fixture copy failure/);
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
+});
+
+for (const [place, message] of [
+  ['root', 'the directory must be outside the repository, since it holds a copy of its files'],
+  ['vault', 'the directory must be outside the vault'],
+]) {
+  test(`gate evidence refuses a parts folder inside the ${place === 'root' ? 'repository' : place}`, async t => {
+    const fixture = setup(t);
+    const before = vaultSnapshot(fixture.parent);
+    const result = await fixture.command('evidence', { changed: true, parts: join(fixture[place], 'parts') });
+    assert.deepEqual(result, { status: 1, stdout: '', stderr: `gate: --parts: ${message}\n` });
+    assert.deepEqual(vaultSnapshot(fixture.parent), before);
+  });
+}
+
+test('gate next includes a parts folder in its review command for repository evidence', async t => {
+  const fixture = setup(t);
+  const before = vaultSnapshot(fixture.parent);
+  const result = await fixture.command('next');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /^next: review/m);
+  assert.match(result.stdout, /gate evidence .*--changed --parts '<new folder>'/);
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
+});
+
+for (const [description, flags] of [
+  ['plain output', {}],
+  ['JSON', { json: true }],
+]) {
+  test(`gate evidence refuses ${description} without parts on a repository evidence draft`, async t => {
+    const fixture = setup(t);
+    const before = vaultSnapshot(fixture.parent);
+    const result = await fixture.command('evidence', flags);
+    assert.deepEqual(result, { status: 1, stdout: '', stderr: "gate: this draft names files of its repository; add --parts '<new folder>'\n" });
+    assert.deepEqual(vaultSnapshot(fixture.parent), before);
+  });
+}
+
+test('gate evidence refuses a missing repository evidence file without a list or folder', async t => {
+  const fixture = setup(t);
+  rmSync(fixture.file);
+  const before = vaultSnapshot(fixture.parent);
+  const result = await fixture.command('evidence', { changed: true, parts: join(fixture.parent, 'parts') });
+  assert.deepEqual(result, { status: 1, stdout: '', stderr: 'gate: evidence-file: facts.md: does not exist\n' });
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
+});
+
+test('a headingless repository evidence draft reaches PASS with a part reply', async t => {
+  const fixture = setup(t, evidenceLine + 'The fixture switch is on.\n');
+  const review = await makeParts(fixture, join(fixture.parent, 'parts'));
+  review.answer({ all: { result: 'reviewed', claims: [{
+    claim: 'The fixture switch is on.', verdict: 'supported',
+    evidence: [{ id: 'repository-file-1', quote: 'The fixture switch is on.' }],
+  }] } });
+  const result = await review.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fixture.status().verdict, 'PASS');
+});
+
+test('a unit with evidence none can rest a claim on a repository entry', async t => {
+  const fixture = setup(t, draftText('<!-- evidence:none -->\n' + evidenceLine));
+  const review = await makeParts(fixture, join(fixture.parent, 'parts'), { changed: true });
+  assert.match(review.prompt, /^unit sec:alpha .* evidence:none$/m);
+  review.answer({ 'sec:alpha': { result: 'reviewed', claims: [{
+    claim: 'The fixture switch is on.', verdict: 'supported',
+    evidence: [{ id: 'repository-file-1', quote: 'The fixture switch is on.' }],
+  }] } });
+  const result = await review.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fixture.status().verdict, 'PASS');
+});
+
+test('parts without changed can review every unit again after PASS', async t => {
+  const fixture = setup(t);
+  await fixture.pass();
+  const review = await makeParts(fixture, join(fixture.parent, 'parts'));
+  const answer = partAnswer(review.prompt);
+  assert.deepEqual(answer.units.map(({ unit }) => unit), ['u1', 'u2']);
+  review.answer();
+  const result = await review.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fixture.status().verdict, 'PASS');
+  const rows = readFileSync(fixture.ledger, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(({ asked }) => asked), [units, units]);
+});
+
+test('recording a part after a repository file changes leaves no row', async t => {
+  const fixture = setup(t);
+  const review = await makeParts(fixture, join(fixture.parent, 'parts'), { changed: true });
+  review.answer();
+  writeFileSync(fixture.file, 'The fixture switch is off.\n');
+  const before = vaultSnapshot(fixture.parent);
+  const result = await review.record();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /part-1-reply\.md: the reply names a different part or round; nothing recorded/);
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
+});
+
+async function outsideFinding(fixture) {
+  const review = await makeParts(fixture, join(fixture.parent, 'first'), { changed: true });
+  review.answer({}, [{ line: 8, finding: 'Line 8 and line 3 disagree with PrivateName at facts.md in repository-file-1.' }]);
+  const result = await review.record();
+  assert.equal(result.status, 0, result.stderr);
+  const row = JSON.parse(readFileSync(fixture.ledger, 'utf8'));
+  return { result, finding: row.findings[0] };
+}
+
+test('the ledger withholds the words and path in an outside finding', async t => {
+  const fixture = setup(t);
+  const { result, finding } = await outsideFinding(fixture);
+  assert.match(result.stdout, /PrivateName at facts\.md/);
+  assert.doesNotMatch(readFileSync(fixture.ledger, 'utf8'), /PrivateName|facts\.md/);
+  assert.equal(finding.claim, 'words not kept, see the reply; it names line 8, line 3, repository-file-1');
+  assert.equal(finding.compare, true);
+});
+
+test('an omitted comparison keeps the repository evidence finding open', async t => {
+  const fixture = setup(t);
+  const { finding } = await outsideFinding(fixture);
+  const review = await makeParts(fixture, join(fixture.parent, 'second'), { changed: true });
+  assert.ok(review.prompt.includes(finding.claim));
+  review.answer();
+  const result = await review.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /recorded claims provisional/);
+  assert.equal(fixture.status().verdict, null);
+  assert.ok((await fixture.command('next')).stdout.includes(finding.id));
+});
+
+test('an answered comparison closes the repository evidence finding', async t => {
+  const fixture = setup(t);
+  const { finding } = await outsideFinding(fixture);
+  const review = await makeParts(fixture, join(fixture.parent, 'second'), { changed: true });
+  review.answer({ 'sec:beta': { result: 'no-claims', claims: [{
+    claim: 'The passages agree.', pin: finding.id, verdict: 'supported', evidence: [],
+  }] } });
+  const result = await review.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fixture.status().verdict, 'PASS');
+});
+
+const codexReply = answer => ({
+  status: 0, stderr: '', stdout: [
+    { type: 'item.completed', item: { type: 'agent_message', text: JSON.stringify(answer) } },
+    { type: 'turn.completed' },
+  ].map(event => JSON.stringify(event)).join('\n'),
+});
+
+test('a whole Codex review removes its copy after writing the report', t => {
+  const fixture = setup(t);
+  const out = join(fixture.parent, 'report.json');
+  let copy;
+  const report = runCodexReview(teachGate, { draft: fixture.draft, vault: fixture.vault, out }, {
+    spawn: (_command, _args, { cwd, input }) => {
+      t.after(() => rmSync(cwd, { recursive: true, force: true }));
+      copy = join(cwd, 'review-copy');
+      assert.ok(input.includes(`\nVault: ${copy}\n`));
+      assert.match(readFileSync(join(copy, 'sources', 'repository-file-1.md'), 'utf8'), /The fixture switch is on\./);
+      return codexReply(partAnswer(input));
+    },
+  });
+  assert.equal(report.verdict, 'PASS');
+  assert.equal(typeof report.dependencies[fixture.file], 'string');
+  assert.equal(existsSync(out), true);
+  assert.equal(existsSync(copy), false);
+  assert.equal(existsSync(fixture.ledger), false);
+});
+
+test('a whole Codex review removes its copy after an error', t => {
+  const fixture = setup(t);
+  const out = join(fixture.parent, 'report.json');
+  const before = vaultSnapshot(fixture.parent);
+  let copy;
+  assert.throws(() => runCodexReview(teachGate, { draft: fixture.draft, vault: fixture.vault, out }, {
+    spawn: (_command, _args, { cwd, input }) => {
+      t.after(() => rmSync(cwd, { recursive: true, force: true }));
+      copy = join(cwd, 'review-copy');
+      assert.ok(input.includes(`\nVault: ${copy}\n`));
+      assert.equal(existsSync(copy), true);
+      return { status: 1, stderr: 'fixture reviewer error' };
+    },
+  }), { message: 'Codex review failed: fixture reviewer error' });
+  assert.equal(existsSync(copy), false);
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
+});
+
+test('a Codex part uses the copy from the all-units parts folder', async t => {
+  const fixture = setup(t);
+  await fixture.pass();
+  const replies = join(fixture.parent, 'parts');
+  const review = await makeParts(fixture, replies);
+  const copy = join(replies, 'review-copy');
+  const report = runCodexReview(teachGate, { draft: fixture.draft, vault: fixture.vault, replies, part: 1 }, {
+    spawn: (_command, _args, { input }) => {
+      assert.ok(input.includes(`\nVault: ${copy}\n`));
+      return codexReply(partAnswer(input));
+    },
+  });
+  assert.equal(report.part.path, join(replies, 'part-1-reply.md'));
+  assert.equal(existsSync(copy), true);
+  assert.equal((await review.record()).status, 0);
+  assert.equal(fixture.status().verdict, 'PASS');
+});
+
+test('a Codex part refuses a folder without a review copy', async t => {
+  const fixture = setup(t);
+  const replies = join(fixture.parent, 'parts');
+  await makeParts(fixture, replies, { changed: true });
+  rmSync(join(replies, 'review-copy'), { recursive: true });
+  const before = vaultSnapshot(fixture.parent);
+  let started = false;
+  assert.throws(() => runCodexReview(teachGate, { draft: fixture.draft, vault: fixture.vault, replies, part: 1 }, {
+    spawn: () => { started = true; return { status: 1 }; },
+  }), { message: 'this folder has no review-copy. Run gate evidence --parts with a new folder' });
+  assert.equal(started, false);
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
+});
+
+test('Codex writes no report when a repository evidence file changes during review', t => {
+  const fixture = setup(t);
+  const out = join(fixture.parent, 'report.json');
+  const before = vaultSnapshot(fixture.parent);
+  const changed = 'The fixture switch is off.\n';
+  assert.throws(() => runCodexReview(teachGate, { draft: fixture.draft, vault: fixture.vault, out }, {
+    spawn: () => {
+      writeFileSync(fixture.file, changed);
+      return { status: 0, stdout: '{"type":"turn.completed"}\n' };
+    },
+  }), { message: 'evidence changed during review; result not recorded: repository file facts.md (changed)' });
+  assert.deepEqual(vaultSnapshot(fixture.parent), { ...before, [fixture.file]: Buffer.from(changed) });
+});
+
+test('Codex refuses an unknown extra id before starting a review', t => {
+  const fixture = setup(t);
+  const out = join(fixture.parent, 'report.json');
+  const before = vaultSnapshot(fixture.parent);
+  let started = false;
+  const id = 'repository-file-1';
+  assert.throws(() => runCodexReview(teachGate, { draft: fixture.draft, vault: fixture.vault, out, extra: [id] }, {
+    spawn: () => { started = true; return { status: 1 }; },
+  }), { message: `--extra ${id}: no entry of the vault has this id; name a repository file on an evidence-file line of the draft` });
+  assert.equal(started, false);
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
 });
