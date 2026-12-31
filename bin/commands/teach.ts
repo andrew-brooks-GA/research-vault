@@ -269,7 +269,7 @@ function learner(ws: string, args: Args, now: Date): number {
     if (!statSync(vaultPath).isDirectory()) return usage();
     accessSync(vaultPath, constants.R_OK | constants.X_OK);
     const ledger = ledgerReader();
-    const stored = storedTexts({ vaultPath, ledger, entries: buildManifest(vaultPath, now).entries });
+    const stored = storedTexts(ws, { vaultPath, ledger, entries: buildManifest(vaultPath, now).entries });
     const { checks, root, row, ledgerCause, captures } = stored.learner(mission);
     if (ledgerCause) throw ledgerCause;
     if (args.confirm === true) {

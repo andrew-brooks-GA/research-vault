@@ -15,6 +15,7 @@ import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { recordShort, replayKey, serveShort, shortState, shortSubject } from '../bin/lib/short-checks.ts';
 import { shortBlocks } from '../bin/lib/short-lesson.ts';
+import { runGit } from '../bin/lib/git.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
 
 const TEACH = join(REPO_ROOT, 'skills', 'research-teach');
@@ -875,4 +876,35 @@ test('teach serve refuses a short page with a reopened unit and sends none of it
   assert.deepEqual(await get(`/${PAGE}`), {
     status: 403, text: `${PAGE} is not shown: needs a PASS or MERIT for its present content\n`,
   });
+});
+
+test('CLI teach status prints code warnings without changing its open checks', CLI, (t) => {
+  const { ws, page, vault } = course(t, READING);
+  const git = (...args) => runGit(args, { cwd: ws, repositoryFromPath: true, timeout: 10000 }).trim();
+  git('init', '--quiet', '--object-format=sha1');
+  const commit = (body) => {
+    writeFileSync(join(ws, 'program.txt'), body);
+    git('add', '--', 'program.txt');
+    const tree = git('write-tree');
+    const id = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org', 'commit-tree', tree, '-m', 'Fixture');
+    git('update-ref', 'HEAD', id);
+    return id;
+  };
+  const base = commit('before\n');
+  commit('after\n');
+
+  const before = cli(['status', page, '--vault', vault]);
+  assert.equal(before.stderr, '');
+  assert.match(before.stdout, /^ok lint:/m);
+  edit(page, 'On a first call,', `At <code>program.txt:1@${base}</code> or <code>program.txt:2@${base}</code>,`);
+  const after = cli(['status', page, '--vault', vault]);
+  assert.equal(after.stderr, '');
+  assert.equal(after.status, before.status);
+  const checks = (result) => result.stdout.split('\n').filter(line => /^(ok|open) /.test(line));
+  assert.deepEqual(checks(after), checks(before));
+  const warnings = after.stdout.split('\n').filter(line => line.startsWith('warning WARN_LESSON_CODE_'));
+  assert.deepEqual(warnings, [
+    `warning WARN_LESSON_CODE_CHANGED  ${PAGE}: program.txt:1-1@${base.slice(0, 12)}: the lines have changed since that commit`,
+    `warning WARN_LESSON_CODE_UNCHECKED  ${PAGE}: 1 code citation(s) could not be compared in the repository of this workspace, the first program.txt:2-2@${base.slice(0, 12)}`,
+  ]);
 });

@@ -12,6 +12,7 @@ import { LESSON_ID_RE, RECORD_ID_RE, readPath, attrNames, attrOf, openingTags, i
 import { ASSET_DIR, imageTarget } from './serve-file.ts';
 import { findSecrets, lineOf, secretSafe } from './secrets.ts';
 import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
+import { codeCitations, codeStateReader } from './code-citations.ts';
 import { listedPages, LONG_LESSONS_NOTICE, readMissionList, refusedPath, retiredLessonFolders, validateEntry, WORKSPACE_READS } from './teach.ts';
 import { sha256Hex } from './hash.ts';
 import { builtPages, courseFindings, pageNumber } from './short-course.ts';
@@ -24,6 +25,8 @@ import { ledgerReader, ledgerRoot, ledgerRows } from './gate-ledger.ts';
 import { teachGate } from './teach-gate.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { normalizeUrlSafe } from './ids.ts';
+
+const SHORT_COMMIT = 12;
 
 export type Finding = { code: string; file: string; message: string; warning: boolean; ledgerError?: boolean };
 
@@ -472,7 +475,7 @@ function courseSecretFiles(ws: string, unreadable: (path: string) => void): Map<
 }
 
 // The stored texts a short page's advice is checked against. An entry that cannot be read holds nothing.
-export function storedTexts({ entries, vaultPath, ledger = ledgerReader() }: Pick<LintContext, 'entries' | 'vaultPath' | 'ledger'>) {
+export function storedTexts(workspaceDir: string, { entries, vaultPath, ledger = ledgerReader() }: Pick<LintContext, 'entries' | 'vaultPath' | 'ledger'>) {
   const texts = (folder: string, ids: readonly string[], captures?: Map<string, unknown>) => ids.flatMap((id: string) => {
     if (!vaultPath) return [];
     try {
@@ -494,7 +497,37 @@ export function storedTexts({ entries, vaultPath, ledger = ledgerReader() }: Pic
       return known.includes(address);
     };
   };
+  const typeOf = new Map(entries.map(({ id, type }) => [id, type]));
+  const folders = new Map(Object.entries(TYPE_FOLDER));
+  const stateOf = codeStateReader(workspaceDir);
   return {
+    code: (source, cites) => {
+      const named = cites.flatMap((id) => {
+        const type = typeOf.get(id);
+        const folder = typeof type === 'string' ? folders.get(type) : undefined;
+        return folder === undefined ? [] : texts(folder, [id]).map(({ text }) => ({ text, where: ` (in ${id})` }));
+      });
+      const changed = new Set<string>();
+      const unchecked = new Set<string>();
+      for (const { where, text } of [{ where: '', text: source }, ...named]) {
+        for (const citation of codeCitations(text)) {
+          const found = stateOf(citation);
+          if (found.state === 'same') continue;
+          const place = `${citation.path}:${citation.first}-${citation.last}@${citation.commit.slice(0, SHORT_COMMIT)}${where}`;
+          if (found.state === 'unavailable') unchecked.add(place);
+          else {
+            const reason = found.state === 'moved' ? `the lines now stand at ${found.first}-${found.last}`
+              : found.state === 'changed' ? 'the lines have changed since that commit' : 'the last commit has no such file';
+            changed.add(`${place}: ${reason}`);
+          }
+        }
+      }
+      const warnings = Array.from(changed, (message) => ({ code: 'WARN_LESSON_CODE_CHANGED', message }));
+      const [first] = unchecked;
+      if (first !== undefined) warnings.push({ code: 'WARN_LESSON_CODE_UNCHECKED',
+        message: `${unchecked.size} code citation(s) could not be compared in the repository of this workspace, the first ${first}` });
+      return warnings;
+    },
     experiments: (cites) => texts(TYPE_FOLDER.experiment, idsOf('experiment', ({ id }) => cites.includes(id))).map(({ text }) => text),
     learner: (missionFile: string) => {
       const matches = namesMission(missionFile);
@@ -527,7 +560,7 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext): Finding[]
     code: 'WARN_SECRET_FILE_UNREADABLE', file, message: 'cannot be read by the secret check', warning: true,
   });
   const ledger = ctx.ledger ?? ledgerReader();
-  findings.push(...lintShortFolder(workspaceDir, listedPages(workspaceDir, join(workspaceDir, SHORT_DIR), (file) => file.endsWith('.html')), storedTexts({ ...ctx, ledger })), ...courseFindings(workspaceDir, ctx.vaultPath, { ledger }));
+  findings.push(...lintShortFolder(workspaceDir, listedPages(workspaceDir, join(workspaceDir, SHORT_DIR), (file) => file.endsWith('.html')), storedTexts(workspaceDir, { ...ctx, ledger })), ...courseFindings(workspaceDir, ctx.vaultPath, { ledger }));
   for (const [file, size] of courseSecretFiles(workspaceDir, unreadable)) {
     if (overSecretCap(size)) {
       findings.push({ code: 'WARN_SECRET_FILE_TOO_LARGE', file, message: `over ${COURSE_SECRET_MAX_MIB} MiB and skipped by the secret check`, warning: true });

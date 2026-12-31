@@ -410,7 +410,11 @@ function courseAdvice(source: string): ShortFinding[] {
 }
 
 // What lint may ask of the vault: the bodies of the experiments among some ids, and the stored texts whose address is a file.
-export type StoredTexts = { experiments: (ids: readonly string[]) => readonly string[]; learner: (missionFile: string) => { ledgerError: boolean; checks: ReturnType<typeof learnerChecks> } };
+export type StoredTexts = {
+  code: (source: string, cites: readonly string[]) => readonly ShortFinding[];
+  experiments: (ids: readonly string[]) => readonly string[];
+  learner: (missionFile: string) => { ledgerError: boolean; checks: ReturnType<typeof learnerChecks> };
+};
 
 const pluginAsset = (name: string): string => resolve(import.meta.dirname, '../../skills/research-teach/assets', name);
 
@@ -498,6 +502,7 @@ export function lintShortFolder(workspaceDir: string, files: readonly string[], 
     for (const { code, message } of shortLessonFindings(source, exists, workspaceDir)) out.push({ code, file, message, warning: false });
     wantsDiagram ??= regularMission && diagramFirst(workspaceDir);
     advise(file, shortPageAdvice(source, wantsDiagram, stored.experiments));
+    advise(file, stored.code(source, [...new Set(shortSections(source).flatMap(({ cites }) => cites))]));
   }
   if (pages > 0 && regularMission) {
     const { checks, ledgerError } = stored.learner(mission);

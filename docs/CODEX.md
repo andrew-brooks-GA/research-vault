@@ -124,6 +124,8 @@ When hooks are unavailable or disabled, use the pinned launcher for search befor
 
 Run the install command again from the desired research-vault checkout to update the pinned copy. The teaching package ships `short.css` and `short.js`. See [Leaving the long lesson format](REFERENCE.md#leaving-the-long-lesson-format) to update a workspace. For a teaching workspace, automatic claims checks cover numbered pages in `short/`. Use `gates.globs` to include reference documents, old drafts or `README.md`. Inspect first with `--dry-run`. The launcher checks copied package hashes; the tests demonstrate rejection of a modified package file. Project relocation requires reinstalling because generated instructions contain absolute paths.
 
+The installed `PROBE-EVIDENCE.md` shows how to store fetched text with `--content-file` and how to cite committed code. After reinstalling, the pinned `teach lint` and `teach status` report changed or unchecked lesson code citations. See [teach lint](REFERENCE.md#teach-lint).
+
 ```sh
 node bin/research-vault.mjs host status codex --at /absolute/path/to/your/project
 node bin/research-vault.mjs host install codex --at /absolute/path/to/your/project --dry-run

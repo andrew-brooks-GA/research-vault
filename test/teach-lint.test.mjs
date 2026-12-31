@@ -1,12 +1,13 @@
 // Workspace lint and path advice for short lessons and learning records.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, readdirSync, symlinkSync, truncateSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, chmodSync, readdirSync, renameSync, symlinkSync, truncateSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT, watchFileOpens } from './helpers.mjs';
+import { put, REPO_ROOT, watchFileOpens } from './helpers.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { readPath } from '../bin/lib/lesson-format.ts';
+import { observeGit, runGit } from '../bin/lib/git.ts';
 import { lintStore, lintWorkspace, missionFloor, pathFringe, lintPath, lintPathTerms, pathCandidates, topicSlug } from '../bin/lib/teach-lint.ts';
 
 const FIX = join(REPO_ROOT, 'test', 'fixtures', 'teach');
@@ -529,4 +530,148 @@ test('a record whose lesson remains only in lessons/ has a dangling reference', 
   assert.deepEqual(lintStore(ws, ctxFor(ws)), [
     { code: 'DANGLING_REF', file: 'learning-records/0001-record.md', message: 'lesson -> missing id 0001-old', warning: false },
   ]);
+});
+
+const UNKNOWN_COMMIT = 'a'.repeat(40);
+const CODE_PATH = 'program.txt';
+const BASE_CODE = 'keep this\nand this\n';
+
+function codeFixture(t) {
+  const root = shortWorkspace(t);
+  const ws = join(root, 'workspace');
+  mkdirSync(ws);
+  for (const dir of ['short', 'assets']) renameSync(join(root, dir), join(ws, dir));
+  const git = (...args) => runGit(args, { cwd: root, repositoryFromPath: true, timeout: 10000 }).trim();
+  git('init', '--quiet', '--object-format=sha1');
+  const file = join(root, CODE_PATH);
+  const commit = (text, parent) => {
+    if (text === null) rmSync(file);
+    else writeFileSync(file, text);
+    git('add', '--all', '--', CODE_PATH);
+    const tree = git('write-tree');
+    const id = git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.org',
+      'commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', 'Fixture');
+    git('update-ref', 'HEAD', id);
+    return id;
+  };
+  const cite = (text) => addToPage(ws, `<p><code>${text}</code></p>`);
+  const inspect = (context = {}) => lintWorkspace(ws, ctxFor(ws, context));
+  const warnings = (context) => inspect(context).filter(({ code }) => code.startsWith('WARN_LESSON_CODE_'));
+  return { root, ws, cite, commit, inspect, warnings };
+}
+
+const changedCode = (message) => ({ code: 'WARN_LESSON_CODE_CHANGED', file: PAGE, message, warning: true });
+const uncheckedCode = (count, first) => ({ code: 'WARN_LESSON_CODE_UNCHECKED', file: PAGE, warning: true,
+  message: `${count} code citation(s) could not be compared in the repository of this workspace, the first ${first}` });
+
+test('teach lint keeps an unmoved code citation quiet even with an uncommitted change', (t) => {
+  const { root, cite, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  commit(BASE_CODE + 'a committed addition\n', base);
+  writeFileSync(join(root, CODE_PATH), 'uncommitted text\n');
+  cite(`program.txt:1-2@${base}`);
+  assert.deepEqual(warnings(), []);
+});
+
+test('teach lint recognizes repository-relative code citations with full lowercase commits', (t) => {
+  const { cite, warnings } = codeFixture(t);
+  cite(`program.txt:1@${UNKNOWN_COMMIT}`);
+  cite(`/absolute/program.txt:1@${UNKNOWN_COMMIT}`);
+  cite(`prefix:program.txt:1@${UNKNOWN_COMMIT}`);
+  cite(`program.txt:2@${UNKNOWN_COMMIT.toUpperCase()}`);
+  cite('program.txt:3@aaaaaaaaaaaa');
+  assert.deepEqual(warnings(), [uncheckedCode(1, 'program.txt:1-1@aaaaaaaaaaaa')]);
+});
+
+test('teach lint reports the new range of a moved code citation', (t) => {
+  const { cite, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  commit('one new line\n' + BASE_CODE, base);
+  cite(`program.txt:1-2@${base}`);
+  assert.deepEqual(warnings(), [changedCode(`program.txt:1-2@${base.slice(0, 12)}: the lines now stand at 2-3`)]);
+});
+
+test('teach lint warns when the lines of a code citation changed', (t) => {
+  const { cite, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  commit('different text\n', base);
+  cite(`program.txt:1@${base}`);
+  assert.deepEqual(warnings(), [changedCode(`program.txt:1-1@${base.slice(0, 12)}: the lines have changed since that commit`)]);
+});
+
+test('teach lint reports a code citation whose file is absent at HEAD', (t) => {
+  const { cite, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  commit(null, base);
+  cite(`program.txt:1@${base}`);
+  assert.deepEqual(warnings(), [changedCode(`program.txt:1-1@${base.slice(0, 12)}: the last commit has no such file`)]);
+});
+
+test('teach lint aggregates unavailable code ranges for a page', (t) => {
+  const { cite, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  cite(`program.txt:1-9@${base}`);
+  cite(`program.txt:8@${base}`);
+  assert.deepEqual(warnings(), [uncheckedCode(2, `program.txt:1-9@${base.slice(0, 12)}`)]);
+});
+
+test('teach lint reports a code citation with an unknown commit as unchecked', (t) => {
+  const { cite, commit, warnings } = codeFixture(t);
+  commit(BASE_CODE);
+  cite(`program.txt:1@${UNKNOWN_COMMIT}`);
+  assert.deepEqual(warnings(), [uncheckedCode(1, 'program.txt:1-1@aaaaaaaaaaaa')]);
+});
+
+test('teach lint reports an unchecked code citation in a repository without a commit', (t) => {
+  const { cite, warnings } = codeFixture(t);
+  cite(`program.txt:1@${UNKNOWN_COMMIT}`);
+  assert.deepEqual(warnings(), [uncheckedCode(1, 'program.txt:1-1@aaaaaaaaaaaa')]);
+});
+
+test('teach lint leaves a code citation unchecked when the Git tree lookup fails', (t) => {
+  const { cite, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  commit(null, base);
+  cite(`program.txt:1@${base}`);
+  let calls = 0;
+  observeGit((work) => {
+    if (++calls === 3) throw new Error('simulated ls-tree failure');
+    return work();
+  });
+  try {
+    assert.deepEqual(warnings(), [uncheckedCode(1, `program.txt:1-1@${base.slice(0, 12)}`)]);
+    assert.equal(calls, 3);
+  } finally { observeGit(undefined); }
+});
+
+test('teach lint gives one warning for a code citation repeated on a page', (t) => {
+  const { cite, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  commit('different text\n', base);
+  for (let repeat = 0; repeat < 2; repeat++) cite(`program.txt:1@${base}`);
+  assert.deepEqual(warnings(), [changedCode(`program.txt:1-1@${base.slice(0, 12)}: the lines have changed since that commit`)]);
+});
+
+test('teach lint names the entry that gave a step its code citation', (t) => {
+  const { root, commit, warnings } = codeFixture(t);
+  const base = commit(BASE_CODE);
+  commit('different text\n', base);
+  const vaultPath = join(root, 'vault');
+  const id = put(vaultPath, 'note', '2026-01-01-example-source', {}, `# Evidence\n\nprogram.txt:1@${base}\n`);
+  assert.deepEqual(warnings({ vaultPath, entries: [{ id, type: 'note' }] }), [
+    changedCode(`program.txt:1-1@${base.slice(0, 12)} (in 2026-01-01-example-source): the lines have changed since that commit`),
+  ]);
+});
+
+test('teach lint starts no code comparison for an oversized short page', (t) => {
+  const { ws, cite, inspect } = codeFixture(t);
+  cite(`program.txt:1@${UNKNOWN_COMMIT}`);
+  truncateSync(join(ws, PAGE), 64 * 1024 + 1);
+  let calls = 0;
+  observeGit((work) => { calls++; return work(); });
+  try {
+    const findings = inspect();
+    assert.equal(calls, 0);
+    assert.ok(findings.some(({ code }) => code === 'SHORT_LESSON_WORDS'));
+  } finally { observeGit(undefined); }
 });

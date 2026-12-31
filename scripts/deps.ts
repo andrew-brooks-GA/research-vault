@@ -2063,6 +2063,13 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/short-course.ts', file, 'where / and the first page of a copy lead when a course page exists']),
   ['bin/lib/teach-server.ts', 'skills/research-teach/SHORT-FORMAT.md', 'the guide gives the address of the course page, where / leads in a course of short lessons only'],
   ['skills/research-teach/SKILL.md', 'skills/research-teach/SHORT-FORMAT.md', 'the session opens or hands over the copy using the short format', 'Open and hand over'],
+  ...['skills/research-teach/PROBE-EVIDENCE.md', 'docs/REFERENCE.md'].map<Coupling>((file) =>
+    ['bin/lib/code-citations.ts', file, 'the code citation form and its repository-relative path and full commit', '<path>:<first>[-<last>]@<']),
+  ['bin/lib/code-citations.ts', 'SECURITY.md', 'lesson code comparisons read committed Git objects through the wrapper with a byte limit', 'ls-tree'],
+  ...['docs/REFERENCE.md', 'test/teach-lint.test.mjs', 'test/short-checks.test.mjs'].map<Coupling>((file) =>
+    ['bin/lib/teach-lint.ts', file, 'the warning for code citations that cannot be compared', 'WARN_LESSON_CODE_UNCHECKED']),
+  ['skills/research-teach/PROBE-EVIDENCE.md', 'docs/CODEX.md', 'the pinned probe guide tells the session how to store fetched text', '--content-file'],
+  ['skills/research-teach/PROBE-EVIDENCE.md', 'test/host-install.test.mjs', 'both capture recipes are exercised from the shipped and installed guide', '--store-body --ack-data-egress'],
   ['skills/research-teach/PROBE-EVIDENCE.md', 'skills/research-teach/SHORT-FORMAT.md', 'the probe guide delegates the document citation to the page rules', 'excerpt'],
   ['bin/commands/teach.ts', 'skills/research-teach/SHORT-FORMAT.md', 'the opening steps name the state file and use the serving port', '.teach-serve.json'],
   ['bin/lib/teach-export.ts', 'skills/research-teach/SHORT-FORMAT.md', 'the handover uses export and can skip ungated lessons', /skipUngated|--skip-ungated/],

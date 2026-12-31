@@ -228,6 +228,42 @@ for (const host of ['Claude', 'Codex']) {
   });
 }
 
+for (const host of ['shipped', 'Codex']) {
+  for (const step of [0, 1]) {
+    test(`the ${host} probe guide stores and verifies fetched text from step ${step}`, async (t) => {
+      const installed = host === 'Codex' ? installedSkill(t, 'research-teach', 'PROBE-EVIDENCE.md') : null;
+      const root = installed?.root ?? project(t);
+      const guide = installed?.skill ?? readFileSync(join(REPO_ROOT, 'skills/research-teach/PROBE-EVIDENCE.md'), 'utf8');
+      const launcher = installed ? join(root, '.research-vault-host/codex/run.mjs') : join(REPO_ROOT, 'bin/research-vault.mjs');
+      const vault = fixtureVault(join(root, 'research'));
+      const line = guide.split('\n').find(line => line.startsWith(`${step}. `));
+      const flags = line?.match(/`([^`\n]*--store-body --ack-data-egress)`/)?.[1];
+      assert.ok(flags, `step ${step} has no body storage flags`);
+
+      const doc = 'A fixture page explains the observable behavior of the example. '.repeat(5).trim();
+      const simulatedFetch = async () => new Response(doc);
+      const content = join(root, 'page.txt');
+      writeFileSync(content, await (await simulatedFetch()).text());
+      const run = (args) => spawnSync(process.execPath, [launcher, ...args, '--vault', vault], {
+        cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000,
+      });
+      const captured = run(['capture', '--type', 'source', '--title', 'Probe recipe fixture',
+        '--url', 'https://example.invalid/research-probe', ...flags.split(' ').map(word => word === '<file>' ? content : word), '--json']);
+      assert.ifError(captured.error);
+      assert.equal(captured.status, 0, captured.stderr);
+      const { id } = JSON.parse(captured.stdout);
+      const entry = join(vault, 'sources', `${id}.md`);
+      assert.ok(readEntry(entry).body.includes(doc));
+
+      const checked = run(['verify', '--id', id, '--method', 'refetched-source', '--result', 'confirmed']);
+      assert.ifError(checked.error);
+      assert.equal(checked.status, 0, checked.stderr);
+      const { method, result } = readEntry(entry).data.verifications.at(-1);
+      assert.deepEqual({ method, result }, { method: 'refetched-source', result: 'confirmed' });
+    });
+  }
+}
+
 // Guard the manual version checks and the report flags that show healthy citations.
 test('source scan: research review and authoring cover version pins beyond the report', () => {
   const review = readFileSync(join(REPO_ROOT, 'skills/research-review/SKILL.md'), 'utf8');
