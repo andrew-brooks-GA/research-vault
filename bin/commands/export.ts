@@ -1,6 +1,6 @@
 import { realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { buildExport, toJsonl } from '../lib/exportjsonl.ts';
+import { buildExport, privateExportCount, toJsonl } from '../lib/exportjsonl.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { displayPath, mayBeInside } from '../lib/containment.ts';
 import { csvList, textFlag } from '../lib/args.ts';
@@ -14,11 +14,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (format && format !== 'jsonl') { process.stderr.write(`unsupported --format: ${format} (only jsonl)\n`); return EXIT_FAIL; }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   let records;
+  let skipped = 0;
   try {
     const scope = textFlag(args, 'scope');
     records = buildExport(vaultPath, {
       scope: scope ? csvList(scope) : null,
       includeBodies: !!args['include-bodies'],
+      includePrivate: args['include-private'] === true,
+      onPrivateSkipped: count => { skipped = count; },
       ackDataEgress: !!args['ack-data-egress'],
       chunk: textFlag(args, 'chunk'), overlap: textFlag(args, 'overlap'), freshOnly: !!args['fresh-only'],
       minAuthority: textFlag(args, 'min-authority'), now: textFlag(args, 'now') || isoDay(now),
@@ -45,5 +48,6 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     writeFileSync(destination, out, 'utf8'); process.stdout.write(`wrote ${records.length} records (${bytes} bytes) to ${displayPath(outPath)} — ${JSON.stringify(typeCounts)}\n`);
   }
   else { process.stdout.write(out); process.stderr.write(`# ${records.length} records, ${bytes} bytes, ${JSON.stringify(typeCounts)}\n`); }
+  if (skipped) process.stderr.write(privateExportCount('export', skipped));
   return EXIT_OK;
 }

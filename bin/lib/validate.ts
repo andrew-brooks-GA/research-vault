@@ -20,6 +20,7 @@ export type ShapedFields = Fields & {
   excerpt_of?: string | undefined;
   excerpt_lines?: readonly unknown[] | '' | undefined;
   subject?: object | '' | undefined;
+  private?: boolean | undefined;
 };
 
 // Single source of truth for which frontmatter fields are controlled by which taxonomy
@@ -76,6 +77,7 @@ export function fieldShapeErrors(data: Fields): string[] {
   if (data.subject !== undefined && data.subject !== '') {
     if (!map(data.subject)) add('subject', 'a map');
   }
+  if (data.private !== undefined && typeof data.private !== 'boolean') add('private', 'a Boolean');
   return errors;
 }
 

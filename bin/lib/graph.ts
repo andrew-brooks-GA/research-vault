@@ -5,8 +5,9 @@ import { compareText } from './ordering.ts';
 // Only these rels mean "this entry's claims rest on that entry". `related` is association,
 // `superseded_by` is replacement, source_id/prompt_id/contributing are provenance for standalone types.
 export const DEPENDENCY_RELS: string[] = ['sources', 'contributing_ids'];
+export const PRIVATE_RELS: readonly string[] = [...DEPENDENCY_RELS, 'contributing', 'source_id', 'excerpt_of'];
 
-type Entry = { id: string };
+type Entry = { id: string; private?: boolean | undefined };
 type Edge = { from: string; rel: string; to: string };
 type Manifest = { entries: readonly Entry[]; edges: readonly Edge[] };
 type ReachOptions = { depth?: number; direction?: 'out' | 'in' | 'both' };
@@ -50,6 +51,20 @@ export function reach({ ids, incident }: LinkIndex, startId: string, { depth = 1
   const nodes = [...distance].map<TraversalNode>(([id, hops]) => ids.has(id) ? { id, distance: hops } : { id, distance: hops, missing: true })
     .sort((left: TraversalNode, right: TraversalNode) => left.distance - right.distance || compareText(left.id, right.id));
   return { nodes, parents };
+}
+
+// Walk incoming dependencies once from all labelled entries. A cycle has no effect after its first visit.
+export function privateEntryIds(manifest: Manifest, rels = PRIVATE_RELS): Set<string> {
+  const pending = manifest.entries.filter(entry => entry.private === true).map(entry => entry.id);
+  const labelled = new Set(pending);
+  if (pending.length === 0) return labelled;
+  const { incident } = linkIndex(manifest, rels);
+  for (const id of pending) for (const edge of incident.get(id) ?? []) {
+    if (edge.to !== id || labelled.has(edge.from)) continue;
+    labelled.add(edge.from);
+    pending.push(edge.from);
+  }
+  return labelled;
 }
 
 // Return the induced subgraph in manifest edge order, including cross edges between reached nodes.

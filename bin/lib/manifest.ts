@@ -52,9 +52,10 @@ type ManifestEntry = MatchRow & {
   sources: readonly string[];
   excerpt_of?: string;
   excerpt_problem?: string;
+  private?: true;
 };
 
-type ManifestEdge = { from: string; rel: string; to: string };
+export type ManifestEdge = { from: string; rel: string; to: string };
 type ManifestEntries = { entries: readonly { id: string }[] };
 export type Manifest = {
   generated: string;
@@ -106,6 +107,15 @@ export function manifestClock(now: unknown): Date {
 type BuildOptions = { onMalformed?: OnMalformed | undefined };
 type ManifestInput = Pick<ShapedEntry, 'id' | 'data'>;
 
+export function* entryEdges({ id, data }: ManifestInput, relations: readonly string[] = EDGE_FIELDS): Generator<ManifestEdge> {
+  // Wrap scalar references so they are not iterated character by character.
+  for (const rel of relations) for (const to of [data[rel] ?? []].flat()) {
+    if (!to) continue;
+    if (typeof to !== 'string') throw new Error('buildManifest: expected a string edge target');
+    yield { from: id, rel, to };
+  }
+}
+
 export function buildManifest(vaultPath: string, now: unknown = new Date(), options?: BuildOptions): Manifest {
   const collector = manifestCollector(now, excerptProblems(vaultPath).problemOf);
   scanVault(vaultPath, [collector.consume], options);
@@ -142,15 +152,13 @@ export function manifestCollector(now: unknown, checkExcerpt: (id: string) => st
       related: data.related || [], contributing_ids: data.contributing_ids || [],
       sources: data.sources || [],
       ...(data.excerpt_of && { excerpt_of: data.excerpt_of }),
+      ...(data.private === true && { private: true }),
     }));
-    // Scalar fields (source_id, prompt_id) are wrapped so they are not iterated char by char.
-    for (const rel of EDGE_FIELDS) for (const to of [data[rel] ?? []].flat()) {
-      if (!to) continue;
-      if (typeof to !== 'string') throw new Error('buildManifest: expected a string edge target');
-      const key = `${id}\0${rel}\0${to}`;
+    for (const edge of entryEdges({ id, data })) {
+      const key = `${edge.from}\0${edge.rel}\0${edge.to}`;
       if (edgeKeys.has(key)) continue;
       edgeKeys.add(structuredClone(key));
-      edges.push(structuredClone({ from: id, rel, to }));
+      edges.push(structuredClone(edge));
     }
   }
   function finish(): Manifest {
@@ -190,6 +198,7 @@ function isManifestEntry(row: unknown): boolean {
   if (!isRecord(row) || typeof row.id !== 'string') return false;
   return Array.isArray(row.domain) && Array.isArray(row.topics)
     && strings(row.related) && strings(row.contributing_ids) && strings(row.sources)
+    && (row.private === undefined || row.private === true)
     && (row.subject === null || isRecord(row.subject))
     && ['type', 'title', 'excerpt_of', 'excerpt_problem'].every(key => row[key] === undefined || typeof row[key] === 'string')
     && ['summary', 'source_url', 'content_hash', 'volatility', 'last_verified', 'status', 'series',

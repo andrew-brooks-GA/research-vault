@@ -13,7 +13,7 @@ const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const FIX = join(ROOT, 'test', 'fixtures', 'teach');
 const VAULT = fixtureVault();
 const READING = join(ROOT, 'skills/research-teach/short-examples/reading.html');
-const USAGE = 'usage: research-vault teach record add|supersede ... | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
+const USAGE = 'usage: research-vault teach record add|supersede ... | course [workspace] | export [workspace] --out <dir> [--skip-ungated] [--include-private] | learner <workspace> [--confirm] | lint [--fix] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));

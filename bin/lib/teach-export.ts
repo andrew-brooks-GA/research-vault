@@ -15,9 +15,13 @@ import { courseState } from './short-course.ts';
 import { hasShortCoursePage, overShortMax, retiredShortLinks, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT } from './short-lesson.ts';
 import { screenName, screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { EXIT_FAIL } from './exit-codes.ts';
+import { citationIndex, extractCitations } from './citations.ts';
+import { privateEntryIds } from './graph.ts';
+import { normalizeUrlSafe } from './ids.ts';
+import { buildManifest } from './manifest.ts';
 
 type ServedBody = string | Buffer;
-type ExportOptions = { vaultPath: string; skipUngated?: boolean | undefined };
+type ExportOptions = { vaultPath: string; skipUngated?: boolean | undefined; includePrivate?: boolean | undefined; now?: Date | undefined };
 type ExportResult = { code: typeof EXIT_FAIL; lines: string[]; error: string | null } |
   { code: 0; lines: string[]; files: Map<string, ServedBody> };
 
@@ -218,9 +222,20 @@ export function gateReport({ notGated, refusals }: Pick<PageSelection, 'notGated
   return { lines, error };
 }
 
+function privateCitations(vaultPath: string, pages: ReadonlyMap<string, string>, now: Date): string[] {
+  const manifest = buildManifest(vaultPath, now);
+  const labelled = privateEntryIds(manifest);
+  if (!labelled.size) return [];
+  const citations = [...pages.values()].flatMap(extractCitations);
+  const { byUrl } = citationIndex(manifest.entries.filter(({ id }) => labelled.has(id))).select(citations);
+  const ids = citations.flatMap(({ type, value }) => type === 'id' ? [value]
+    : (byUrl.get(normalizeUrlSafe(value)) ?? []).map(({ id }) => id));
+  return [...new Set(ids.filter(id => labelled.has(id)))].sort();
+}
+
 // The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals. Nothing is
 // written here.
-export function exportWorkspace(ws: string, { vaultPath, skipUngated = false }: ExportOptions): ExportResult {
+export function exportWorkspace(ws: string, { vaultPath, skipUngated = false, includePrivate = false, now = new Date() }: ExportOptions): ExportResult {
   const nameOf = (path: string) => screenName(secretSafe(path));
   const { assets, shortPaths, refused, retired } = discoverExportPaths(ws);
   const leftOut = retired.map((path) => `left out ${nameOf(path)}: long lesson format`);
@@ -230,6 +245,10 @@ export function exportWorkspace(ws: string, { vaultPath, skipUngated = false }: 
 
   const shortInputs = readShortInputs(ws, vaultPath, shortPaths, skipUngated, refuse, ledgerReader());
   const selection = selectExportPages(ws, assets, shortInputs);
+  if (!includePrivate) {
+    const cited = privateCitations(vaultPath, selection.pages, now);
+    if (cited.length) return { code: EXIT_FAIL, lines: leftOut, error: `teach export: private entries cited: ${cited.map(nameOf).join(', ')}; nothing written` };
+  }
   const files: ExportFiles = new Map();
   for (const path of selection.assets) readServed(ws, files, path, refuse);
   renderCourse(files, selection, skipUngated);

@@ -5,7 +5,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { claimsFixture, fixtureVault, REPO_ROOT, testEnv, vaultSnapshot } from './helpers.mjs';
+import { claimsFixture, fixtureVault, put, REPO_ROOT, testEnv, vaultSnapshot } from './helpers.mjs';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 
 const TEACH = join(REPO_ROOT, 'skills', 'research-teach');
@@ -32,6 +32,24 @@ function course(t, { folder = 'ws', edit = () => {} } = {}) {
 const run = (args, options = {}) => spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'export', ...args], { encoding: 'utf8', env: testEnv(), timeout: 15000, ...options });
 const files = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(dir.length + 1)).sort();
 const refused = ({ status, stderr }, out) => { assert.equal(status, 1, stderr); assert.equal(existsSync(out), false); };
+
+test('teach export refuses a selected short page citing a private dependency', TIME, t => {
+  const note = '2026-01-01-cited-note';
+  const { ws, vault, out } = course(t, { edit(ws) {
+    const page = join(ws, PAGE);
+    writeFileSync(page, readFileSync(page, 'utf8').replaceAll('2026-01-01-example-source', note));
+  } });
+  const source = put(vault, 'source', '2026-01-01-private-item', { private: true, source_url: 'https://example.test/item' });
+  put(vault, 'note', note, { sources: [source] });
+  const before = vaultSnapshot(vault);
+  const result = run([ws, '--out', out, '--skip-ungated']);
+  refused(result, out);
+  assert.match(result.stderr, /private entries cited: 2026-01-01-cited-note/);
+  assert.deepEqual(vaultSnapshot(vault), before);
+  const included = run([ws, '--out', out, '--include-private']);
+  assert.equal(included.status, 0, included.stdout + included.stderr);
+  assert.ok(files(out).includes(PAGE));
+});
 
 test('teach export copies the course, its assets and the glossary, and nothing of the removed long format', TIME, (t) => {
   const { ws, out } = course(t, { edit: (ws) => {

@@ -14,6 +14,20 @@ import { REPO_ROOT, tmpVault, put, testEnv, captureCommandOutput } from './helpe
 
 const VAULT = fileURLToPath(new URL('./fixtures/vault', import.meta.url));
 
+test('manifest rows carry private true only for explicitly labelled entries', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-labelled', { private: true });
+  put(vault, 'source', '2026-01-01-false', { private: false });
+  put(vault, 'note', '2026-01-01-dependent', { sources: ['2026-01-01-labelled'] });
+  const rows = buildManifest(vault).entries;
+  assert.deepEqual(rows.map(row => [row.id, Object.hasOwn(row, 'private'), row.private]), [
+    ['2026-01-01-dependent', false, undefined],
+    ['2026-01-01-false', false, undefined],
+    ['2026-01-01-labelled', true, true],
+  ]);
+});
+
 test('builds one row per entry with last_verified derived', () => {
   const m = buildManifest(VAULT);
   const a = m.entries.find(e => e.id === '2026-01-01-a');

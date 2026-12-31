@@ -13,7 +13,7 @@ import { run } from '../bin/commands/export.ts';
 import { captureEntry } from '../bin/lib/capture-entry.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, testEnv, tmpVault, parseArgs, lintAndReport } from './helpers.mjs';
+import { REPO_ROOT, testEnv, tmpVault, parseArgs, lintAndReport, vaultSnapshot } from './helpers.mjs';
 
 // Hand-write an entry directly to disk (mirroring capture/lint tests) so we can build
 // question entries with controlled state/answer_summary the fixture vault lacks.
@@ -41,6 +41,63 @@ function seedQuestions(dir) {
   handWrite(dir, 'questions', 'question', '2026-01-01-q-empty', { question: 'Is Z true?', state: 'answered', answer_summary: '' });
   handWrite(dir, 'questions', 'question', '2026-01-01-q-open', { question: 'What about W?', state: 'open' });
 }
+
+function runExport(dir, ...args) {
+  return spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'export', '--vault', dir, ...args], { env: testEnv(), encoding: 'utf8', timeout: 15000 });
+}
+
+const exportedIds = ({ stdout }) => stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line).meta.id);
+
+test('export leaves out the private evidence chain through a cycle', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  handWrite(vault, 'sources', 'source', '2026-01-01-secret', { private: true, source_url: 'https://example.test/item' });
+  handWrite(vault, 'sources', 'source', '2026-01-01-excerpt', { excerpt_of: '2026-01-01-secret' });
+  handWrite(vault, 'notes', 'note', '2026-01-01-note', { sources: ['2026-01-01-excerpt'], summary: 'Private summary' });
+  handWrite(vault, 'questions', 'question', '2026-01-01-answer', { contributing: ['2026-01-01-note', '2026-01-01-cycle'], state: 'answered', answer_summary: 'Private summary' });
+  handWrite(vault, 'synthesis', 'synthesis', '2026-01-01-cycle', { contributing_ids: ['2026-01-01-answer'] });
+  handWrite(vault, 'snippets', 'snippet', '2026-01-01-snippet', { source_id: '2026-01-01-secret' });
+  handWrite(vault, 'questions', 'question', '2026-01-01-public', { related: ['2026-01-01-secret'], state: 'answered', answer_summary: 'Public answer' });
+  const args = ['--scope', 'source,note,question,synthesis,snippet'];
+  const masked = runExport(vault, ...args);
+  assert.equal(masked.status, 0, masked.stderr);
+  assert.deepEqual(exportedIds(masked), ['2026-01-01-public']);
+  assert.match(masked.stderr, /export: skipped 5 private entries/);
+  const included = runExport(vault, ...args, '--include-private');
+  assert.equal(included.status, 0, included.stderr);
+  assert.deepEqual(exportedIds(included), ['2026-01-01-answer', '2026-01-01-cycle', '2026-01-01-note', '2026-01-01-public', '2026-01-01-secret', '2026-01-01-snippet']);
+});
+
+test('export applies a later private label from the live vault', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const source = { source_url: 'https://example.test/item' };
+  handWrite(vault, 'sources', 'source', '2026-01-01-source', source);
+  handWrite(vault, 'questions', 'question', '2026-01-01-answer', { contributing: ['2026-01-01-source'], state: 'answered', answer_summary: 'An answer' });
+  writeFileSync(join(vault, '.vault-manifest.json'), JSON.stringify(buildManifest(vault)));
+  const before = runExport(vault);
+  assert.equal(before.status, 0, before.stderr);
+  assert.deepEqual(exportedIds(before), ['2026-01-01-answer']);
+  handWrite(vault, 'sources', 'source', '2026-01-01-source', { ...source, private: true });
+  const after = runExport(vault);
+  assert.equal(after.status, 0, after.stderr);
+  assert.deepEqual(exportedIds(after), []);
+  assert.match(after.stderr, /export: skipped 1 private entry\n/);
+});
+
+test('export refuses a non-Boolean private label before writing', t => {
+  const root = tmpVault();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'vault');
+  handWrite(vault, 'questions', 'question', '2026-01-01-answer', { private: 'yes', state: 'answered', answer_summary: 'An answer' });
+  const before = vaultSnapshot(vault);
+  const out = join(root, 'copy.jsonl');
+  const result = runExport(vault, '--out', out);
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stderr, /private must be a Boolean/);
+  assert.equal(existsSync(out), false);
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
 
 test('default export emits only answered questions with a non-empty answer_summary', () => {
   const dir = freshVault();

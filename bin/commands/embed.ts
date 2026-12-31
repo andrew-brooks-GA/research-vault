@@ -1,8 +1,7 @@
 import { join, dirname } from 'node:path';
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { resolveVault } from '../lib/resolve.ts';
-import { buildExport } from '../lib/exportjsonl.ts';
-import { buildManifest } from '../lib/manifest.ts';
+import { buildExport, privateExportCount } from '../lib/exportjsonl.ts';
 import { TYPE_FOLDER, writeAtomic } from '../lib/fsutil.ts';
 import { EMBEDDING_REQUEST_FAILED, INDEX, embeddingGate, embedTexts, invalidVectorError } from '../lib/embed.ts';
 import { EMBEDDING_CHUNK_DEFAULT_CHARS, EMBEDDING_OVERLAP_DEFAULT_CHARS } from '../lib/projectconfig.ts';
@@ -13,7 +12,6 @@ import type { parseArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL } from '../lib/exit-codes.ts';
 import { isoDay } from '../lib/time.ts';
 
-type ManifestEntry = ReturnType<typeof buildManifest>['entries'][number];
 type ExportRecord = ReturnType<typeof buildExport>[number];
 
 const BATCH = 64;
@@ -24,8 +22,12 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (!gate) return EXIT_FAIL;
   const { cfg, display } = gate;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-  const superseded = new Set(buildManifest(vaultPath, now).entries.filter((entry: ManifestEntry) => entry.status === 'superseded').map((entry: ManifestEntry) => entry.id));
-  const windows = buildExport(vaultPath, { scope: Object.keys(TYPE_FOLDER), includeBodies: true, ackDataEgress: true, chunk: cfg.chunk ?? EMBEDDING_CHUNK_DEFAULT_CHARS, overlap: cfg.overlap ?? EMBEDDING_OVERLAP_DEFAULT_CHARS, now: isoDay(now) }).filter((exportWindow: ExportRecord) => !superseded.has(exportWindow.meta.id));
+  const windows = buildExport(vaultPath, {
+    scope: Object.keys(TYPE_FOLDER), activeOnly: true, includeBodies: true, ackDataEgress: true,
+    includePrivate: args['include-private'] === true,
+    onPrivateSkipped: count => process.stderr.write(privateExportCount('embed', count)),
+    chunk: cfg.chunk ?? EMBEDDING_CHUNK_DEFAULT_CHARS, overlap: cfg.overlap ?? EMBEDDING_OVERLAP_DEFAULT_CHARS, now: isoDay(now),
+  });
   const entries = new Set(windows.map((exportWindow: ExportRecord) => exportWindow.meta.id)).size;
   const fetch = typeof args.fetch === 'function' ? args.fetch : undefined;
   const lines: string[] = [];

@@ -3,7 +3,9 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { textValue } from './escape.ts';
 import { walkEntries, readEntry } from './fsutil.ts';
-import { lastVerified } from './manifest.ts';
+import { entryEdges, lastVerified } from './manifest.ts';
+import type { ManifestEdge } from './manifest.ts';
+import { PRIVATE_RELS, privateEntryIds } from './graph.ts';
 import { loadSchema } from './schema.ts';
 import { staleness } from './stale.ts';
 import { isoDay } from './time.ts';
@@ -11,6 +13,9 @@ import { isoDay } from './time.ts';
 type ExportOptions = {
   scope?: readonly string[] | null | undefined;
   includeBodies?: boolean;
+  includePrivate?: boolean;
+  activeOnly?: boolean;
+  onPrivateSkipped?: (count: number) => void;
   ackDataEgress?: boolean;
   chunk?: string | number | null | undefined;
   overlap?: string | number | null | undefined;
@@ -59,10 +64,16 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
   const tiers: readonly unknown[] = schema?.taxonomy.authority_tier ?? [];
   if (opts.minAuthority && !tiers.includes(opts.minAuthority)) throw new Error(`--min-authority must be one of ${tiers.join(', ')}`);
   const now = new Date(opts.now || isoDay(new Date()));
-  const records: ExportRecord[] = [];
+  let records: ExportRecord[] = [];
+  const entries: { id: string; private?: boolean | undefined }[] = [];
+  const edges: ManifestEdge[] = [];
   for (const abs of walkEntries(vaultPath)) {
     const { id, data, body } = readEntry(abs);
-    if (!scope.includes(data.type) || data.excerpt_of) continue; // An excerpt repeats its source.
+    if (!opts.includePrivate) {
+      entries.push({ id, private: data.private });
+      for (const edge of entryEdges({ id, data }, PRIVATE_RELS)) edges.push(edge);
+    }
+    if (!scope.includes(data.type) || data.excerpt_of || (opts.activeOnly && data.status === 'superseded')) continue;
     const last = lastVerified(data.verifications);
     if (opts.freshOnly) {
       if (schema === null) throw new Error('buildExport: expected a schema for --fresh-only');
@@ -78,12 +89,22 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
     }
     records.push({ input: data.title || id, output: includeBodies ? body : (data.summary != null ? textValue(data.summary) : ''), meta });
   }
+  if (!opts.includePrivate) {
+    const excluded = privateEntryIds({ entries, edges });
+    const before = records.length;
+    records = records.filter(record => !excluded.has(record.meta.id));
+    if (records.length !== before) opts.onPrivateSkipped?.(before - records.length);
+  }
   records.sort((left: ExportRecord, right: ExportRecord) => compareText(left.meta.id, right.meta.id));
   if (chunk === null) return records;
   return records.flatMap((record: ExportRecord) => {
     const ws = windows(record.output, chunk, overlap);
     return ws.map((window: TextWindow, index: number) => ({ input: record.input, output: window.text, meta: { ...record.meta, chunk: { index, start: window.start, end: window.end, total: ws.length } } }));
   });
+}
+
+export function privateExportCount(command: string, count: number): string {
+  return `${command}: skipped ${count} private ${count === 1 ? 'entry' : 'entries'}\n`;
 }
 
 export function toJsonl(records: readonly unknown[]): string { return records.map((record: unknown) => JSON.stringify(record)).join('\n') + (records.length ? '\n' : ''); }

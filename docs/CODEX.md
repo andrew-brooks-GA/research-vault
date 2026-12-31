@@ -44,6 +44,8 @@ The nine full workflow skills retain their research names. Codex-generated instr
 
 There is no automatic interception guarantee for hosted web search. Search the vault explicitly before web research. The generated instructions and session hook repeat this requirement.
 
+The CLI commands `export` and `embed` omit entries labelled private and entries that depend on them. `teach export` refuses to copy a selected short page that cites one. The `--include-private` flag allows these entries. See [Private entries](REFERENCE.md#private-entries).
+
 ## Claims review
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 

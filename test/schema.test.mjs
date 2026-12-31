@@ -302,7 +302,7 @@ test('fieldOrder returns deterministic key order for a type', () => {
 test('fieldOrder uses the source field order for a one-element source list', () => {
   assert.deepEqual(fieldOrder(loadSchema(REPO_ROOT), ['source']), [
     'title', 'type', 'created', 'updated', 'domain', 'stage', 'topics', 'status', 'related',
-    'volatility', 'verifications', 'superseded_by', 'source_type', 'source_url', 'source_author',
+    'volatility', 'verifications', 'superseded_by', 'private', 'source_type', 'source_url', 'source_author',
     'source_date', 'captured_via', 'attachments', 'content_hash', 'subject', 'series',
     'authority_tier', 'authority_basis', 'summary', 'excerpt_of', 'excerpt_lines',
   ]);
@@ -311,7 +311,7 @@ test('fieldOrder uses the source field order for a one-element source list', () 
 test('fieldOrder returns only common fields for an unreadable type', () => {
   assert.deepEqual(fieldOrder(loadSchema(REPO_ROOT), { toString: 1 }), [
     'title', 'type', 'created', 'updated', 'domain', 'stage', 'topics', 'status', 'related',
-    'volatility', 'verifications', 'superseded_by',
+    'volatility', 'verifications', 'superseded_by', 'private',
   ]);
 });
 

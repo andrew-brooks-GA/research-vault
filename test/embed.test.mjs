@@ -108,6 +108,25 @@ export async function recordEmbeddingRun(run, { fetch = fakeFetch(), ...args }) 
   } finally { process.stdout.write = so; process.stderr.write = se; }
 }
 
+test('embed sends only public windows when private evidence forms a chain', async t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const cwd = boundRepo(vault, { url: LOOPBACK_ENDPOINT, model: 'fake' });
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  embeddingEnv(t);
+  const source = put(vault, 'source', '2026-01-01-item', { private: true, source_url: 'https://example.test/item' }, 'Item text');
+  const note = put(vault, 'note', '2026-01-01-note', { sources: [source], summary: 'Private summary' }, 'Note body');
+  put(vault, 'question', '2026-01-01-answer', { contributing: [note], state: 'answered', answer_summary: 'Private summary' });
+  put(vault, 'note', '2026-01-01-public', { related: [source] }, 'Public body');
+  const masked = await recordEmbeddingRun(embedRun, { cwd, vault });
+  assert.equal(masked.status, 0, masked.stderr);
+  assert.deepEqual(masked.calls.map(({ init }) => JSON.parse(init.body).input), [['Public body']]);
+  assert.match(masked.stderr, /embed: skipped 3 private entries/);
+  const included = await recordEmbeddingRun(embedRun, { cwd, vault, 'include-private': true });
+  assert.equal(included.status, 0, included.stderr);
+  assert.deepEqual(included.calls.map(({ init }) => JSON.parse(init.body).input), [['Private summary', 'Item text', 'Note body', 'Public body']]);
+});
+
 test('embedTexts posts { input, model } as JSON, adds the bearer key only when set, reads both response shapes, and throws on a bad status or count (spec 34 D2)', async (t) => {
   const cfg = { url: 'https://h/e', model: 'm' };
   embeddingEnv(t, cfg.url);

@@ -44,7 +44,7 @@ type Candidate = Candidates['uncovered'][number]['hits'][number] & { reasons?: C
 type ExportResult = ReturnType<typeof exportWorkspace>;
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const USAGE = 'usage: research-vault teach record add|supersede ... | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>';
+const USAGE = 'usage: research-vault teach record add|supersede ... | course [workspace] | export [workspace] --out <dir> [--skip-ungated] [--include-private] | learner <workspace> [--confirm] | lint [--fix] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>';
 
 // The verbs of the long lesson format. An old workspace's ./check wrapper still calls the third.
 const REMOVED_VERBS = new Set(['attempt', 'cast', 'check', 'progress', 'readme']);
@@ -387,7 +387,7 @@ function warnLongLessons(ws: string): void {
 }
 
 // Run every check before the first write.
-function exportCopy(ws: string, args: Args) {
+function exportCopy(ws: string, args: Args, now: Date) {
   const target = textFlag(args, 'out');
   if (target === undefined) return usage();
   warnLongLessons(ws);
@@ -401,7 +401,7 @@ function exportCopy(ws: string, args: Args) {
   for (const folder of [LESSONS_DIR, 'reference', ASSET_DIR, 'brand', SHORT_DIR]) if (mayBeInside(join(ws, folder), dir)) return refuse(`--out ${shownDir} is inside the workspace's ${folder}/`);
   const st = statSync(dir, { throwIfNoEntry: false });
   if (st && !(st.isDirectory() && readdirSync(dir).length === 0)) return refuse(`--out ${shownDir} exists and is not an empty directory`);
-  const exported: ExportResult = exportWorkspace(ws, { vaultPath, skipUngated: args['skip-ungated'] === true });
+  const exported: ExportResult = exportWorkspace(ws, { vaultPath, skipUngated: args['skip-ungated'] === true, includePrivate: args['include-private'] === true, now });
   if (exported.lines.length) out(exported.lines.join('\n'));
   if (exported.code) {
     if (exported.error) process.stderr.write(exported.error + '\n');
@@ -619,7 +619,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (verb === 'export') {
     const ws = workspace(sub, true);
     if (!ws) return usage();
-    return exportCopy(ws, args);
+    return exportCopy(ws, args, now);
   }
   if (verb === 'serve') {
     const ws = workspace(sub, true);
