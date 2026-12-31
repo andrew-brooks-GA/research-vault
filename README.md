@@ -26,7 +26,7 @@ flowchart LR
 - **Skills:** the procedures Claude follows to research, capture, cite, review and teach.
 - **Agents:** the judgement. Separate agents read web pages, draw conclusions, and check claims against the evidence.
 - **Research server:** a local MCP server used in protected research runs. It validates what agents hand in, gives reviewers the evidence, and writes entries to the vault.
-- **Vault interface:** search, read, check citations and save a cited source from any project, as JSON on the command line (`research-vault api v1`) or through the `vault` MCP server. See [Versioned vault interface](docs/REFERENCE.md#versioned-vault-interface).
+- **Vault interface:** search, read, check citations and save a cited source from any project that has a vault, as JSON on the command line (`research-vault api v1`) or through the `vault` MCP server. See [Versioned vault interface](docs/REFERENCE.md#versioned-vault-interface).
 - **Hooks:** the automatic steps. They count stale entries when a session starts, show matching entries before a web search, and fix formatting across the vault after Claude edits an entry. They can also hold the end of a turn when a changed document that needs review has not passed it.
 
 Code checks what can be checked exactly, agents judge meaning, and you decide what neither can settle.

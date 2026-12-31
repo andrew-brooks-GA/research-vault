@@ -287,7 +287,7 @@ Ids are `<date>-<slug>`, and a title whose slug would be empty (no ASCII letter 
 
 Four operations require a command rather than prose, by design: `lint` (correctness is checked, not asserted), `init`, `refresh` (network opt-in) and `export` (leaves the vault).
 
-For an entry with `captured_via: mcp:<name>`, `refresh`, `capture --fill` and `verify --quotes` open no connection. Refresh lists the entry as `unreachable`, fill refuses it, and quote checking uses its stored text. When a check needs the item, it says `read through the MCP server <name>; read it there and run verify`. Nonempty stored message text counts for quotes and evidence even below 200 characters. A hash alone still gives `no-body` in `gate evidence`. The minimum length of a quote still applies. Run `verify` with `--by-id` for an agent check and use a confirming result to update freshness.
+For an entry with `captured_via: mcp:<name>`, `refresh`, `capture --fill` and `verify --quotes` open no connection. Refresh lists the entry as `unreachable`, fill refuses it, and quote checking uses its stored text. When a check needs the item, it says `read through the MCP server <name>; read it there and run verify`. The stored text of a message counts for quotes and evidence even below 200 characters. A hash alone still gives `no-body` in `gate evidence`. The minimum length of a quote still applies. Run `verify` with `--by-id` for an agent check and use a confirming result to update freshness.
 
 **Times and counts.** Set `RESEARCH_VAULT_TRACE=1` to print elapsed milliseconds and call counts on standard error for the phases that ran: `load`, `command`, `entry-read` and `git`. The total starts at process launch, and phases can overlap. Entry-read attempts include failures. The read totals count each read that returned text and its UTF-8 bytes, including repeat reads. With `RESEARCH_VAULT_TRACE_LOG=<absolute path>`, each traced hook attempts to append one JSON line with a timestamp, hook name, total milliseconds, read count and byte count. Trace lines contain no query, entry ID, title or path.
 
@@ -703,9 +703,9 @@ The independent job, `floor-smoke`, on Linux with Node 24.12.0 runs `node script
 
 See the `host` row in the [command table](#commands) for usage and [Codex setup](CODEX.md) for trust, limitations and migration.
 
-`host review codex` exits 0 for `PASS` or `READS`, 1 for `FAIL-as-sent`, `INCOMPLETE` or `REVISE`, and 2 on a refusal or error.
+`host review codex` exits 0 for `PASS`, 1 for `FAIL-as-sent` or `INCOMPLETE`, and 2 on a refusal or error.
 
-Both roles accept `--timeout <minutes>` with a whole number from 1 to 120.
+`host review codex` accepts `--timeout <minutes>` with a whole number from 1 to 120.
 
 ## Resumable capture (opt-in)
 <!-- evidence: 2026-11-17-capture-operation-lines-research-vault-issue 2026-11-17-probe-capture-verify-capture-operation-gate 2026-11-17-second-probe-log-capture-verify-writes -->
