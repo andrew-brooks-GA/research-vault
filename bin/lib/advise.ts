@@ -147,13 +147,17 @@ function listUsage(vaultPath: string, manifest: Manifest) {
         }
       }
       if (ev.topic) {
-        const topicKey = String(ev.topic);
+        const topicKey = tryTextValue(ev.topic);
+        if (topicKey === undefined) continue;
         let usage = topics.get(topicKey);
         if (usage === undefined) topics.set(topicKey, usage = { queried: 0, noMatch: 0 });
         usage.queried++;
         if (ev.outcome === 'no-match') usage.noMatch++;
       }
-    } else if (kind === 'cited' && ev.id) count(cited, String(ev.id));
+    } else if (kind === 'cited' && ev.id) {
+      const key = tryTextValue(ev.id);
+      if (key !== undefined) count(cited, key);
+    }
   }
   const entries = manifest.entries.filter(entry => surfaced.has(entry.id) || cited.has(entry.id)).map(countedEntry => ({ id: countedEntry.id, surfaced: surfaced.get(countedEntry.id) ?? 0, cited: cited.get(countedEntry.id) ?? 0 })).sort((left, right) => compareText(left.id, right.id));
   const cold = manifest.entries.filter(uncitedCandidate => uncitedCandidate.type === 'source' && uncitedCandidate.status !== 'superseded' && !cited.has(uncitedCandidate.id));

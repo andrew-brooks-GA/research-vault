@@ -4,7 +4,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseFrontmatter } from './frontmatter.ts';
-import { matchRows } from './manifest.ts';
+import { matchRows, topicExpander } from './manifest.ts';
 import type { buildManifest } from './manifest.ts';
 import { isInside } from './containment.ts';
 import { traverse } from './graph.ts';
@@ -338,10 +338,7 @@ export function lintPathTerms(lines: readonly Pick<PathLine, 'terms'>[], newTerm
 // (pool entries only are read). Candidates come from the vault's own filters (matchRows) and traverse.
 export const topicSlug = (topic: unknown): string => String(topic).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
 export function pathCandidates({ lines, floor, cites, manifest, topics, aliases = {}, readBody = () => '' }: CandidateOptions): Candidates {
-  const expand = (topic: unknown) => {
-    const key = String(topic);
-    return Object.hasOwn(aliases, key) ? aliases[key] : topic; // S-13: a topic is not an Object.prototype member
-  };
+  const expand = topicExpander(aliases);
   const rows = manifest.entries.filter((row: CandidateEntry) => row.status !== 'superseded');
   // Topic and text filters do not need domain.
   const searchable = (entries: readonly CandidateEntry[]) => entries.map((row: CandidateEntry) => ({

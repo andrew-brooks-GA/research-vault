@@ -431,6 +431,34 @@ test('advise skips non-record usage rows and counts queried ids only from lists'
   });
 });
 
+test('advise skips a queried usage topic that cannot become text', (t) => {
+  const vault = tmpVault('rv-advise-usage-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  src(vault, '2026-01-01-odd', { topics: [{ toString: 'x' }] });
+  writeUsageLines(vault, { kind: 'queried', topic: { toString: 'x' } },
+    { kind: 'queried', topic: 'compass', outcome: 'hits' });
+  const result = spawnSync(process.execPath, [CLI, 'advise', '--vault', vault, '--json'], {
+    env: testEnv(), encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout).usage.topics, { compass: { queried: 1, noMatch: 0 } });
+});
+
+test('advise skips a cited usage id that cannot become text', (t) => {
+  const vault = tmpVault('rv-advise-usage-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  src(vault, '2026-01-01-ordinary');
+  writeUsageLines(vault, { kind: 'cited', id: { toString: 'x' } },
+    { kind: 'cited', id: '2026-01-01-ordinary' });
+  const result = spawnSync(process.execPath, [CLI, 'advise', '--vault', vault, '--json'], {
+    env: testEnv(), encoding: 'utf8', timeout: 10000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout).usage.entries, [{ id: '2026-01-01-ordinary', surfaced: 0, cited: 1 }]);
+});
+
 test('a number as a whole usage event adds no usage', t => {
   const dir = tmpVault('rv-advise-usage-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));

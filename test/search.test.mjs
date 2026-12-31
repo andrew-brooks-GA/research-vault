@@ -157,6 +157,21 @@ test('search --text finds the ordinary entry when another topic cannot be conver
   assert.deepEqual(searchVault(dir, { text: 'compass' }).map(e => e.id), ['2026-01-02-ordinary']);
 });
 
+test('CLI search --topic finds text topics beside a topic that cannot become text', (t) => {
+  const vault = tmpVault('rv-search-topic-shape-');
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'note', '2026-01-01-odd', { topics: [{ toString: 'x' }] });
+  put(vault, 'note', '2026-01-02-compass', { topics: ['compass'] });
+
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'),
+    'search', '--vault', vault, '--topic', 'compass', '--json'], {
+    env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout).map(({ id }) => id), ['2026-01-02-compass']);
+});
+
 test('search prints an unreadable authority tier in the text suffix', async t => {
   const dir = tmpVault('rv-search-tier-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));

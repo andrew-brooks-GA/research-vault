@@ -3,7 +3,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { assertInsideVault, compareContainment } from './containment.ts';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { textValue } from './escape.ts';
+import { textValue, tryTextValue } from './escape.ts';
 import { TYPE_FOLDER, writeAtomic } from './fsutil.ts';
 import type { ShapedEntry } from './fsutil.ts';
 import { scanVault } from './vault-scan.ts';
@@ -283,13 +283,18 @@ const joinText = (list: readonly unknown[]): string => {
   catch { return list.map(item => textValue(item ?? '')).join(' '); }
 };
 
+// A topic as the vocabulary spells it, using only the alias map's own keys.
+export function topicExpander(aliases: Readonly<Record<string, unknown>>): (topic: unknown) => unknown {
+  return (topic) => {
+    const key = tryTextValue(topic);
+    return key !== undefined && Object.hasOwn(aliases, key) ? aliases[key] : topic;
+  };
+}
+
 // The in-memory filters (type, domain, series, topic through the aliases, text over title, topics and
 // summary) over manifest rows; shared with `teach path candidates`, which runs them over one manifest.
 export function matchRows<Row extends MatchRow>(rows: Row[], filters: Query, aliases: Readonly<Record<string, unknown>> = {}): Row[] {
-  const expand = (topic: unknown): unknown => {
-    const key = String(topic);
-    return Object.hasOwn(aliases, key) ? aliases[key] : topic; // S-13: a topic is not an Object.prototype member
-  };
+  const expand = topicExpander(aliases);
   if (filters.type) rows = rows.filter((row: Row) => row.type === filters.type);
   if (filters.domain) rows = rows.filter((row: Row) => row.domain.includes(filters.domain));
   if (filters.series) rows = rows.filter((row: Row) => row.series === filters.series);

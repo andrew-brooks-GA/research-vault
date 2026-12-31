@@ -407,6 +407,22 @@ test('CLI teach path candidates: no topic exits 2; with --topic it prints the gr
   assert.equal(l.stdout, 'lint: clean\nwarning WARN_PATH_TERM_UNPLANNED  PATH.md: New to me term "octuple" is on no line\'s terms: (PATH-FORMAT: every New to me term appears on a line); teach path candidates lists the vault\'s entries for it\n');
 });
 
+test('CLI teach path candidates pools text topics beside a topic that cannot become text', (t) => {
+  const ws = copyFixture();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const vault = join(ws, 'vault');
+  put(vault, 'note', '2026-01-01-odd', { topics: [{ toString: 'x' }] });
+  put(vault, 'note', '2026-01-02-compass', { topics: ['compass'] });
+
+  const result = spawnSync(process.execPath, [BIN, 'teach', 'path', 'candidates', ws,
+    '--vault', vault, '--topic', 'compass'], { env: testEnv(), encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.match(result.stdout, /topics: compass 1 \| pool 1 \| cited 0/);
+  assert.match(result.stdout, /^  2026-01-02-compass \[note\]/m);
+  assert.doesNotMatch(result.stdout, /2026-01-01-odd/);
+});
+
 test('CLI teach path candidates skips an outside entry body', t => {
   const ws = copyFixture();
   t.after(() => rmSync(ws, { recursive: true, force: true }));
