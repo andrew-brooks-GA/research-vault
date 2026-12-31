@@ -1603,6 +1603,12 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate-record.ts', 'skills/research-claims-gate/SKILL.md', 'the skill tells the controller to check unread units in the MERIT output', 'unreviewed'],
   ['bin/lib/gate-render.ts', 'bin/lib/gate-reply.ts', 'uncovered citation values are quoted material', 'uncovered:'],
   ['bin/lib/gate-render.ts', 'skills/research-claims-gate/SKILL.md', 'uncovered citation values in file prompts are quoted material', 'uncovered:'],
+  ['bin/lib/citations.ts', 'skills/research-claims-gate/SKILL.md', 'repository file evidence declaration', 'evidence-file:'],
+  ['bin/lib/evidence-files.ts', 'agents/claims-reviewer.md', 'a repository file entry follows the rules of its entry type'],
+  ['bin/lib/evidence-files.ts', 'vault-template/meta/freshness-policy.md', 'a source copy confirms the original file was read', 'refetched-source'],
+  ['bin/lib/evidence-files.ts', 'SECURITY.md', 'the review copy holds all vault entries and repository files', 'review-copy'],
+  ['bin/lib/evidence-files.ts', 'bin/lib/gate-reply.ts', 'the reply explains which file each generated entry represents', 'repository-file-'],
+  ['bin/lib/gate-record.ts', 'bin/lib/gate-reply.ts', 'later comparisons use the line numbers and entry IDs kept in a finding', 'open finding'],
   ...['docs/REFERENCE.md', 'test/research-review.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/gate-record.ts', endpoint, 'the review repair code for a run PASS blocked by an open comparison', 'open-comparison']),
   ['bin/commands/gate.ts', 'skills/research-claims-gate/SKILL.md', 'gate record takes the review hash with --expect', '--expect'],

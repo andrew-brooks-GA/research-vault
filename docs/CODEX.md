@@ -79,7 +79,7 @@ On exit 0 or 1, the command writes the JSON report to `--out`, prints the review
 - **1** for `FAIL-as-sent` or `INCOMPLETE`.
 - **2** for a review refusal, review failure or flag error. A thrown review error prints an `error:` line on stderr. See [Commands](REFERENCE.md#commands) for flag diagnostics. Ignore any file at `--out` after exit 2. The only accepted value for `--role` is `claims-reviewer`.
 
-A claims review is lost when an entry of the vault or a listed image changes before it ends, since the reviewer may search every entry. The error names what changed: `listed evidence`, `image` or `other entry`. If only other entries changed, review again when no other session writes to the vault.
+The reviewer may search every vault entry. A change during review to an entry, a listed image or a named repository file discards the result. The error identifies the change as `listed evidence`, `image`, `other entry` or `repository file`. If only other entries changed, review again when no other session writes to the vault.
 
 For evidence not cited in the draft, add `--extra <comma-separated-entry-ids>`. The runner checks citations and constructs the changed-unit evidence list. It refuses stale/superseded or uncovered extra evidence. Choose a new `--out` path in an existing folder. The path with `.unusable.txt` appended must also be new.
 
@@ -93,13 +93,15 @@ The installed `$research-claims-gate` skill follows `gate next <draft>` through 
 
 When `gate next` prints `--parts`, write the folder with that command and review each part with `host review codex --draft <draft> --part <n> --replies <folder>` and the same `--vault`, `--extra` and `--final`. The command saves the reply as `part-<n>-reply.md` and writes no report. It does not save a reply that is too large or names another round. It refuses a folder of an earlier round and an existing reply. Record the folder with `gate record <draft> --replies <folder> --requested <model>/<effort> --host codex/fresh-cli-read-only`, since it holds no report. After an unusable reply, rename that file and review the part again; the other replies stay.
 
+For a draft with an `evidence-file:` declaration, use `host review codex`. A whole review creates a temporary `review-copy` holding the vault entries and the named repository files as entries. It removes the copy at the end. A part reads the `review-copy` in its `--replies` folder and refuses a folder without one. A refused file or ID gives `error: <message>`, exit 2 and no report. A repository file changed during review gives `error: evidence changed during review; result not recorded: repository file <path> (changed)`. Without a binding for a repository draft the command gives `error: review draft must be in a bound project or vault` and exits 2.
+
 `gate record --reply` takes a Codex claims report up to 16 MiB. A raw reply can be up to 262,144 bytes. The same limit applies to the report's `response` measured in UTF-8 bytes.
 
-The claims reviewer uses `unread` to list the draft, listed entries or listed images it tried to open and could not. When `unread` names files, with no blank name, and the round is the current one, the runner exits 2 and writes neither a report nor a saved reply. Check that the Codex CLI can read the files or use the native reviewer below.
+The claims reviewer uses `unread` to list the draft, listed entries or listed images it tried to open and could not. When `unread` names files, with no blank name, and the round is the current one, the runner exits 2 and writes neither a report nor a saved reply. Check that the Codex CLI can read the files. For drafts without repository evidence, the native reviewer below is also available.
 
 After a completed review with unchanged inputs, the runner saves a nonblank unusable claims reply verbatim to `<out>.unusable.txt` and exits 2. If it prints a `gate record` command, run it with the installed launcher in place of `research-vault`. Then run `gate next`. See [Unusable claims replies](REFERENCE.md#binding-a-repo-to-a-vault) for the conditions and how to record a corrected copy.
 
-If the Codex CLI is missing or cannot read the files, start a fresh Codex session with the native agent **research-vault-claims-reviewer**. Give it the absolute draft and vault paths and this evidence instruction.
+Use the native agent **research-vault-claims-reviewer** only for drafts without repository evidence. If the Codex CLI is missing or cannot read those files, start a fresh Codex session with that agent. Give it the absolute draft and vault paths and this evidence instruction.
 
 ```text
 Draft: <absolute draft path>
