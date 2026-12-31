@@ -50,6 +50,8 @@ Known limits:
 
 Binding lookup by the hooks and by every command except `trust` reads a `.research-vault.json` only when it is a regular file of at most 1 MiB. A link at that name whose target exists, a folder, a FIFO or a device is refused, and lookup does not go on to a binding higher up.
 
+A malformed `references.hosts` list is reported by the post-edit hook and `doctor`. It is advisory configuration and the claims gate still checks staged drafts. An acknowledged binding that selects an outside vault needs `research-vault trust` again after the list is added.
+
 ## Local writers
 
 The shared vault writer checks that the vault folder exists before taking its lock. URL-list ingest, `embed` and semantic search check for the folder before sending requests.

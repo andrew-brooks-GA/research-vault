@@ -7,13 +7,16 @@
 //   file reports its code rows, and a code.versions file every link whose pin now differs from it (spec 15).
 import { startTrace } from '../bin/lib/trace.ts';
 import { readFileSync } from 'node:fs';
-import { join, dirname, resolve, extname } from 'node:path';
+import { basename, join, dirname, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../bin/lib/resolve.ts';
+import { referenceHosts } from '../bin/lib/addresses.ts';
+import { secretSafe } from '../bin/lib/secrets.ts';
+import { FOLDER_TYPE, readEntry } from '../bin/lib/fsutil.ts';
 import { displayPath, isInside, quotedPath } from '../bin/lib/containment.ts';
 import { fixVault, lintAndCompare, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { expandFiles, insideFileFilter } from '../bin/lib/files.ts';
-import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
+import { checkCitations, extractCitations, unrecordedAddresses } from '../bin/lib/citations.ts';
 import { advisoryManifest } from '../bin/lib/manifest-stamp.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
@@ -88,7 +91,10 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
     const entries = advisoryManifest(vaultPath, manifestNow).entries;
     const citations = extractCitations(readFileSync(file, 'utf8'));
     const rows = checkCitations(citations, entries, loadSchema(PLUGIN_ROOT), now);
-    lines = rows.filter((citationRow) => citationRow.status !== 'ok').map((citationRow) => `research-vault: ${citationRow.status.toUpperCase()} ${screenText(citationRow.value, OUTPUT_TEXT_MAX)} in ${screenName(key)}`);
+    lines = rows.filter(row => row.status !== 'ok').map(row => {
+      const value = row.type === 'url' && row.status === 'uncovered' ? secretSafe(row.value) : row.value;
+      return `research-vault: ${row.status.toUpperCase()} ${screenText(value, OUTPUT_TEXT_MAX)} in ${screenName(key)}`;
+    });
     // The usage log (spec 29): one cited event per id this file newly cites; the log is the only state.
     // A URL citation's id is the one checkCitations chose for it.
     try {
@@ -122,7 +128,23 @@ function manifestFailureLine(error: unknown, action: 'rebuilt' | 'compared' = 'r
   return `research-vault: ${message}${code === undefined ? '' : ` (${code})`}. Run research-vault manifest --rebuild`;
 }
 
-async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: Date): Promise<string> {
+// The addresses on a listed host in the body of an edited entry that no source records.
+function unrecordedLines(vaultPath: VaultRoot, editedPath: string, cwd: string, now: Date): string[] {
+  const references = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) })?.config.references;
+  const { hosts, problem } = referenceHosts(references ?? {});
+  if (problem !== undefined) return [`research-vault: ${problem}; the list in .research-vault.json is ignored`];
+  if (!hosts.length) return [];
+  const file = resolve(editedPath);
+  if (extname(file) !== '.md') return [];
+  const { entries } = advisoryManifest(vaultPath, now);
+  const edited = entries.find(({ id, type }) => id === basename(file, '.md') && FOLDER_TYPE[basename(dirname(file))] === type);
+  if (edited === undefined || edited.type === 'source') return [];
+  const recorded = entries.filter(({ type }) => type === 'source').map(({ source_url: address }) => address);
+  return unrecordedAddresses(readEntry(file).body, recorded, hosts)
+    .map(address => `research-vault: UNCOVERED ${screenText(secretSafe(address), OUTPUT_TEXT_MAX)}: no source entry records this page`);
+}
+
+async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, cwd: string, now: Date): Promise<string> {
   const lines: string[] = [];
   const write = await writeToVault(vaultPath, 'post-edit', held => {
     const schema = loadSchema(PLUGIN_ROOT, { vaultPath: held });
@@ -157,7 +179,8 @@ async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: D
       }
     }
   }
-  return limitedContext(lines);
+  try { return limitedContext([...lines, ...unrecordedLines(vaultPath, editedPath, cwd, now)]); }
+  catch { return limitedContext(lines); } // Lint reports an entry that cannot be read.
 }
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
@@ -178,7 +201,7 @@ export function main(): void {
       const inVault = isInside(vaultPath, editedPath);
       let ctx = '';
       if (inVault) {
-        ctx = await vaultEditContext(vaultPath, editedPath, now);
+        ctx = await vaultEditContext(vaultPath, editedPath, cwd ?? process.cwd(), now);
       } else {
         const hit = loadProjectConfig(dirname(resolve(editedPath)), { schema: loadSchema(PLUGIN_ROOT) });
         if (hit) {

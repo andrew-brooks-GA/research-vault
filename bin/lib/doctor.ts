@@ -1,3 +1,4 @@
+import { referenceHosts } from './addresses.ts';
 import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { isInside } from './containment.ts';
@@ -40,7 +41,8 @@ function checkVault(resolution: VaultResolution): Finding {
 
 function checkBinding(path: string | null, cwd: string, schema: Parameters<typeof loadProjectConfig>[1]['schema']): Finding {
   if (!path) return { level: 'note', detail: 'none above the folder' };
-  loadProjectConfig(cwd, { schema });
+  const { problem } = referenceHosts(loadProjectConfig(cwd, { schema })?.config.references ?? {});
+  if (problem !== undefined) return { level: 'problem', detail: `${problem} (${path})` };
   return { level: 'ok', detail: `${path} (${isBindingAcknowledged(path) ? 'acknowledged' : 'unacknowledged'})` };
 }
 

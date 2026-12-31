@@ -6,7 +6,8 @@
 // Classify citations against the manifest's entries (checkCitations).
 // Stdlib-only, no parsing dependency.
 import { compareText } from './ordering.ts';
-import { normalizeUrl } from './ids.ts';
+import { isHostWithin } from './blocklist.ts';
+import { normalizeUrl, normalizeUrlSafe } from './ids.ts';
 import { staleness, supersededReason } from './stale.ts';
 
 type Citation = { type: 'url' | 'id'; value: string };
@@ -212,5 +213,19 @@ export function checkIndexedCitations(citations: readonly Citation[], { byId, by
     }).map((rankedEntry: CitationEntry) => rowFor(citation, rankedEntry));
     const best = rows.reduceRight((best: CoveredRow, row: CoveredRow) => best.status !== 'ok' && row.status === 'ok' ? row : best);
     return active.length > 1 && !cut.length ? { ...best, candidates: rows.map((coveredRow: CoveredRow) => coveredRow.id) } : best;
+  });
+}
+
+// The page an address names: normalized as capture does, without the part after #.
+function pageOf(address: unknown): unknown {
+  return typeof address === 'string' ? normalizeUrlSafe(address.replace(/#.*/s, '')) : address;
+}
+
+// The addresses in the prose of a text whose host is listed and whose page no source records.
+export function unrecordedAddresses(text: string, recorded: Iterable<unknown>, hosts: readonly string[]): string[] {
+  const pages = new Set(Array.from(recorded, pageOf));
+  return extractCitations(text).flatMap(({ type, value }) => {
+    const host = type === 'url' ? URL.parse(value)?.hostname : undefined;
+    return host !== undefined && !pages.has(pageOf(value)) && hosts.some(listed => isHostWithin(host, listed)) ? [value] : [];
   });
 }

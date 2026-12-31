@@ -986,3 +986,92 @@ test('PostToolUse warns about a token and redacts the lint finding that would qu
   assert.match(context, /^research-vault: warning WARN_SECRET +.*: line \d+ looks like a secret \(github-token\); take it out before the vault is committed or shared$/m);
   assert.equal((result.stdout + result.stderr).includes(token), false);
 });
+
+const LISTED_PAGE = 'https://kubernetes.io/docs/api';
+
+function listedHostFixture(t, {
+  references = { hosts: ['kubernetes.io'] }, address = LISTED_PAGE, recorded, type = 'note',
+  body = `See ${address}.\n`, summary = 'Evidence summary',
+} = {}) {
+  const { root, vault, cfg } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ ...cfg, references }));
+  if (recorded) put(vault, 'source', '2026-01-01-recorded', { source_url: recorded, source_type: 'article' });
+  const id = '2026-01-01-host-check';
+  const extra = type === 'source'
+    ? { source_url: 'https://e.com/source', source_type: 'article' }
+    : { summary, confidence: 'medium', sources: ['2026-07-10-fresh'] };
+  put(vault, type, id, extra, body);
+  const file = join(vault, type === 'source' ? 'sources' : 'notes', id + '.md');
+  return { root, vault, file };
+}
+
+for (const [label, address] of [
+  ['a listed host', LISTED_PAGE],
+  ['a subdomain of a listed host', 'https://v1.kubernetes.io/docs/api'],
+]) {
+  test(`PostToolUse reports an unrecorded page on ${label}`, t => {
+    const { root, vault, file } = listedHostFixture(t, { address });
+    assert.deepEqual(hookLines(root, vault, file), [
+      `research-vault: UNCOVERED ${address}: no source entry records this page`,
+    ]);
+  });
+}
+
+for (const [label, options] of [
+  ['a recorded page', { recorded: LISTED_PAGE }],
+  ['a fragment in the prose address', { address: LISTED_PAGE + '#part', recorded: LISTED_PAGE }],
+  ['a fragment in the source address', { recorded: LISTED_PAGE + '#part' }],
+  ['a host with a lookalike prefix', { address: 'https://lookalike-kubernetes.io/docs/api' }],
+  ['a listed name inside another domain', { address: 'https://kubernetes.io.example.org/docs/api' }],
+  ['a source entry', { type: 'source' }],
+  ['an empty host list', { references: { hosts: [] } }],
+  ['an absent host list', { references: {} }],
+  ['an address in code', { body: `Example: \`${LISTED_PAGE}\`.\n` }],
+  ['an address in frontmatter', { body: 'No linked page.\n', summary: LISTED_PAGE }],
+]) {
+  test(`PostToolUse listed-host advice stays silent for ${label}`, t => {
+    const { root, vault, file } = listedHostFixture(t, options);
+    assert.equal(runPostToolUse(root, vault, editEvent(root, file)), '');
+  });
+}
+
+test('check --check still treats a fragment as part of the cited address', t => {
+  const { root, vault } = listedHostFixture(t, { recorded: LISTED_PAGE });
+  const file = join(root, 'docs', 'a.md');
+  writeFileSync(file, `See ${LISTED_PAGE}#part.\n`);
+  const before = inventory(root);
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'check', '--check',
+    '--vault', vault, file], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.deepEqual(inventory(root), before);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stdout, /UNCOVERED .*kubernetes\.io\/docs\/api#part/);
+});
+
+test('PostToolUse reports and ignores a malformed references.hosts list', t => {
+  const { root, vault, file } = listedHostFixture(t, {
+    references: { hosts: ['kubernetes.io', 'https://example.org'] },
+  });
+  assert.deepEqual(hookLines(root, vault, file), [
+    'research-vault: references.hosts must be a list of host names, such as kubernetes.io, with no scheme, port, path or wildcard; the list in .research-vault.json is ignored',
+  ]);
+});
+
+test('PostToolUse redacts a token in the UNCOVERED row for a listed host', t => {
+  const token = 'ghp_' + 'x'.repeat(36);
+  const { root, vault, file } = listedHostFixture(t, { address: `https://kubernetes.io/docs/${token}` });
+  assert.equal(hookLines(root, vault, file).at(-1), 'research-vault: UNCOVERED [redacted]: no source entry records this page');
+  assert.equal(runPostToolUse(root, vault, editEvent(root, file)).includes(token), false);
+});
+
+test('PostToolUse redacts a token in the UNCOVERED row for a watched document', t => {
+  const { root, vault } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const token = 'ghp_' + 'x'.repeat(36);
+  const file = join(root, 'docs', 'a.md');
+  writeFileSync(file, `See https://e.com/${token}.\n`);
+  assert.deepEqual(hookLines(root, vault, file), [
+    'research-vault: UNCOVERED [redacted] in docs/a.md', CLAIMS_CLOSING,
+  ]);
+});

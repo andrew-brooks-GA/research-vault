@@ -38,6 +38,13 @@ export function loadBlocklist(vaultPath: string): BlockRow[] {
   });
 }
 
+// Whether a host is the named domain or below it.
+export function isHostWithin(host: string, domain: string): boolean {
+  const name = undottedHost(host);
+  const pattern = undottedHost(domain);
+  return name === pattern || name.endsWith('.' + pattern);
+}
+
 function undottedHost(host: string): string {
   return host.toLowerCase().replace(/\.$/, '');
 }
@@ -56,8 +63,7 @@ export function matchBlock(rows: readonly BlockRow[], url: unknown): BlockRow | 
   if (typeof norm !== 'string') return null;
   return rows.find((row: BlockRow) => {
     if (row.scope === 'domain') {
-      const pattern = undottedHost(row.pattern);
-      return host !== undefined && (host === pattern || host.endsWith('.' + pattern));
+      return host !== undefined && isHostWithin(host, row.pattern);
     }
     const pattern = normalizeUrlSafe(blockAddress(row.pattern)?.href ?? row.pattern);
     return typeof pattern === 'string' && norm.startsWith(pattern);

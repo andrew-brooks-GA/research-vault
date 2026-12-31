@@ -695,6 +695,12 @@ export const COUPLINGS: Coupling[] = [
   ...['test/posttooluse.test.mjs', 'test/codex-hooks.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
     ['hooks/post-tool-use.ts', endpoint, 'the post-edit context reports omitted rows', 'more left out; correct these and save the file again to see them']),
   ['hooks/post-tool-use.ts', 'docs/CODEX.md', 'the adapter gets one bounded post-edit context per file'],
+  ...['test/posttooluse.test.mjs', 'test/doctor.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/addresses.ts', endpoint, 'doctor and the post-edit hook relay the same malformed host-list diagnostic', 'references.hosts must be a list of host names']),
+  ...['test/posttooluse.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['hooks/post-tool-use.ts', endpoint, 'the vault post-edit hook names a listed page with no recorded source', 'no source entry records this page']),
+  ['bin/lib/projectconfig.ts', 'test/gate-precommit.test.mjs', 'a malformed references.hosts list does not disable staged claims enforcement'],
+  ['bin/lib/projectconfig.ts', 'SECURITY.md', 'the advisory host list leaves staged claims enforcement active'],
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context names a failed manifest comparison', 'the manifest was not compared after this edit'],
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context asks the model to identify the affected vault to the user', 'Tell the user: Writer lock recovery for the vault at'],
   ['hooks/post-tool-use.ts', 'test/posttooluse.test.mjs', 'the post-edit context points to the recovery guide under the plugin root', "'docs', 'REFERENCE.md'"],

@@ -373,3 +373,15 @@ test('one check that throws does not stop the others', { skip: process.platform 
     assert.equal(findings['duplicate-sources'].level, 'ok');
   } finally { chmodSync(index, 0o700); }
 });
+
+test('doctor marks malformed references.hosts as a binding problem', async t => {
+  const sample = fixture(t);
+  const path = join(sample.repo, bindingName);
+  writeFileSync(path, JSON.stringify({ vault: 'vault', references: { hosts: ['kubernetes.io:8080'] } }));
+  const { status, findings } = await results(sample);
+  assert.equal(status, 1);
+  assert.deepEqual(findings.binding, {
+    check: 'binding', level: 'problem',
+    detail: `references.hosts must be a list of host names, such as kubernetes.io, with no scheme, port, path or wildcard (${path})`,
+  });
+});

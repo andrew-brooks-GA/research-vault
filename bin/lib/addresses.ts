@@ -25,3 +25,16 @@ export function addressProblem(address: string): string | null {
   if (scheme === undefined) return 'it is not a full address, such as https://example.org/page';
   return !WEB_SCHEMES.includes(scheme) && WEB_SCHEMES.some(meant => isOneTypoFrom(scheme, meant)) ? `its scheme is "${scheme}"; did you mean https?` : null;
 }
+
+const HOSTS_RULE = 'references.hosts must be a list of host names, such as kubernetes.io, with no scheme, port, path or wildcard';
+
+function isHostName(value: unknown): value is string {
+  return typeof value === 'string' && !value.includes('*') && URL.parse(`https://${value}`)?.hostname === value.toLowerCase();
+}
+
+// Read the post-edit advisory list without making it a condition of loading the binding.
+export function referenceHosts(references: { hosts?: unknown }): { hosts: readonly string[]; problem?: string } {
+  const { hosts } = references;
+  if (hosts === undefined) return { hosts: [] };
+  return Array.isArray(hosts) && hosts.every(isHostName) ? { hosts } : { hosts: [], problem: HOSTS_RULE };
+}

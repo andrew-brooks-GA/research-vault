@@ -1055,3 +1055,18 @@ for (const configured of [false, true]) {
     assert.equal(git('ls-files', '-s', '-z'), index);
   });
 }
+
+test('gate staged --check still refuses an unreviewed draft beside malformed references.hosts', t => {
+  const { root, cli, git } = repo(t);
+  mkdirSync(join(root, 'research'));
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({
+    vault: 'research', references: { hosts: ['https://kubernetes.io'] }, gates: { globs: ['draft.md'] },
+  }));
+  const before = snapshot(root);
+  const staged = git('diff', '--cached');
+  const result = cli('--check');
+  assert.ifError(result.error);
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(git('diff', '--cached'), staged);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [1, 'draft.md: none\n', '']);
+});
