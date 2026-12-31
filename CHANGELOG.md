@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A unit that was corrected and then supported in the final round is kept. Before, it needed a decision with `MERIT` although no finding against its text was left. `gate record` names the units kept and those that need a decision.
 - `gate record` gives every cause of a provisional result, one to a line, and counts the claims by verdict. `gate next` says when the final round has been held and that a corrected unit can still be reviewed.
 - `gate evidence` names the three largest entries of each part, and of a whole list over 1,000,000 bytes, on stderr. The claims-gate skill says that a table row naming an entry no longer gets those of its section.
+- `gate status` finds the `PASS` of a protected run when the path of the draft or of the vault goes through a link, or a project's vault folder is a link. `gate next` still uses the project's own ledger there.
 
 **Upgrade note.** The approval of a unit is kept when its text is unchanged, its pins stand directly above the declaration and they match the declared versions. A unit may need one new review when a pin with a version stands in its body, or below it and above a decorator or attribute, when it has a key without a version, or when it mixes CRLF and LF line ends. A CRLF file with code links may need its first review.
 

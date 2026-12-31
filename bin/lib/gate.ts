@@ -2,20 +2,21 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertInsideVault, compareContainment } from './containment.ts';
+import { assertInsideVault, compareContainment, isInside, realLocation } from './containment.ts';
 import { codeProvider, pinProblem, readVersions } from './codelinks.ts';
 import { excerptPrints } from './excerpt.ts';
 import { noExtraDirectoryExclusion } from './files.ts';
-import { isExcerptMap, isPassingRow, legacyGateDecision } from './gate-decision.ts';
+import { isExcerptMap, isPassingRow, legacyGateDecision, passing } from './gate-decision.ts';
 import type { GateSnapshot } from './gate-decision.ts';
 import { createGateEvidence, pinPrints, vaultReplayView } from './gate-evidence.ts';
 import type { EvidenceUnit, UnitEvidence } from './gate-evidence.ts';
 import { createGateFiles } from './gate-files.ts';
 import type { GateFileSetup, GateOptions, GateStatus } from './gate-files.ts';
 import { contentHash, cutDraft, draftStateFor, hashUnits, withReviewHash } from './gate-format.ts';
+import { PASS } from './gate-contract.ts';
 import type { CodeLanguage, GateCut, GateFormatProvider } from './gate-contract.ts';
 import type { DraftState, UnitHashes } from './gate-format.ts';
-import { claimsRows, installedReviewerHashes, ledgerRoot, ledgerRows, readLedgerState, relativeFile } from './gate-ledger.ts';
+import { claimsRows, installedReviewerHashes, ledgerRoot, ledgerRows, readLedgerState, relativeFile, runReviewerHash } from './gate-ledger.ts';
 import type { ReadLedger } from './gate-ledger.ts';
 import { markdownProvider } from './gate-markdown.ts';
 import { createGateRecorder } from './gate-record.ts';
@@ -179,6 +180,23 @@ export function createGate(setup: GateSetup) {
     };
   }
 
+  function runApproval(file: string, vaultPath: string, sha256: string, opts: GateOptions): GateStatus | undefined {
+    const realFile = realLocation(file), realVault = realLocation(vaultPath);
+    if (!realFile || !realVault || !isInside(realVault, realFile)) return undefined;
+    const root = ledgerRoot(realFile, realVault);
+    const reviewer = runReviewerHash();
+    if (!root || !reviewer) return undefined;
+    const key = ledgerKey(root, realFile);
+    const state = (opts.ledger ?? readLedgerState)(root);
+    const rows = (state.byFile.get(key) ?? []).filter(({ row }) => !passing(row.verdict) ||
+      (row.reviewer === reviewer && isPassingRow(row, key, [reviewer]) &&
+        typeof row.run === 'string' && row.verdict === PASS && row.sha256 === sha256));
+    if (!rows.some(({ row }) => row.verdict === PASS)) return undefined;
+    const status = gateStatus(root, realFile, { ...opts, vaultPath: realVault,
+      ledger: () => ({ ...state, byFile: new Map([[key, rows]]) }) });
+    return status.verdict === PASS && status.sha256 === sha256 ? status : undefined;
+  }
+
   // A PASS or MERIT for the file's current content, by gate status's rule and the ledger ledgerRoot finds;
   // false when no ledger resolves or the file cannot be read. `teach next` and `teach export` ask this.
   function hasVerdict(file: string, vaultPath: string, workspaceDir?: string | null, { ledger }: GateOptions = {}): boolean {
@@ -228,7 +246,7 @@ export function createGate(setup: GateSetup) {
   return {
     changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gatedSelections, gateStatus, hasRecordedPass, workingCodeContext,
     hasVerdict, ledgerKey, missingEvidence, record, recordContext, recordRunPass, referencedImages, referencedScripts,
-    renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
+    renderChangedUnits, runApproval, stagedGates, taskFile, unitEvidence, unitHashes,
   };
 }
 

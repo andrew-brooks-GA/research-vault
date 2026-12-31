@@ -444,7 +444,12 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
 function statusPolicy({ check }: StatusRequest, { absoluteFile, repoRoot, vaultPath, now }: DraftContext, emit: Emit): GateResult {
   const ledger = ledgerReader();
   const vaultViews = new Map();
-  const status = teachGate.gateStatus(repoRoot, absoluteFile, { vaultPath, ledger, now, vaultViews });
+  const options = { vaultPath, ledger, now, vaultViews };
+  let status = teachGate.gateStatus(repoRoot, absoluteFile, options);
+  if (!status.verdict && !status.replayLimited && status.damaged === undefined && !ledger(repoRoot).byFile.has(status.file)) {
+    const run = teachGate.runApproval(absoluteFile, vaultPath, status.sha256, options);
+    if (run) status = { ...run, file: status.file };
+  }
   const statusWithMissing = status.verdict || status.replayLimited ? status : { ...status, missing: teachGate.missingEvidence(repoRoot, absoluteFile, vaultPath, status.units, {}, null, now, vaultViews) };
   // The claims line precedes the fit lookup, which can throw while reading the lesson or its evidence.
   emit(stdout(`${screenName(statusWithMissing.file)}: ${label(statusWithMissing)} @ ${statusWithMissing.sha256.slice(0, GATE_HASH_DISPLAY_HEX_DIGITS)}${!statusWithMissing.replayLimited && statusWithMissing.units?.length && !(statusWithMissing.units.length === 1 && statusWithMissing.units[0] === 'all') ? ` (changed units: ${statusWithMissing.units.map(screenName).join(', ')})` : ''}\n`));
