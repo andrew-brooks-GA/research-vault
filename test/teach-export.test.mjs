@@ -51,6 +51,53 @@ test('teach export refuses a selected short page citing a private dependency', T
   assert.ok(files(out).includes(PAGE));
 });
 
+const PRIVATE_ID = '2026-01-01-private-item';
+const PRIVATE_URL = 'https://example.test/item';
+
+for (const [place, markup, address] of [
+  ['inline code', `<code>${PRIVATE_ID}</code>`, PRIVATE_URL],
+  ['a preformatted block', `<pre>${PRIVATE_URL}</pre>`, PRIVATE_URL],
+  ['an entity-encoded link', '<a href="https://EXAMPLE.test/item?one=1&amp;two=2&amp;utm_source=lesson">Item</a>', `${PRIVATE_URL}?one=1&two=2`],
+  ['an MCP link', '<a href="mcp://Messages/item&#39;s">Item</a>', "mcp://messages/item's"],
+]) {
+  test(`teach export refuses a private citation in ${place}`, TIME, t => {
+    const { ws, vault, out } = course(t, { edit(ws) {
+      writeFileSync(join(ws, 'short/index.html'), `<title>Course</title>${markup}`);
+    } });
+    put(vault, 'source', PRIVATE_ID, { private: true, source_url: address });
+    const before = vaultSnapshot(ws);
+    const result = run([ws, '--out', out, '--vault', vault]);
+    refused(result, out);
+    assert.equal(result.stderr, `teach export: private entries cited: ${PRIVATE_ID}; nothing written\n`);
+    assert.deepEqual(vaultSnapshot(ws), before);
+  });
+}
+
+test('teach export refuses a private citation in the glossary it copies', TIME, t => {
+  const { ws, vault, out } = course(t, { edit(ws) {
+    writeFileSync(join(ws, 'GLOSSARY.md'), '# Glossary\n\nSee `2026-01-01-private&#45;item`.\n');
+  } });
+  put(vault, 'source', PRIVATE_ID, { private: true, source_url: PRIVATE_URL });
+  const before = vaultSnapshot(ws);
+  const result = run([ws, '--out', out, '--vault', vault]);
+  refused(result, out);
+  assert.equal(result.stderr, `teach export: private entries cited: ${PRIVATE_ID}; nothing written\n`);
+  assert.deepEqual(vaultSnapshot(ws), before);
+});
+
+for (const [kind, longer] of [['id', `${PRIVATE_ID}--public`], ['address', `${PRIVATE_URL})public ${PRIVATE_URL}'public`]]) {
+  test(`teach export allows a longer ${kind} with a private prefix`, TIME, t => {
+    const page = `<title>Course</title><p>${longer}</p>`;
+    const { ws, vault, out } = course(t, { edit(ws) {
+      writeFileSync(join(ws, 'short/index.html'), page);
+    } });
+    put(vault, 'source', PRIVATE_ID, { private: true, source_url: PRIVATE_URL });
+    const result = run([ws, '--out', out, '--vault', vault]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(readFileSync(join(out, 'short/index.html'), 'utf8'), page);
+  });
+}
+
 test('teach export copies the course, its assets and the glossary, and nothing of the removed long format', TIME, (t) => {
   const { ws, out } = course(t, { edit: (ws) => {
     writeFileSync(join(ws, 'lessons', '0001-old.html'), '<p>old</p>');

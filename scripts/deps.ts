@@ -1286,6 +1286,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/exportjsonl.ts', 'test/export.test.mjs', 'export reports the number of private entries omitted', /private .*entr/],
   ['bin/lib/exportjsonl.ts', 'test/embed.test.mjs', 'embedding reports the number of private entries omitted', /private .*entr/],
   ['bin/lib/teach-export.ts', 'test/teach-export.test.mjs', 'teaching export names the private entries it cites', 'private entries cited'],
+  ...['docs/REFERENCE.md', 'docs/CODEX.md', 'SECURITY.md']
+    .map<Coupling>(endpoint => ['bin/lib/teach-export.ts', endpoint, 'the private citation check includes the exported glossary and code', 'GLOSSARY.md']),
   ['bin/lib/ids.ts', 'bin/lib/citations.ts', 'makeId output must match ID_RE'],
   ['bin/lib/ids.ts', 'bin/lib/agentsmd.ts', 'the filename-is-the-id rule is restated in the generated AGENTS.md'],
   ['bin/lib/hash.ts', 'bin/lib/gate-format.ts', "sha256 formats differ: 'sha256:<hex>' stored, bare hex in the ledger", 'sha256:'],

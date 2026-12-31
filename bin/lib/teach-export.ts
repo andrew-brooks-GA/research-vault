@@ -15,7 +15,8 @@ import { courseState } from './short-course.ts';
 import { hasShortCoursePage, overShortMax, retiredShortLinks, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT } from './short-lesson.ts';
 import { screenName, screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { EXIT_FAIL } from './exit-codes.ts';
-import { citationIndex, extractCitations } from './citations.ts';
+import { citationIndex } from './citations.ts';
+import { decodeHtmlEntities } from './extract.ts';
 import { privateEntryIds } from './graph.ts';
 import { normalizeUrlSafe } from './ids.ts';
 import { buildManifest } from './manifest.ts';
@@ -222,15 +223,36 @@ export function gateReport({ notGated, refusals }: Pick<PageSelection, 'notGated
   return { lines, error };
 }
 
-function privateCitations(vaultPath: string, pages: ReadonlyMap<string, string>, now: Date): string[] {
+// Export checks the copied source, including examples and link targets. Match whole tokens before comparing them.
+const ID_TOKEN = /[\p{L}\p{N}_-]+/gu;
+const ADDRESS_TOKEN = /(?<![\w+.-])[a-z][a-z\d+.-]*:[^\s<>"`]+/gi;
+
+function citedAddress(value: string, before: string | undefined): string {
+  if (before === "'" && value.endsWith("'")) return value.slice(0, -1);
+  if (before === '"' || before === '`') return value;
+  const trimmed = value.replace(/[.,;:]+$/, '');
+  if (before === '(' && trimmed.endsWith(')') || before === '[' && trimmed.endsWith(']')) return trimmed.slice(0, -1);
+  return trimmed;
+}
+
+function privateCitations(vaultPath: string, files: ExportFiles, now: Date): string[] {
   const manifest = buildManifest(vaultPath, now);
   const labelled = privateEntryIds(manifest);
   if (!labelled.size) return [];
-  const citations = [...pages.values()].flatMap(extractCitations);
-  const { byUrl } = citationIndex(manifest.entries.filter(({ id }) => labelled.has(id))).select(citations);
-  const ids = citations.flatMap(({ type, value }) => type === 'id' ? [value]
-    : (byUrl.get(normalizeUrlSafe(value)) ?? []).map(({ id }) => id));
-  return [...new Set(ids.filter(id => labelled.has(id)))].sort();
+  const { byUrl } = citationIndex(manifest.entries.filter(({ id }) => labelled.has(id))).select([]);
+  const cited = new Set<string>();
+  for (const [path, body] of files) {
+    if (!isHtml(path) && path !== 'GLOSSARY.md') continue;
+    const text = decodeHtmlEntities(body.toString('utf8'));
+    for (const [token] of text.matchAll(ID_TOKEN)) if (labelled.has(token)) cited.add(token);
+    for (const match of text.matchAll(ADDRESS_TOKEN)) {
+      const value = match[0];
+      const address = citedAddress(value, text[match.index - 1]);
+      const entries = byUrl.get(normalizeUrlSafe(value)) ?? byUrl.get(normalizeUrlSafe(address)) ?? [];
+      for (const { id } of entries) cited.add(id);
+    }
+  }
+  return [...cited].sort();
 }
 
 // The files of the export (path under --out to content) and the lines to print, or code 1 and the refusals. Nothing is
@@ -245,15 +267,15 @@ export function exportWorkspace(ws: string, { vaultPath, skipUngated = false, in
 
   const shortInputs = readShortInputs(ws, vaultPath, shortPaths, skipUngated, refuse, ledgerReader());
   const selection = selectExportPages(ws, assets, shortInputs);
-  if (!includePrivate) {
-    const cited = privateCitations(vaultPath, selection.pages, now);
-    if (cited.length) return { code: EXIT_FAIL, lines: leftOut, error: `teach export: private entries cited: ${cited.map(nameOf).join(', ')}; nothing written` };
-  }
   const files: ExportFiles = new Map();
   for (const path of selection.assets) readServed(ws, files, path, refuse);
   renderCourse(files, selection, skipUngated);
   const glossary = serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === HTTP.ok ? readServed(ws, files, 'GLOSSARY.md', refuse) : undefined;
   if (refused.length) return unservableExport(refused, leftOut);
+  if (!includePrivate) {
+    const cited = privateCitations(vaultPath, files, now);
+    if (cited.length) return { code: EXIT_FAIL, lines: leftOut, error: `teach export: private entries cited: ${cited.map(nameOf).join(', ')}; nothing written` };
+  }
 
   const hitsByFile = scanExportSecrets(files);
   const secrets = [...hitsByFile].flatMap(([path, kinds]) => [...kinds].map((kind) => `secret ${nameOf(path)}: ${kind}`));
