@@ -1,4 +1,4 @@
-// `teach` CLI verbs (record, attempt, lint, next) and the session brief (spec 12).
+// The teaching CLI and the session brief.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chmodSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
@@ -7,7 +7,6 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv, vaultSnapshot } from './helpers.mjs';
-import { progress, teachIndex } from '../bin/lib/teach.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
@@ -237,7 +236,7 @@ test('teach lint --fix and serve report a refused outside vault', (t) => {
 test('CLI teach lint --fix migrates the legacy record and is idempotent', () => {
   const ws = copyFixture();
   mkdirSync(join(ws, 'parked'));
-  cpSync(join(ws, 'lessons/0001-good.html'), join(ws, 'parked/0001-good.html'));
+  cpSync(READING, join(ws, 'parked/0001-good.html'));
   const legacy = join(ws, 'learning-records', '0002-legacy.md');
   const r1 = cli(['lint', '--fix', ws]);
   assert.equal(r1.stdout.split('\n')[0], 'fixed 2 record(s)');
@@ -495,7 +494,9 @@ test('SessionStart prints no workspace line for a course with old and short less
   fixtureVault(join(ws, 'research'));
   writeFileSync(join(ws, '.research-vault.json'), '{"vault":"research"}\n');
   mkdirSync(join(ws, 'short'));
-  cpSync(join(ROOT, 'skills/research-teach/short-examples/reading.html'), join(ws, 'short/0001-reading.html'));
+  mkdirSync(join(ws, 'lessons'));
+  cpSync(READING, join(ws, 'short/0001-reading.html'));
+  cpSync(READING, join(ws, 'lessons/0001-old.html'));
   const result = spawnSync(process.execPath, [join(ROOT, 'hooks/session-start.mjs')], {
     input: JSON.stringify({ cwd: ws }), cwd: ws, env: testEnv(), encoding: 'utf8', timeout: 20000,
   });
@@ -533,15 +534,14 @@ test('CLI teach path candidates: an entry title cannot add a line or hide text',
     'terms with no line: none\n');
 });
 
-// S-13: a lesson, a record id, a record kind or type, a topic or a vault entry type that names an Object.prototype
-// member is an ordinary name to teach lint, progress, path candidates and the footnote titles. Each run builds the same
+// S-13: a record id, a record kind or type, a topic or a vault entry type that names an Object.prototype
+// member is an ordinary name to teach lint and path candidates. Each run builds the same
 // workspace and vault with `name` in those places; a run with a prototype name must match the plain run byte for byte.
 const S13_NAMES = ['__proto__', 'constructor', 'toString', 'hasOwnProperty'];
 function s13Teach(t, name, ...args) {
   const ws = copyFixture();
   const vault = fixtureVault();
   t.after(() => { rmSync(ws, { recursive: true, force: true }); rmSync(vault, { recursive: true, force: true }); });
-  writeFileSync(join(ws, 'attempts', 'a-20260102-120000-0001.md'), `---\ntype: attempt\ndate: 2026-01-02\nlesson: ${name}\ntotal: 1\nwrong: []\nrecords: [${name}]\n---\n`);
   writeFileSync(join(ws, 'learning-records', `${name}.md`), `---\ntitle: t\ntype: learning-record\ndate: 2026-01-02\nstatus: active\nlesson: 0001-good\nkind: ${name}\n---\n# t\n`);
   writeFileSync(join(ws, 'learning-records', '0009-typed.md'), `---\ntitle: t\ntype: ${name}\ndate: 2026-01-02\nstatus: active\nlesson: 0001-good\nkind: understanding\n---\n# t\n`);
   put(vault, 'source', '2026-01-02-topic-doc', { title: 'Topic doc', topics: [name], source_type: 'article', source_url: 'https://example.org/t' });
@@ -561,63 +561,6 @@ test('S-13: teach path candidates takes a topic or an entry type named after an 
   const plain = s13Teach(t, 'plainname', 'path', 'candidates', '--topic', 'plainname');
   assert.match(plain, /2026-01-02-typed \[NAME\] Typed entry \| uncited/);
   for (const name of S13_NAMES) assert.equal(s13Teach(t, name, 'path', 'candidates', '--topic', name), plain, name);
-});
-
-test('S-13: a learning record whose id names an Object.prototype member and that no attempt names has no evidence', t => {
-  for (const name of ['plainname', ...S13_NAMES]) {
-    const ws = copyFixture();
-    t.after(() => rmSync(ws, { recursive: true, force: true }));
-    writeFileSync(join(ws, 'learning-records', `${name}.md`), `---\ntitle: t\ntype: learning-record\ndate: 2026-01-02\nstatus: active\nlesson: 0001-good\nkind: understanding\n---\n# t\n`);
-    const record = teachIndex(ws, { now: new Date('2026-01-03') }).records.find(r => r.id === name);
-    assert.deepEqual(record.evidence, [], name);
-  }
-});
-
-// S-18: a workspace copy with these attempt files beside the fixture's one (0001-good, 2/3, item 2 missed).
-function s18Workspace(t, files) {
-  const ws = copyFixture();
-  t.after(() => rmSync(ws, { recursive: true, force: true }));
-  for (const [id, fields] of Object.entries(files)) writeFileSync(join(ws, 'attempts', `${id}.md`), `---\ntype: attempt\n${fields}\n---\n`);
-  return ws;
-}
-
-test('S-18: progress leaves out an attempt file whose total, wrong or a task list is not what writeAttempt stores', t => {
-  const ws = s18Workspace(t, {
-    'a-20260102-120000-0001': 'date: 2026-01-02\nlesson: 0001-good\ntotal: 3\nwrong: ["<b id=s18>"]\nrecords: []',
-    'a-20260102-120000-0002': 'date: 2026-01-02\nlesson: 0001-good\ntotal: 3\nwrong: "<b id=s18>"\nrecords: []',
-    'a-20260102-120000-0003': 'date: 2026-01-02\nlesson: 0001-good\ntotal: 3\nwrong: [3]\nrecords: []',
-    'a-20260102-120000-0004': 'date: 2026-01-02\nlesson: 0001-good\ntotal: "3"\nwrong: []\nrecords: []',
-    'a-20260102-120000-0005': 'date: 2026-01-02\nlesson: 0004-tool-fxctl\ntotal: 1\nwrong: [0]\nrecords: []\npassed: [1]\ntested: []',
-    'a-20260102-120000-0006': 'date: 2026-01-02\nlesson: 0009-s18\ntotal: 1\nwrong: [-1]\nrecords: []',
-  });
-  const p = progress(ws, { now: new Date('2026-02-01T00:00:00Z') });
-  assert.equal(p.attempts, 1);
-  assert.deepEqual(p.lessons.flatMap((l) => l.attempts.map((a) => a.id)), ['a-20260101-120000-0001']);
-  assert.ok(!JSON.stringify(p).includes('s18'), 'no malformed attempt, and no row for its lesson');
-  assert.ok(!p.lessons.some((l) => l.kind === 'task'), 'no task row from a task attempt with a number in passed');
-});
-
-test('S-18: progress leaves out an attempt file with a negative total', t => {
-  const ws = s18Workspace(t, { 'a-20260102-120000-0001': 'date: 2026-01-02\nlesson: 0009-s18\ntotal: -1\nwrong: []\nrecords: []' });
-  const p = progress(ws, { now: new Date('2026-02-01T00:00:00Z') });
-  assert.equal(p.attempts, 1);
-  assert.ok(!p.lessons.some((l) => l.id === '0009-s18'), 'no row for the attempt\'s lesson');
-});
-
-test('S-18: progress leaves out an attempt file with a number in failed, unreached, tested or answered', t => {
-  for (const k of ['failed', 'unreached', 'tested', 'answered']) {
-    const ws = s18Workspace(t, { 'a-20260102-120000-0001': `date: 2026-01-02\nlesson: 0004-tool-fxctl\ntotal: 1\nwrong: [0]\nrecords: []\n${k === 'tested' ? '' : 'tested: []\n'}${k}: [1]` });
-    const p = progress(ws, { now: new Date('2026-02-01T00:00:00Z') });
-    assert.equal(p.attempts, 1, k);
-    assert.ok(!p.lessons.some((l) => l.kind === 'task'), `${k}: no task row`);
-  }
-});
-
-test('S-18: progress leaves out an attempt file whose wrong list holds 1.5 (read as text), which is not an integer index', t => {
-  const ws = s18Workspace(t, { 'a-20260102-120000-0001': 'date: 2026-01-02\nlesson: 0009-s18\ntotal: 3\nwrong: [1.5]\nrecords: []' });
-  const p = progress(ws, { now: new Date('2026-02-01T00:00:00Z') });
-  assert.equal(p.attempts, 1);
-  assert.ok(!p.lessons.some((l) => l.id === '0009-s18'), 'no row for the attempt\'s lesson');
 });
 
 for (const verb of ['progress', 'readme']) {
@@ -678,7 +621,7 @@ for (const [folder, mixed] of [['lessons', false], ['drafts', false], ['lessons'
 for (const [verb, args] of [['attempt', ['import', 'results.json']], ['cast', ['check', 'old.cast']], ['check', ['1']]]) {
   test(`teach ${verb} reports its removal and leaves workspace names and bytes`, { timeout: 10000 }, (t) => {
     const ws = screenWorkspace(t, 'lessons', 'evidence/0001');
-    cpSync(join(FIX, 'lessons/0001-good.html'), join(ws, 'lessons/0001-good.html'));
+    cpSync(new URL('./fixtures/gate/compat/block-page.html', import.meta.url), join(ws, 'lessons/0001-good.html'));
     writeFileSync(join(ws, 'old.cast'), '{"version":3}\n[0.1,"o","old output"]\n');
     writeFileSync(join(ws, 'results.json'), JSON.stringify({
       format: 'research-vault-attempts', version: 1, workspace: ws.split('/').at(-1).toLowerCase(), attempts: [

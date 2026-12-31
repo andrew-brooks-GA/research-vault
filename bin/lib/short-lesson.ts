@@ -9,7 +9,7 @@ import { attrOf, HTML_EXT, LESSON_ID_RE, lessonIdOf, openingTags } from './lesso
 import { shellQuote } from './host-install.ts';
 import { retiredPath } from './serve-file.ts';
 import { screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
-import { REDACTED, secretSafe, type SecretValues } from './secrets.ts';
+import { REDACTED, secretSafe } from './secrets.ts';
 import { replays, type ShortBlock } from './short-replay.ts';
 import { CONSTRAINTS_HEADING, diagramFirst, missionBullets } from './teach.ts';
 import { type learnerChecks, namesWrite, promisedTime, rewrittenFiles, versionNotRecorded } from './short-advice.ts';
@@ -88,10 +88,10 @@ const compact = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const textOf = (html: string): string => compact(decodedText(html));
 
 // Check both spellings before formatting or extracting a fragment.
-function safeText(raw: string, values: SecretValues, visible = raw): string {
-  const checked = secretSafe(raw, values);
-  const decoded = secretSafe(decodeHtmlEntities(checked), values);
-  return decoded === REDACTED ? REDACTED : secretSafe(visible, values);
+function safeText(raw: string, visible = raw): string {
+  const checked = secretSafe(raw);
+  const decoded = secretSafe(decodeHtmlEntities(checked));
+  return decoded === REDACTED ? REDACTED : secretSafe(visible);
 }
 
 // The words of a step: its text split at white space. Not counted: code and recorded output (<pre>), the
@@ -252,7 +252,7 @@ function retiredShortLink(address: string): ShortFinding | null {
   let path: string;
   try { path = decodeURIComponent(local.replace(/[?#].*/s, '')); } catch { return null; }
   if (!retiredPath(posix.resolve('/', SHORT_DIR, path))) return null;
-  return { code: 'SHORT_LINK_RETIRED', message: `${safeText(address, [])} belongs to the long lesson format and is not served or exported; move what the page needs to assets/` };
+  return { code: 'SHORT_LINK_RETIRED', message: `${safeText(address)} belongs to the long lesson format and is not served or exported; move what the page needs to assets/` };
 }
 
 export function retiredShortLinks(source: string): ShortFinding[] {
@@ -260,7 +260,7 @@ export function retiredShortLinks(source: string): ShortFinding[] {
 }
 
 // The findings for one short page. `pageExists` answers whether a relative address of the page names a file.
-export function shortLessonFindings(source: string, pageExists: (address: string) => boolean, workspace?: string, values: SecretValues = []): ShortFinding[] {
+function shortLessonFindings(source: string, pageExists: (address: string) => boolean, workspace?: string): ShortFinding[] {
   const html = source.replace(COMMENT, '');
   const findings: ShortFinding[] = [];
   const add = (code: string, message: string) => findings.push({ code, message });
@@ -268,9 +268,9 @@ export function shortLessonFindings(source: string, pageExists: (address: string
   const elements = [...openingTags(source)];
   const steps = elements.filter(({ name }) => name === 'section').map(({ attrs }) => attrOf(attrs, 'data-step') ?? '');
   const invalid = steps.filter((kind) => !Object.hasOwn(SHORT_WORD_LIMITS, kind));
-  for (const kind of invalid) add('SHORT_ORDER', `unknown data-step ${JSON.stringify(safeText(kind, values))}; use open, idea, turn or close`);
+  for (const kind of invalid) add('SHORT_ORDER', `unknown data-step ${JSON.stringify(safeText(kind))}; use open, idea, turn or close`);
   const kinds = sections.map(({ kind }: Section) => kind).join(' ');
-  if (!invalid.length && !STEP_ORDER.test(kinds)) add('SHORT_ORDER', `the steps are "${safeText(kinds, values)}"; a page is open, two to four idea, turn, close, each a <section data-step>`);
+  if (!invalid.length && !STEP_ORDER.test(kinds)) add('SHORT_ORDER', `the steps are "${safeText(kinds)}"; a page is open, two to four idea, turn, close, each a <section data-step>`);
   const of = (kind: string): Section[] => sections.filter((section: Section) => section.kind === kind);
   const handsOn = handsOnPage(source);
 
@@ -287,7 +287,7 @@ export function shortLessonFindings(source: string, pageExists: (address: string
     const retired = retiredShortLink(address);
     if (retired) findings.push(retired);
     else if (!/^[a-z][a-z0-9+.-]*:|^#|^$/i.test(address) && !pageExists(address.replace(/[?#].*$/, ''))) {
-      add('SHORT_LINK_DANGLING', `${safeText(address, values)} names no file`);
+      add('SHORT_LINK_DANGLING', `${safeText(address)} names no file`);
     }
   }
   const body = html.replace(/^[\s\S]*?<body\b[^>]*>/i, '');
@@ -298,7 +298,7 @@ export function shortLessonFindings(source: string, pageExists: (address: string
   for (const { kind, cites, html: inner } of sections) {
     const number = (numbered.get(kind) ?? 0) + 1;
     numbered.set(kind, number);
-    const name = kind === 'idea' ? `idea ${number}` : safeText(kind, values);
+    const name = kind === 'idea' ? `idea ${number}` : safeText(kind);
     if (cites.length === 0) add('SHORT_UNCITED', `${name} names no vault entry; a step's <section> has a data-cite with the ids of the entries behind it, which the claims gate reads`);
     const headings = tags(inner, /<h1\b([^>]*)>/gi).length;
     if (headings !== 1) add('SHORT_HEADING', `${name} has ${headings} <h1> headings; a step has one, which states its idea`);
@@ -317,7 +317,7 @@ export function shortLessonFindings(source: string, pageExists: (address: string
       if (unguarded(shell)) add('SHORT_COMMAND_UNGUARDED', `${name}: make the new folder as dir=$(mktemp -d) && cd "$dir" && with the next line joined on, so nothing is written if it fails`);
       const next = pres[index + 1];
       if (attrOf(attrs, 'data-silent') === null && !(next && hasClass(next.attrs, 'out'))) {
-        const safe = safeText(command, values, decodedText(command));
+        const safe = safeText(command, decodedText(command));
         add('SHORT_OUTPUT_MISSING', `${name}: the command "${compact(safe).slice(0, EXCERPT_CHARS)}" has no recorded output after it (<pre class="out">) and is not marked data-silent`);
       }
     });
@@ -326,7 +326,7 @@ export function shortLessonFindings(source: string, pageExists: (address: string
 
   const prose = without(body, PRE, SCRIPT);
   const shown = textOf(prose).toLowerCase();
-  for (const phrase of SELF_DESCRIPTION) if (shown.includes(phrase)) add('SHORT_SELF_DESCRIPTION', safeText(prose, values, decodedText(prose)) === REDACTED
+  for (const phrase of SELF_DESCRIPTION) if (shown.includes(phrase)) add('SHORT_SELF_DESCRIPTION', safeText(prose, decodedText(prose)) === REDACTED
     ? 'remove wording that describes the lesson itself'
     : `the page says "${phrase}"; no part of a page talks about the lesson itself`);
   if ([...openingTags(without(html, DETAILS))].some(({ attrs }) => /^https?:/i.test(attrOf(attrs, 'href') ?? ''))) add('SHORT_SOURCE_IN_TEXT', 'a link to another site stands in the text; sources and further reading go in a <details>');
@@ -366,7 +366,7 @@ export function shortLessonFindings(source: string, pageExists: (address: string
 
 // What a short page may be wrong about, as warnings: a person decides, and no check of the page waits for one.
 // `experiments` holds the bodies of the experiments a step cites.
-function shortPageAdvice(source: string, wantsDiagram: boolean, experiments: (cites: readonly string[]) => readonly string[], values: SecretValues): ShortFinding[] {
+function shortPageAdvice(source: string, wantsDiagram: boolean, experiments: (cites: readonly string[]) => readonly string[]): ShortFinding[] {
   const html = source.replace(COMMENT, '');
   const sections = shortSections(html);
   const found: ShortFinding[] = [];
@@ -378,7 +378,7 @@ function shortPageAdvice(source: string, wantsDiagram: boolean, experiments: (ci
     const opening = without(open.html, PRE);
     const promise = promisedTime(textOf(opening));
     if (promise) {
-      const safe = safeText(opening, values, decodedText(opening));
+      const safe = safeText(opening, decodedText(opening));
       const quote = promisedTime(compact(safe)) ?? REDACTED;
       found.push({ code: 'WARN_SHORT_TIME', message: `the opening says "${quote}"; a lesson promises no time, so cut it unless it is a fact of the subject` });
     }
@@ -386,13 +386,13 @@ function shortPageAdvice(source: string, wantsDiagram: boolean, experiments: (ci
   const rewritten = rewrittenFiles(shortBlocks(html).filter(({ step }: ShortBlock) => step === 'idea').map(({ command }: ShortBlock) => command));
   const reset = tags(html, DETAILS).find(({ attrs }: Tag) => hasClass(attrs, 'reset'));
   const file = reset && rewritten.find((name: string) => !namesWrite(textOf(reset.inner), name));
-  if (file) found.push({ code: 'WARN_SHORT_RESET', message: safeText(html, values, decodedText(html)) === REDACTED
+  if (file) found.push({ code: 'WARN_SHORT_RESET', message: safeText(html, decodedText(html)) === REDACTED
     ? 'a later step rewrites a file. Name that block in the start-over instructions and say to paste it after the first one'
     : `a later step writes ${file} again, and the start-over part does not name that block ("the block that starts with cat > ${file}"); say to paste it after the first one` });
   for (const close of sections.filter(({ kind }: Section) => kind === 'close')) {
     const shown = tags(html, PRE).filter(({ attrs }: Tag) => hasClass(attrs, 'out')).map(({ inner }: Tag) => textOf(inner));
     const version = versionNotRecorded(textOf(without(close.html, PRE)), [...shown, ...experiments(close.cites)]);
-    if (version) found.push({ code: 'WARN_SHORT_VERSION', message: safeText(close.html, values, decodedText(close.html)) === REDACTED
+    if (version) found.push({ code: 'WARN_SHORT_VERSION', message: safeText(close.html, decodedText(close.html)) === REDACTED
       ? 'the sources give a version that no output on the page and no experiment the close cites holds; record a run that prints it and cite that'
       : `the sources give version ${version}, which no output on the page and no experiment the close cites holds; record a run that prints it and cite that` });
   }
@@ -400,11 +400,11 @@ function shortPageAdvice(source: string, wantsDiagram: boolean, experiments: (ci
 }
 
 // A label of the course page that is only a time, as <span class="state">5 min</span>.
-function courseAdvice(source: string, values: SecretValues): ShortFinding[] {
+function courseAdvice(source: string): ShortFinding[] {
   const body = without(source.replace(COMMENT, '').replace(/^[\s\S]*?<body\b[^>]*>/i, ''), SCRIPT);
   const labels = [...body.replace(INLINE_TAG, '').matchAll(LABEL)].map(([, , label = '']: RegExpExecArray) => textOf(label));
   const promise = promisedTime(textOf(body), labels);
-  return promise ? [{ code: 'WARN_SHORT_TIME', message: safeText(body, values, decodedText(body)) === REDACTED
+  return promise ? [{ code: 'WARN_SHORT_TIME', message: safeText(body, decodedText(body)) === REDACTED
     ? 'the course page promises a time. Cut it unless it is a fact of the subject'
     : `the course page says "${promise}"; a lesson promises no time, so cut it unless it is a fact of the subject` }] : [];
 }
@@ -421,11 +421,11 @@ function repairAsset(workspace: string, name: string): string {
 }
 
 // A missing file belongs to the page's link check. Refuse symbolic links before reading.
-function assetProblem(workspace: string, name: string, values: SecretValues): string | null {
+function assetProblem(workspace: string, name: string): string | null {
   const manual = "put the plugin's copy of short.css or short.js in place by hand";
   const repair = (problem: string): string => {
     const message = `${problem}. Resolve any assets directory link or access problem first. This removes the destination entry, replacing a hard or symbolic link without writing through it. Run ${repairAsset(workspace, name)}`;
-    if (screenText(message, WORKSPACE_TEXT_MAX) !== message || secretSafe(message, values) === REDACTED) {
+    if (screenText(message, WORKSPACE_TEXT_MAX) !== message || secretSafe(message) === REDACTED) {
       return `${problem}. The path cannot be printed safely, so ${manual}.`;
     }
     return message;
@@ -452,7 +452,7 @@ function assetProblem(workspace: string, name: string, values: SecretValues): st
 }
 
 // teach lint's findings for a workspace's short/ folder, and for the learner's statement its pages rest on.
-export function lintShortFolder(workspaceDir: string, files: readonly string[], stored: StoredTexts, values: SecretValues = []): { code: string; file: string; message: string; warning: boolean; ledgerError?: boolean }[] {
+export function lintShortFolder(workspaceDir: string, files: readonly string[], stored: StoredTexts): { code: string; file: string; message: string; warning: boolean; ledgerError?: boolean }[] {
   const out: { code: string; file: string; message: string; warning: boolean; ledgerError?: boolean }[] = [];
   const folder = resolve(workspaceDir, SHORT_DIR);
   const advise = (file: string, found: readonly ShortFinding[]) => { for (const { code, message } of found) out.push({ code, file, message, warning: true }); };
@@ -466,7 +466,7 @@ export function lintShortFolder(workspaceDir: string, files: readonly string[], 
     const page = resolve(folder, name);
     if (name === SHORT_COURSE_PAGE) {
       // The course page has no check of its own, so one that cannot be read gets no advice and stops nothing.
-      try { advise(file, courseAdvice(readFileSync(page, 'utf8'), values)); } catch { /* the secret check names an unreadable file */ }
+      try { advise(file, courseAdvice(readFileSync(page, 'utf8'))); } catch { /* the secret check names an unreadable file */ }
       continue;
     }
     if (!LESSON_ID_RE.test(lessonIdOf(name))) {
@@ -476,7 +476,7 @@ export function lintShortFolder(workspaceDir: string, files: readonly string[], 
     if (pages === 0) {
       for (const address of [SHORT_STYLE, SHORT_SCRIPT]) {
         const name = basename(address);
-        const problem = assetProblem(workspaceDir, name, values);
+        const problem = assetProblem(workspaceDir, name);
         assets.set(address, problem !== null);
         if (problem) out.push({ code: 'SHORT_ASSET_COPY', file: `assets/${name}`, warning: false, message: problem });
       }
@@ -495,9 +495,9 @@ export function lintShortFolder(workspaceDir: string, files: readonly string[], 
       continue;
     }
     const source = content.toString('utf8');
-    for (const { code, message } of shortLessonFindings(source, exists, workspaceDir, values)) out.push({ code, file, message, warning: false });
+    for (const { code, message } of shortLessonFindings(source, exists, workspaceDir)) out.push({ code, file, message, warning: false });
     wantsDiagram ??= regularMission && diagramFirst(workspaceDir);
-    advise(file, shortPageAdvice(source, wantsDiagram, stored.experiments, values));
+    advise(file, shortPageAdvice(source, wantsDiagram, stored.experiments));
   }
   if (pages > 0 && regularMission) {
     const { checks, ledgerError } = stored.learner(mission);

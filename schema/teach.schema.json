@@ -2,15 +2,13 @@
   "common": ["title","type","date"],
   "derived_forbidden": ["score","evidence","last_verified"],
   "by_type": {
-    "learning-record": ["status","superseded_by","lesson","kind"],
-    "attempt": ["lesson","result","total","wrong","records","passed","failed","unreached","tested","answered"]
+    "learning-record": ["status","superseded_by","lesson","kind"]
   },
   "required_by_type": {
-    "learning-record": ["title","type","date","status","kind"],
-    "attempt": ["type","date","lesson","total","wrong","records"]
+    "learning-record": ["title","type","date","status","kind"]
   },
   "edge_fields": {
-    "backlink": ["records"],
+    "backlink": [],
     "reference_only": ["superseded_by","lesson"]
   }
 }

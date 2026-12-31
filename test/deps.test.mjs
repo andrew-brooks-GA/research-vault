@@ -52,7 +52,7 @@ const SAMPLES = [
   ['docs/X.md', 'see [security](../SECURITY.md)', 'documents', 'SECURITY.md'],
   ['docs/X.md', 'the `LICENSE` file', 'documents', 'LICENSE'],
   ['skills/x/SKILL.md', 'follow `meta/prompt-templates/probe-tool.md`', 'documents', 'vault-template/meta/prompt-templates/probe-tool.md'],
-  ['skills/x/SKILL.md', 'cp -n "${CLAUDE_PLUGIN_ROOT}/skills/research-teach/assets/quiz.js" assets/', 'documents', 'skills/research-teach/assets/quiz.js'],
+  ['skills/x/SKILL.md', 'cp -n "${CLAUDE_PLUGIN_ROOT}/skills/research-teach/assets/short.js" assets/', 'documents', 'skills/research-teach/assets/short.js'],
   ['skills/x/SKILL.md', 'subagent_type: research-vault:claims-reviewer', 'invokes-agent', 'agents/claims-reviewer.md'],
   ['docs/X.md', 'the `research-capture` skill', 'invokes-skill', 'skills/research-capture/SKILL.md'],
   ['docs/X.md', 'or `/research-init`', 'invokes-command', 'commands/research-init.md'],

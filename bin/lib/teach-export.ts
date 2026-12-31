@@ -182,7 +182,7 @@ function renderCourse(files: ExportFiles, { pages, refusals }: PageSelection, sk
 function scanExportSecrets(files: ExportFiles): Map<string, Set<string>> {
   const hitsByFile = new Map<string, Set<string>>();
   for (const [path, body] of files) {
-    const kinds = new Set(findSecrets(body, [], undefined, { first: true }).map(({ kind }) => kind));
+    const kinds = new Set(findSecrets(body, { first: true }).map(({ kind }) => kind));
     if (kinds.size) hitsByFile.set(path, kinds);
   }
   return hitsByFile;

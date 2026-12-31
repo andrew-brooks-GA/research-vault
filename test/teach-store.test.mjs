@@ -1,42 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, utimesSync, realpathSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, utimesSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { REPO_ROOT } from './helpers.mjs';
+import { join } from 'node:path';
+import { REPO_ROOT, vaultSnapshot } from './helpers.mjs';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
-import {
-  ATTEMPT_ID_RE, LESSON_ID_RE, RECORD_ID_RE, STORED_DERIVED,
-  validateEntry, nextRecordId, attemptId, writeRecord, supersedeRecord, readQuiz,
-  writeAttempt, teachIndex, fixRecordFrontmatter, missionPrefs, isReadingCourse, taskSummary,
-  progress,
-} from '../bin/lib/teach.ts';
-
-// Copied from bin/lib/citations.ts (not exported there): the vault citation id pattern.
-const CITATION_RE = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/;
+import { validateEntry, nextRecordId, writeRecord, supersedeRecord, teachIndex, fixRecordFrontmatter } from '../bin/lib/teach.ts';
 
 const FIX = join(REPO_ROOT, 'test', 'fixtures', 'teach');
 const schema = loadTeachSchema(REPO_ROOT);
 const ws = () => mkdtempSync(join(tmpdir(), 'rv-teach-'));
 const NOW = new Date('2026-10-26T12:34:56Z');
-const DAY = 86400000;
-const iso = (d) => d.toISOString().slice(0, 10);
-const list = (dir) => (existsSync(dir) ? readdirSync(dir) : []);
-
-function lesson(dir, id, items, title = 'Lesson title') {
-  mkdirSync(join(dir, 'lessons'), { recursive: true });
-  const json = typeof items === 'string' ? items : JSON.stringify({ items });
-  writeFileSync(join(dir, 'lessons', `${id}.html`),
-    `<!doctype html><html><head><title>${title}</title></head><body><h1>H</h1>\n` +
-    `<p>Fact <a data-cite="2026-01-01-fx-doc">x</a> and <a data-cite="2026-01-01-fx-doc">again</a>, ` +
-    `<a data-cite="2026-01-02-other">y</a>.</p>\n` +
-    `<script type="application/json" data-quiz>${json}</script></body></html>\n`);
-}
-
-const item = (correct, record) => ({ q: 'q', options: ['a', 'b', 'c'], correct, why: ['1', '2', '3'], ...(record ? { record } : {}) });
-
 test('validateEntry uses a list type as a property key for required fields', () => {
   const findings = validateEntry({ type: ['learning-record'], kind: 'understanding' }, schema);
   assert.deepEqual(findings, [
@@ -47,45 +22,15 @@ test('validateEntry uses a list type as a property key for required fields', () 
   ]);
 });
 
-for (const [label, correct, expected] of [
-  ['matches a skipped answer to a missing correct value', undefined, { score: 1, total: 1, wrong: [] }],
-  ['counts a skipped answer as wrong for an authored negative correct value', -1, { score: 0, total: 1, wrong: [0] }],
-]) {
-  test(`writeAttempt ${label}`, (t) => {
-    const dir = realpathSync(ws());
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    lesson(dir, '0001-one', [item(correct, '0001-first')]);
-    const { score, total, wrong } = writeAttempt(dir, { lesson: '0001-one', answers: Array(1), now: NOW }, schema);
-    assert.deepEqual({ score, total, wrong }, expected);
-  });
-}
-
-test('teachIndex uses the stored wrong length in an unvalidated last-attempt score', (t) => {
-  const dir = realpathSync(ws());
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, 'learning-records'));
-  mkdirSync(join(dir, 'attempts'));
-  writeFileSync(join(dir, 'learning-records', '0001-one.md'), '---\nstatus: active\n---\n');
-  const attempt = join(dir, 'attempts', 'a-20261026-123456-0001.md');
-  for (const [wrong, score] of [['miss', 1], ['2', 5], ['true', 5], ['[0, 1]', 3],
-    ['\n  length: "3"', 2], ['\n  length: [4]', 1], ['\n  length: true', 4], ['', 5]]) {
-    writeFileSync(attempt, `---\nrecords: [0001-one]\ntotal: "5"${wrong ? `\nwrong: ${wrong}` : ''}\n---\n`);
-    assert.equal(teachIndex(dir, { now: NOW }).records[0].lastAttempt.score, score, wrong);
-  }
-});
-
 test('loadTeachSchema returns field lists and taxonomy', () => {
   assert.deepEqual(schema.common, ['title', 'type', 'date']);
   assert.deepEqual(schema.by_type['learning-record'], ['status', 'superseded_by', 'lesson', 'kind']);
-  assert.deepEqual(schema.required_by_type.attempt, ['type', 'date', 'lesson', 'total', 'wrong', 'records']);
-  assert.deepEqual(schema.edge_fields, { backlink: ['records'], reference_only: ['superseded_by', 'lesson'] });
+  assert.deepEqual(schema.required_by_type['learning-record'], ['title', 'type', 'date', 'status', 'kind']);
+  assert.deepEqual(schema.edge_fields, { backlink: [], reference_only: ['superseded_by', 'lesson'] });
   assert.deepEqual(schema.derived_forbidden, ['score', 'evidence', 'last_verified']);
-  assert.deepEqual(STORED_DERIVED, schema.derived_forbidden);
   assert.deepEqual(schema.taxonomy.status, ['active', 'superseded']);
   assert.deepEqual(schema.taxonomy.kind, ['understanding', 'prior-knowledge', 'misconception', 'mission-shift']);
-  assert.deepEqual(schema.taxonomy.type_folder, { 'learning-record': 'learning-records', attempt: 'attempts' });
-  assert.ok(LESSON_ID_RE.test('0003-review-tls') && !LESSON_ID_RE.test('0003-2026-10-01-x'));
-  assert.ok(RECORD_ID_RE.test('0001-tls-basics') && !RECORD_ID_RE.test('LR-0001'));
+  assert.deepEqual(schema.taxonomy.type_folder, { 'learning-record': 'learning-records' });
 });
 
 test('validateEntry reports missing required, bad enum and stored derived fields', () => {
@@ -98,8 +43,6 @@ test('validateEntry reports missing required, bad enum and stored derived fields
   assert.ok(msgs.includes('stored derived field: score'), msgs.join('|'));
   assert.ok(msgs.includes('stored derived field: evidence'), msgs.join('|'));
   assert.ok(validateEntry({ type: 'note' }, schema).some(({ message }) => message === 'unknown type: note'));
-  // An attempt has no title: none required.
-  assert.deepEqual(validateEntry({ type: 'attempt', date: '2026-10-01', lesson: '0001-x', total: 3, wrong: [], records: [] }, schema), []);
 });
 
 test('validateEntry attaches MISSING_REQUIRED to the missing field message', () => {
@@ -115,7 +58,7 @@ test('validateEntry attaches the field-specific enum codes to the unknown value 
 });
 
 test('validateEntry attaches STORED_DERIVED to the stored field message', () => {
-  const data = { type: 'attempt', date: '2026-10-01', lesson: '0001-x', total: 1, wrong: [], records: [], score: 1 };
+  const data = { title: 'Record', type: 'learning-record', date: '2026-10-01', status: 'active', kind: 'understanding', score: 1 };
   assert.deepEqual(validateEntry(data, schema), [{ code: 'STORED_DERIVED', message: 'stored derived field: score' }]);
 });
 
@@ -132,7 +75,7 @@ test('writeRecord numbers sequentially and writes valid frontmatter', () => {
   assert.equal(text, '---\ntitle: SNI routing\ntype: learning-record\ndate: 2026-10-26\nstatus: active\nlesson: 0002-sni\nkind: misconception\n---\n# SNI routing\n\nLearner thought X.\n');
   assert.deepEqual(validateEntry(parseFrontmatter(text).data, schema), []);
   assert.throws(() => writeRecord(dir, { title: 'x', kind: 'guess', now: NOW }, schema), /unknown kind: guess/);
-  assert.equal(list(join(dir, 'learning-records')).length, 3);
+  assert.deepEqual(readdirSync(join(dir, 'learning-records')).sort(), ['0001-tls-basics.md', '0002-sni-routing.md', '0009-gap.md']);
 });
 
 test('supersedeRecord sets status and superseded_by and appends the reason; refuses an unknown id', () => {
@@ -152,100 +95,6 @@ test('supersedeRecord sets status and superseded_by and appends the reason; refu
   const c = writeRecord(dir, { title: 'Third', kind: 'understanding', now: NOW }, schema);
   supersedeRecord(dir, neu.id, c.id, '', schema);
   assert.ok(parseFrontmatter(readFileSync(neu.path, 'utf8')).body.endsWith(`\nSuperseded by ${c.id}.\n`));
-});
-
-test('attemptId never matches the vault citation pattern and suffixes on collision', () => {
-  const taken = new Set();
-  const ids = [];
-  for (let i = 0; i < 3; i++) {
-    const id = attemptId(NOW, '0007', (x) => taken.has(x));
-    taken.add(id);
-    ids.push(id);
-  }
-  assert.deepEqual(ids, ['a-20261026-123456-0007', 'a-20261026-123456-0007-2', 'a-20261026-123456-0007-3']);
-  const citeHits = ids.filter((id) => CITATION_RE.test(id)).length;
-  const grammarHits = ids.filter((id) => ATTEMPT_ID_RE.test(id)).length;
-  console.log(`attempt ids: ${grammarHits}/${ids.length} match ATTEMPT_ID_RE, ${citeHits}/${ids.length} match the citation pattern`);
-  assert.equal(grammarHits, 3);
-  assert.equal(citeHits, 0);
-  // The citation pattern itself does fire on a vault id, so the zero above is meaningful.
-  assert.ok(CITATION_RE.test('2026-10-26-some-note'));
-});
-
-test('writeAttempt grades from the quiz, snapshots total and records, refuses out-of-range answers without writing', () => {
-  const dir = ws();
-  lesson(dir, '0004-review-tls', [item(0, '0001-a'), item(1, '0002-b'), item(2, '0001-a'), item(0)]);
-  const bad = [
-    { lesson: '0004-review-tls', answers: [0, 1, 2] },
-    { lesson: '0004-review-tls', answers: [0, 1, 2, 3] },
-    { lesson: '0004-review-tls', answers: [0, 1, 2, -1] },
-    { lesson: '0004-review-tls', answers: [0, 1, 2, 0.5] },
-    { lesson: '0004-review-tls', answers: '0,1,2,0' },
-    { lesson: '../0004-review-tls', answers: [0, 1, 2, 0] },
-    { lesson: '0005-missing', answers: [0, 1, 2, 0] },
-  ];
-  let thrown = 0;
-  for (const b of bad) { try { writeAttempt(dir, { ...b, now: NOW }, schema); } catch { thrown++; } }
-  const afterBad = list(join(dir, 'attempts')).length;
-  console.log(`bad attempts: ${thrown}/${bad.length} refused, ${afterBad} attempt file(s) written`);
-  assert.equal(thrown, bad.length);
-  assert.equal(afterBad, 0);
-
-  const r = writeAttempt(dir, { lesson: '0004-review-tls', answers: [1, 0, 1, 0], now: NOW }, schema);
-  assert.deepEqual({ id: r.id, score: r.score, total: r.total, wrong: r.wrong },
-    { id: 'a-20261026-123456-0004', score: 1, total: 4, wrong: [0, 1, 2] });
-  const { data } = parseFrontmatter(readFileSync(r.path, 'utf8'));
-  assert.deepEqual(data, { type: 'attempt', date: '2026-10-26', lesson: '0004-review-tls', total: 4, wrong: [0, 1, 2], records: ['0001-a', '0002-b'] });
-  assert.ok(!('score' in data));
-  const r2 = writeAttempt(dir, { lesson: '0004-review-tls', answers: [0, 1, 2, 0], now: NOW }, schema);
-  assert.equal(r2.id, 'a-20261026-123456-0004-2');
-  assert.equal(r2.score, 4);
-  const files = list(join(dir, 'attempts'));
-  console.log(`good attempts: ${files.length} attempt file(s) written`);
-  assert.equal(files.length, 2);
-});
-
-test('writeAttempt errors on malformed quiz JSON without writing', () => {
-  const dir = ws();
-  lesson(dir, '0001-broken', '{ "items": [ {"q": "x", ');
-  lesson(dir, '0002-shape', JSON.stringify({ questions: [] }));
-  lesson(dir, '0003-noopts', JSON.stringify({ items: [{ q: 'x', correct: 0 }] }));
-  writeFileSync(join(dir, 'lessons', '0004-noquiz.html'), '<html><body><p>no quiz</p></body></html>\n');
-  for (const id of ['0001-broken', '0002-shape', '0003-noopts', '0004-noquiz']) {
-    assert.throws(() => readQuiz(dir, id), new RegExp(`^Error: quiz JSON invalid in ${id}$`));
-    assert.throws(() => writeAttempt(dir, { lesson: id, answers: [0], now: NOW }, schema), new RegExp(`quiz JSON invalid in ${id}`));
-  }
-  const n = list(join(dir, 'attempts')).length;
-  console.log(`malformed quizzes: ${n} attempt file(s) written`);
-  assert.equal(n, 0);
-  // Positive control: a well-formed quiz in the same workspace does write.
-  lesson(dir, '0005-good', [item(0)]);
-  writeAttempt(dir, { lesson: '0005-good', answers: [0], now: NOW }, schema);
-  assert.equal(list(join(dir, 'attempts')).length, 1);
-});
-
-// Issue 79 D5: a task attempt's fields come ready-made in `task`; no quiz is read.
-test('writeAttempt with a task object stores its fields after records, and the attempt validates', () => {
-  const dir = ws();
-  mkdirSync(join(dir, 'lessons'), { recursive: true });
-  writeFileSync(join(dir, 'lessons', '0007-task.html'), '<html><body><p>no quiz</p></body></html>\n');
-  const task = { total: 3, wrong: [1, 2], records: ['0001-a'], passed: ['x'], failed: ['y'], unreached: ['z'], tested: ['0001-a'] };
-  const r = writeAttempt(dir, { lesson: '0007-task', task, now: NOW }, schema);
-  assert.deepEqual([r.id, r.total, r.wrong], ['a-20261026-123456-0007', 3, [1, 2]]);
-  const text = readFileSync(r.path, 'utf8');
-  assert.equal(text, '---\ntype: attempt\ndate: 2026-10-26\nlesson: 0007-task\ntotal: 3\nwrong: [1, 2]\nrecords: [0001-a]\npassed: [x]\nfailed: [y]\nunreached: [z]\ntested: [0001-a]\n---\n');
-  assert.deepEqual(validateEntry(parseFrontmatter(text).data, schema), []);
-  const a = writeAttempt(dir, { lesson: '0007-task', task: { total: 1, wrong: [0], records: [], tested: [], answered: ['b-text'] }, now: NOW }, schema);
-  assert.deepEqual(parseFrontmatter(readFileSync(a.path, 'utf8')).data, { type: 'attempt', date: '2026-10-26', lesson: '0007-task', total: 1, wrong: [0], records: [], tested: [], answered: ['b-text'] });
-});
-
-// Issue 79 D6: the one text every view prints for a task attempt.
-test('taskSummary: answered, a stored certification attempt, and the parts of a check that are not empty', () => {
-  assert.equal(taskSummary({ answered: ['a-exists', 'b-text'], tested: [] }), 'answered a-exists, b-text');
-  assert.equal(taskSummary({ certification: 'c-20261118-120000', passed: ['a', 'b'], failed: ['c'], unreached: ['d'], tested: [] }), 'ok a, b; failed c; not reached d');
-  assert.equal(taskSummary({ passed: ['a', 'b'], failed: [], unreached: [], tested: [] }), 'ok a, b');
-  assert.equal(taskSummary({ passed: [], failed: ['a'], unreached: ['b', 'c'], tested: [] }), 'failed a; not reached b, c');
-  assert.equal(taskSummary({ passed: ['a'], failed: ['b'], unreached: ['c'], tested: [] }), 'ok a; failed b; not reached c');
 });
 
 test('fixRecordFrontmatter migrates LR-NNNN supersession and is idempotent', () => {
@@ -281,119 +130,6 @@ test('fixRecordFrontmatter migrates LR-NNNN supersession and is idempotent', () 
   assert.equal(changed, 0);
 });
 
-test('teachIndex derives evidence, lastAttempt and reviewFailed', () => {
-  const dir = ws();
-  writeFileSync(join(dir, 'MISSION.md'), '# Mission\n\nWin.\n\n## Success Looks Like\n\n- Explain TLS\n* Route SNI\n1. Debug a cert\n\nprose\n\n## Other\n\n- not a criterion\n');
-  const lr = join(dir, 'learning-records');
-  mkdirSync(lr, { recursive: true });
-  const rec = (id, date, extra = '') => writeFileSync(join(lr, `${id}.md`),
-    `---\ntitle: ${id}\ntype: learning-record\ndate: ${date}\nstatus: active\n${extra}kind: understanding\n---\n# ${id}\n`);
-  const old = iso(new Date(NOW - 40 * DAY));
-  rec('0001-old-unreviewed', old);
-  rec('0002-old-reviewed-recently', old);
-  rec('0003-failed', iso(new Date(NOW - 2 * DAY)));
-  rec('0004-old-superseded', old, 'superseded_by: 0003-failed\n');
-  writeFileSync(join(lr, '0004-old-superseded.md'), readFileSync(join(lr, '0004-old-superseded.md'), 'utf8').replace('status: active', 'status: superseded'));
-  rec('0005-old-reviewed-long-ago', old);
-  writeFileSync(join(lr, '0006-legacy.md'), '# legacy, no frontmatter\n');
-
-  lesson(dir, '0002-review-mixed', [item(0, '0002-old-reviewed-recently'), item(0, '0003-failed')], 'Review: mixed');
-  lesson(dir, '0004-review-older', [item(0, '0005-old-reviewed-long-ago')], 'Review: older');
-  lesson(dir, '0001-intro', [item(0)], 'Intro');
-  writeFileSync(join(dir, 'lessons', '0003-broken.html'), '<html><h1>Broken <em>one</em></h1><script type="application/json" data-quiz>{nope</script></html>');
-  writeFileSync(join(dir, 'lessons', 'notes.html'), '<html></html>');
-
-  // 0005 last tested 30 days ago, all right; 0002 and 0003 tested yesterday, 0003 wrong.
-  const older = writeAttempt(dir, { lesson: '0004-review-older', answers: [0], now: new Date(NOW - 30 * DAY) }, schema);
-  const recent = writeAttempt(dir, { lesson: '0002-review-mixed', answers: [0, 1], now: new Date(NOW - 1 * DAY) }, schema);
-  mkdirSync(join(dir, 'attempts'), { recursive: true });
-  writeFileSync(join(dir, 'attempts', 'a-20260101-000000-0009.md'), 'garbage, no frontmatter\n');
-
-  const ix = teachIndex(dir, { now: NOW });
-  assert.deepEqual(ix.criteria, ['Explain TLS', 'Route SNI', 'Debug a cert']);
-  assert.deepEqual(ix.lessons.map((l) => [l.id, l.number, l.class, l.title]), [
-    ['0001-intro', '0001', 'lesson', 'Intro'],
-    ['0002-review-mixed', '0002', 'review', 'Review: mixed'],
-    ['0003-broken', '0003', 'lesson', 'Broken one'],
-    ['0004-review-older', '0004', 'review', 'Review: older'],
-  ]);
-  assert.deepEqual(ix.lessons[1].cites, ['2026-01-01-fx-doc', '2026-01-02-other']);
-  assert.deepEqual(ix.lessons[1].records, ['0002-old-reviewed-recently', '0003-failed']);
-  assert.deepEqual(ix.lessons[2].records, []);
-  assert.equal(ix.attempts.length, 2);
-  assert.deepEqual(ix.backlinks, { '0003-failed': [recent.id] });
-
-  const by = Object.fromEntries(ix.records.map((r) => [r.id, r]));
-  assert.deepEqual(Object.keys(by).sort(), ['0001-old-unreviewed', '0002-old-reviewed-recently', '0003-failed', '0004-old-superseded', '0005-old-reviewed-long-ago']);
-  assert.deepEqual(by['0003-failed'].evidence, [recent.id]);
-  assert.deepEqual(by['0003-failed'].lastAttempt, { id: recent.id, date: iso(new Date(NOW - DAY)), score: 1, total: 2, wrongHere: true, kind: 'quiz' });
-  assert.equal(by['0002-old-reviewed-recently'].lastAttempt.wrongHere, false);
-  assert.deepEqual(by['0002-old-reviewed-recently'].evidence, []);
-  assert.equal(by['0001-old-unreviewed'].lastAttempt, null);
-  assert.deepEqual(by['0005-old-reviewed-long-ago'].lastAttempt, { id: older.id, date: iso(new Date(NOW - 30 * DAY)), score: 1, total: 1, wrongHere: false, kind: 'quiz' });
-  assert.deepEqual(ix.attempts.map((a) => a.id), [older.id, recent.id]);
-
-  const failed = ix.records.filter((r) => r.reviewFailed).map((r) => r.id);
-  console.log(`reviewFailed: ${failed.length} [${failed}]`);
-  assert.deepEqual(failed, ['0003-failed']);
-  for (const r of ix.records) for (const f of STORED_DERIVED) if (f !== 'evidence') assert.ok(!(f in r), `${r.id} carries ${f}`);
-});
-
-// Issue 79 D1: the Hints: bullet under ## Constraints.
-const prefsOf = (constraints, extra = '') => {
-  const dir = ws();
-  writeFileSync(join(dir, 'MISSION.md'), `# Mission\n\n## Success looks like\n- One\n${extra}\n## Constraints\n- Ten minutes a session\n${constraints}`);
-  return missionPrefs(dir);
-};
-
-test('missionPrefs reads the Hints bullet (issue 79 D1)', () => {
-  const none = { hints: 'always', unset: true, invalid: [] };
-  assert.deepEqual(prefsOf(''), none);
-  assert.deepEqual(missionPrefs(ws()), none);
-  assert.deepEqual(prefsOf('- Hints:   on request   \n'), { hints: 'on request', unset: false, invalid: [] });
-  const bad = prefsOf('- hints: Always\n');
-  assert.deepEqual([bad.hints, bad.unset, bad.invalid.length], ['always', true, 1]);
-  const twice = prefsOf('- Hints: on request\n- Hints: always\n');
-  assert.deepEqual([twice.hints, twice.unset, twice.invalid.length], ['on request', false, 1]);
-  // A bullet with the name under another heading is not read.
-  assert.deepEqual(prefsOf('', '\n## Out of scope\n- Hints: on request\n'), none);
-});
-
-test('isReadingCourse recognizes Depth: reading under Constraints', (t) => {
-  const dir = ws();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Depth:    reading\n');
-  assert.equal(isReadingCourse(dir), true);
-});
-
-test('isReadingCourse recognizes Depth: reading under a level-three Constraints heading', (t) => {
-  const dir = ws();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, 'MISSION.md'), '### Constraints\n- Depth: reading\n');
-  assert.equal(isReadingCourse(dir), true);
-});
-
-test('isReadingCourse returns false for Depth: quizzes under Constraints', (t) => {
-  const dir = ws();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Depth: quizzes\n');
-  assert.equal(isReadingCourse(dir), false);
-});
-
-test('isReadingCourse returns false when the mission has no Depth bullet', (t) => {
-  const dir = ws();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Hints: always\n');
-  assert.equal(isReadingCourse(dir), false);
-});
-
-test('isReadingCourse ignores Depth: reading outside Constraints', (t) => {
-  const dir = ws();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, 'MISSION.md'), '## Constraints\n- Hints: always\n## Out of scope\n- Depth: reading\n');
-  assert.equal(isReadingCourse(dir), false);
-});
-
 test('fixRecordFrontmatter migrates frontmatter that has only the old Status line', () => {
   const dir = ws();
   cpSync(join(FIX, 'learning-records'), join(dir, 'learning-records'), { recursive: true });
@@ -425,104 +161,36 @@ test('fixRecordFrontmatter migrates frontmatter that has only the old Status lin
   assert.equal(changed, 0);
 });
 
-test('teachIndex orders same-second attempts by numeric suffix', () => {
-  const dir = ws();
-  lesson(dir, '0001-x', [item(0, '0001-r')]);
-  mkdirSync(join(dir, 'learning-records'), { recursive: true });
-  writeFileSync(join(dir, 'learning-records', '0001-r.md'), '---\ntitle: r\ntype: learning-record\ndate: 2026-10-01\nstatus: active\nkind: understanding\n---\n# r\n');
-  mkdirSync(join(dir, 'attempts'), { recursive: true });
-  const att = '---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-x\ntotal: 1\nwrong: []\nrecords: []\n---\n';
-  for (const id of ['a-20261026-123456-0001-10', 'a-20261026-123456-0001', 'a-20261026-123456-0001-2']) writeFileSync(join(dir, 'attempts', `${id}.md`), att);
-  const ix = teachIndex(dir, { now: NOW });
-  console.log(`attempt order: ${ix.attempts.map((a) => a.id).join(', ')}`);
-  assert.deepEqual(ix.attempts.map((a) => a.id), ['a-20261026-123456-0001', 'a-20261026-123456-0001-2', 'a-20261026-123456-0001-10']);
-  assert.equal(ix.records[0].lastAttempt.id, 'a-20261026-123456-0001-10');
-});
-
-test('teachIndex and progress use the attempt filename when frontmatter says id: bad', (t) => {
-  const dir = ws();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  lesson(dir, '0001-x', [item(0)]);
-  mkdirSync(join(dir, 'attempts'));
-  writeFileSync(join(dir, 'attempts', 'a-20261026-123456-0001.md'),
-    '---\ntype: attempt\nid: bad\ndate: 2026-10-26\nlesson: 0001-x\ntotal: 1\nwrong: [0]\nrecords: []\n---\n');
-  writeFileSync(join(dir, 'attempts', 'a-20261026-123456-0001-2.md'),
-    '---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-x\ntotal: 1\nwrong: []\nrecords: []\n---\n');
-  const rows = teachIndex(dir, { now: NOW }).attempts;
-  assert.deepEqual(rows, [
-    { id: 'a-20261026-123456-0001', type: 'attempt', date: '2026-10-26', lesson: '0001-x', total: 1, wrong: [0], records: [] },
-    { id: 'a-20261026-123456-0001-2', type: 'attempt', date: '2026-10-26', lesson: '0001-x', total: 1, wrong: [], records: [] },
-  ]);
-  assert.equal(Object.keys(rows[0])[0], 'id');
-  assert.deepEqual(progress(dir, { now: NOW }).lessons[0].attempts, [
-    { id: 'a-20261026-123456-0001', date: '2026-10-26', score: 0, total: 1, wrong: [0] },
-    { id: 'a-20261026-123456-0001-2', date: '2026-10-26', score: 1, total: 1, wrong: [] },
-  ]);
-});
-
 test('teachIndex uses the record filename when frontmatter has a different id', (t) => {
   const dir = ws();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'learning-records'));
   writeFileSync(join(dir, 'learning-records', '0001-note.md'),
     '---\ntype: learning-record\nid: bad\ntitle: Note\ndate: 2026-10-26\nstatus: active\nkind: understanding\n---\n');
-  const rows = teachIndex(dir, { now: NOW }).records;
+  const rows = teachIndex(dir).records;
   assert.deepEqual(rows, [{
     id: '0001-note', type: 'learning-record', title: 'Note', date: '2026-10-26', status: 'active', kind: 'understanding',
-    evidence: [], lastAttempt: null, reviewFailed: false, answered: false,
   }]);
   assert.equal(Object.keys(rows[0])[0], 'id');
 });
 
-test('writeAttempt merges the predict item as item 0 of the one attempt', () => {
+test('teachIndex leaves an old attempt out of the record index and preserves its bytes', (t) => {
   const dir = ws();
-  cpSync(join(FIX, 'lessons', '0005-diagnose-fx.html'), join(dir, 'lessons', '0005-diagnose-fx.html'), { recursive: true });
-  const { items } = readQuiz(dir, '0005-diagnose-fx');
-  assert.deepEqual(items.map((it) => it.q.slice(0, 22)), ['The function printed 4', 'fx printed 60. What wa', 'fx printed 72. What wa', 'How do you read an out']);
-  assert.throws(() => writeAttempt(dir, { lesson: '0005-diagnose-fx', answers: [0, 0, 0], now: NOW }, schema), /\(4 items\)/);
-  const r = writeAttempt(dir, { lesson: '0005-diagnose-fx', answers: [1, 0, 0, 0], now: NOW }, schema);
-  assert.deepEqual({ score: r.score, total: r.total, wrong: r.wrong }, { score: 3, total: 4, wrong: [0] });
-  assert.equal(parseFrontmatter(readFileSync(r.path, 'utf8')).data.total, 4);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'MISSION.md'), '## Success looks like\n- Explain routing\n');
+  mkdirSync(join(dir, 'attempts'));
+  writeRecord(dir, { title: 'Routing', kind: 'understanding', now: NOW }, schema);
+  writeFileSync(join(dir, 'attempts/a-20261026-123456-0001.md'),
+    '---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-routing\ntotal: 1\nwrong: [0]\nrecords: [0001-routing]\n---\n');
+  const before = vaultSnapshot(dir);
+  assert.deepEqual(teachIndex(dir), {
+    criteria: ['Explain routing'],
+    records: [{ id: '0001-routing', title: 'Routing', type: 'learning-record', date: '2026-10-26', status: 'active', kind: 'understanding' }],
+  });
+  assert.deepEqual(vaultSnapshot(dir), before);
 });
 
-const READING_LABELS = [
-  'before you start', 'why this lesson', 'first look', 'the model', 'what the evidence shows',
-  'the output, read with me', 'check yourself', 'do it yourself', 'your task', 'what you saw',
-  'say it back', 'sources', 'follow up', 'reference',
-];
-
-test('the reading page links lesson.css and explains each block label (spec 38)', () => {
-  const page = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), 'utf8');
-  assert.match(page, /<link rel="stylesheet" href="lesson.css">/);
-  assert.match(page, /<h1>How to read a lesson<\/h1>/);
-  for (const label of READING_LABELS) assert.ok(page.includes(`aria-label="${label}"`), label);
-});
-
-test('lesson.css stacks fact above example from 1100px and gives the fact block its own colour (spec 41)', () => {
-  const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const css = readFileSync(join(ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
-  const wide = css.split('@media (min-width: 1100px)')[1].split('\n}')[0];
-  assert.match(wide, /\[data-block="fact"\], \[data-block="example"\][^}]*grid-column: 1 \/ -1;/);
-  assert.doesNotMatch(css, /\[data-block="fact"\] \{ border-left-color: var\(--c-example\)/);
-});
-
-// Source-scan guard for the block labels defined by the shipped stylesheet.
-test('lesson.css uses the block labels the reading page teaches (spec 44)', () => {
-  const css = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
-  for (const label of READING_LABELS) assert.ok(css.includes(`content: "${label}"`), label);
-});
-
-test('the reading page links back to the course index (spec 44)', () => {
-  const page = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), 'utf8');
-  assert.match(page, /<a href="\/">Back to the lessons<\/a>/);
-});
-
-// Issue #56: prose fills its block (no 65ch measure) and a paired figure floats right from 1100px.
-test('lesson.css has no prose measure and floats a paired figure from 1100px (issue #56)', () => {
-  const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const css = readFileSync(join(ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
-  assert.ok(!css.includes('65ch'), 'no 65ch measure');
-  const wide = css.split('@media (min-width: 1100px)')[1].split('@media')[0];
-  assert.match(wide, /\.pair > figure \{ float: right; width: 45%; margin: 0 0 1rem 1\.5rem; \}/);
-  assert.match(wide, /\.pair::after \{ content: ""; display: table; clear: both; \}/);
+test('the teaching package omits the four retired assets', () => {
+  const shipped = readdirSync(join(REPO_ROOT, 'skills/research-teach/assets'));
+  assert.deepEqual(shipped.filter((name) => ['lesson.css', 'quiz.js', 'quiz.d.ts', 'reading.html'].includes(name)), []);
 });

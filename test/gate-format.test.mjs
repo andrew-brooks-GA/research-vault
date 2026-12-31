@@ -153,13 +153,13 @@ test('unitHashes falls through to Markdown when a language has no linked declara
 });
 
 const SHORT_TEXT = 'Before\n<section data-step="open"><h1>List files</h1><pre class="run">ls</pre></section>\nBetween\n<section data-step="close"><h1>List files</h1></section>\nAfter\n';
-const LESSON_TEXT = '<section data-block="note">List files.</section>';
-const LONG_PATH = 'lessons/0001-files.html';
+const BLOCK_TEXT = '<section data-block="note">List files.</section>';
+const BLOCK_PATH = 'docs/list-files.html';
 
-function lessonDraft(t, text, path = LONG_PATH, files = {}) {
+function pageDraft(t, text, path = BLOCK_PATH, files = {}) {
   const root = realpathSync(tmpVault('rv-gate-format-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const [name, bytes] of Object.entries({ 'MISSION.md': '# List files\n', [path]: text, ...files })) {
+  for (const [name, bytes] of Object.entries({ 'MISSION.md': '# List files\n', '.research-vault.json': '{"vault":"vault","gates":{"globs":["docs/*.html"]}}\n', [path]: text, ...files })) {
     const file = join(root, name);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, bytes);
@@ -182,11 +182,11 @@ function assertDeclines(provider, { root, draft }) {
 }
 
 test('the short provider declines a path outside the short lesson format', t => {
-  assertDeclines(shortProvider, lessonDraft(t, SHORT_TEXT));
+  assertDeclines(shortProvider, pageDraft(t, SHORT_TEXT));
 });
 
 test('the short provider declines a short lesson without a step', t => {
-  assertDeclines(shortProvider, lessonDraft(t, '<p>Before the first step.</p>', 'short/0001-files.html'));
+  assertDeclines(shortProvider, pageDraft(t, '<p>Before the first step.</p>', 'short/0001-files.html'));
 });
 
 test('the short provider puts steps before rest in the units and flags rest ranges in source order', () => {
@@ -206,16 +206,16 @@ test('the short provider puts steps before rest in the units and flags rest rang
   });
 });
 
-test('the block provider declines a Markdown path with lesson blocks', t => {
-  assertDeclines(blockProvider, lessonDraft(t, LESSON_TEXT, 'files.md'));
+test('the block provider declines a Markdown path with quoted blocks', t => {
+  assertDeclines(blockProvider, pageDraft(t, BLOCK_TEXT, 'files.md'));
 });
 
 test('the block provider declines a page without a data-block', t => {
-  assertDeclines(blockProvider, lessonDraft(t, '<p>List files.</p>'));
+  assertDeclines(blockProvider, pageDraft(t, '<p>List files.</p>'));
 });
 
 test('the block provider always invalidates an exact pass for image and script units', t => {
-  const { draft } = lessonDraft(t, LESSON_TEXT + '<script src="../assets/list.js"></script><img src="../assets/list.svg">', LONG_PATH, {
+  const { draft } = pageDraft(t, BLOCK_TEXT + '<script src="../assets/list.js"></script><img src="../assets/list.svg">', BLOCK_PATH, {
     'assets/list.js': 'document.title = "List files";\n',
     'assets/list.svg': '<svg/>',
   });
@@ -227,32 +227,29 @@ test('the block provider always invalidates an exact pass for image and script u
 });
 
 
-
-
-
 test('the block provider never invalidates an exact pass for an ordinary block', t => {
-  const { draft } = lessonDraft(t, LESSON_TEXT);
+  const { draft } = pageDraft(t, BLOCK_TEXT);
   assert.equal(blockProvider(draft).units.find(({ id }) => id === 'note').invalidatesExactPass, 'never');
 });
 
 test('the block provider always invalidates an exact pass for an ordinary block named img:x', t => {
-  const { draft } = lessonDraft(t, '<section data-block="img:x">List files.</section>');
+  const { draft } = pageDraft(t, '<section data-block="img:x">List files.</section>');
   assert.equal(blockProvider(draft).units.find(({ id }) => id === 'img:x').invalidatesExactPass, 'always');
 });
 
 test('the block provider marks only the script matching the shipped bytes as shipped', t => {
-  const { draft } = lessonDraft(t, LESSON_TEXT + '<script src="../assets/quiz.js"></script><script src="../assets/own.js"></script>', LONG_PATH, {
-    'assets/quiz.js': readFileSync(new URL('../skills/research-teach/assets/quiz.js', import.meta.url)),
+  const { draft } = pageDraft(t, BLOCK_TEXT + '<script src="../assets/short.js"></script><script src="../assets/own.js"></script>', BLOCK_PATH, {
+    'assets/short.js': readFileSync(new URL('../skills/research-teach/assets/short.js', import.meta.url)),
     'assets/own.js': 'document.title = "List files";\n',
   });
   const { units } = blockProvider(draft);
-  assert.equal(units.find(({ id }) => id === 'script:../assets/quiz.js').shipped, true);
+  assert.equal(units.find(({ id }) => id === 'script:../assets/short.js').shipped, true);
   assert.equal(Object.hasOwn(units.find(({ id }) => id === 'script:../assets/own.js'), 'shipped'), false);
 });
 
 test('the block provider lists existing evidence images once per path in first appearance order', t => {
-  const text = LESSON_TEXT + '<img src="../assets/z.svg"><img src="../assets/missing.svg"><img src="../assets/a.svg"><img src="/assets/z.svg">';
-  const { root, draft } = lessonDraft(t, text, LONG_PATH, { 'assets/a.svg': '<svg id="a"/>', 'assets/z.svg': '<svg id="z"/>' });
+  const text = BLOCK_TEXT + '<img src="../assets/z.svg"><img src="../assets/missing.svg"><img src="../assets/a.svg"><img src="/assets/z.svg">';
+  const { root, draft } = pageDraft(t, text, BLOCK_PATH, { 'assets/a.svg': '<svg id="a"/>', 'assets/z.svg': '<svg id="z"/>' });
   assert.deepEqual(blockProvider(draft).evidenceImages, [
     { path: 'assets/z.svg', file: join(root, 'assets/z.svg'), bytes: Buffer.from('<svg id="z"/>') },
     { path: 'assets/a.svg', file: join(root, 'assets/a.svg'), bytes: Buffer.from('<svg id="a"/>') },
@@ -260,12 +257,12 @@ test('the block provider lists existing evidence images once per path in first a
 });
 
 test('the block provider includes an empty evidence image list when the page has no existing image', t => {
-  const { draft } = lessonDraft(t, LESSON_TEXT + '<img src="../assets/missing.svg">');
+  const { draft } = pageDraft(t, BLOCK_TEXT + '<img src="../assets/missing.svg">');
   assert.deepEqual(blockProvider(draft).evidenceImages, []);
 });
 
 test('the fallback after the block provider declines has no evidence image list', () => {
-  const cut = cutDraft([blockProvider], { text: '<img src="../assets/list.svg">', page: LONG_PATH, language: null });
+  const cut = cutDraft([blockProvider], { text: '<img src="../assets/list.svg">', page: BLOCK_PATH, language: null });
   assert.equal(Object.hasOwn(cut, 'evidenceImages'), false);
 });
 

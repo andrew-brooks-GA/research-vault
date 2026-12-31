@@ -132,7 +132,7 @@ ${lines.map((line: PathLine) => `    ${entry(line, byNumber.get(line.n))}`).join
 </body>
 </html>
 `;
-  if (findSecrets(html, [], undefined, { first: true }).length) throw new Error('the page would hold what looks like a secret; teach lint names the file and line it comes from');
+  if (findSecrets(html, { first: true }).length) throw new Error('the page would hold what looks like a secret; teach lint names the file and line it comes from');
   return html;
 }
 

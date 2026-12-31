@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
-import { fixRecordFrontmatter, fixRecordFrontmatters, previousTaskAttempt, supersedeRecord, writeAttempt, writeRecord } from '../bin/lib/teach.ts';
+import { fixRecordFrontmatter, fixRecordFrontmatters, supersedeRecord, writeRecord } from '../bin/lib/teach.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { testEnv } from './helpers.mjs';
 
@@ -17,11 +17,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const SCHEMA = loadTeachSchema(ROOT);
 const NOW = new Date('2026-10-26T20:57:00.690Z');
-const LESSON = '0001-one';
-const ATTEMPT = 'a-20261026-205700-0001';
-const ANSWERS = { lesson: LESSON, answers: [0] };
 const folderError = (place) => `${place}: path is outside its workspace folder or cannot be resolved`;
-const ATTEMPT_ERROR = folderError('attempts/');
 const RECORD_ERROR = folderError('learning-records/');
 const STATE_FILE = '.teach-serve.json';
 const STATE_ERROR = 'teach serve: .teach-serve.json: cannot use as a regular workspace state file\n';
@@ -35,9 +31,7 @@ function fixture(t) {
   const marker = join(outside, 'marker.txt');
   writeFileSync(marker, 'outside marker\n');
   writeFileSync(join(ws, 'MISSION.md'), '# Mission\n');
-  const quiz = JSON.stringify({ items: [{ q: 'One?', options: ['yes', 'no'], correct: 0, why: ['yes', 'no'] }] });
-  writeFileSync(join(ws, 'lessons', LESSON + '.html'),
-    `<title>One</title><section data-block="quiz"><script type="application/json" data-quiz>${quiz}</script></section>\n`);
+  writeFileSync(join(ws, 'lessons/0001-one.html'), '<title>Old lesson</title>\n');
   return { root, ws, outside, marker };
 }
 
@@ -103,7 +97,7 @@ async function withServe(root, ws, verify, onExit = '') {
     if (process.platform === 'win32') child.send('stop');
     else child.kill('SIGTERM');
     assert.deepEqual(await closed, [0, null], stderr);
-    // These fixtures also exercise the attempt writer, so the server sees one retired folder.
+    // The workspace holds one retired folder.
     assert.equal(stderr, 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n');
   } finally {
     clearTimeout(timer);
@@ -157,18 +151,6 @@ test('serve exit removes a substituted state name and preserves its target', asy
   assert.deepEqual(snapshot(outside), before);
 });
 
-test('writeAttempt refuses an attempts folder redirected within the workspace', (t) => {
-  const { ws } = fixture(t);
-  const other = join(ws, 'other'), dir = join(ws, 'attempts');
-  mkdirSync(other);
-  writeFileSync(join(other, 'marker.txt'), 'inside marker\n');
-  link(t, other, dir, 'dir');
-  const before = snapshot(other);
-  assert.throws(() => assertInsideWorkspaceFolder(ws, dir), { code: VAULT_PATH_OUTSIDE });
-  assert.throws(() => writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA), { message: ATTEMPT_ERROR });
-  assert.deepEqual(snapshot(other), before);
-});
-
 test('workspace refusal escapes control and format characters in the file name', (t) => {
   const { ws } = fixture(t);
   const dir = join(ws, 'learning-records');
@@ -178,18 +160,6 @@ test('workspace refusal escapes control and format characters in the file name',
   assert.throws(() => assertInsideWorkspaceFolder(ws, dir, join(dir, name)), {
     code: VAULT_PATH_OUTSIDE, message: folderError(place),
   });
-});
-
-test('writeAttempt refuses an attempt filename linked outside its folder', (t) => {
-  const { ws, outside, marker } = fixture(t);
-  const dir = join(ws, 'attempts');
-  mkdirSync(dir);
-  if (!link(t, marker, join(dir, ATTEMPT + '.md'))) return;
-  const before = snapshot(outside);
-  assert.throws(() => writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA), { message: folderError(`attempts/${ATTEMPT}.md`) });
-  assert.deepEqual(snapshot(outside), before);
-  assert.deepEqual(readdirSync(dir), [ATTEMPT + '.md']);
-  assertLink(join(dir, ATTEMPT + '.md'));
 });
 
 const record = (title) => ({ title, kind: 'understanding', now: NOW });
@@ -225,13 +195,10 @@ test('fixRecordFrontmatter refuses an outside learning-records folder', (t) => {
   assert.deepEqual(snapshot(outside), before);
 });
 
-test('attempt and serve state writes accept a linked workspace root', async (t) => {
+test('serve state writes accept a linked workspace root', async (t) => {
   const { root, ws } = fixture(t);
   const alias = join(root, 'workspace-link');
   link(t, ws, alias, 'dir');
-  const attempt = writeAttempt(alias, { ...ANSWERS, now: NOW }, SCHEMA);
-  assert.equal(attempt.id, ATTEMPT);
-  assert.deepEqual(readdirSync(join(ws, 'attempts')), [ATTEMPT + '.md']);
   const file = join(ws, STATE_FILE);
   await withServe(root, alias, (state) => assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), state));
   assert.equal(existsSync(file), false);
@@ -295,35 +262,6 @@ test('serve exit continues to later handlers if state cleanup fails', async (t) 
   }, onExit);
   assert.ok(lstatSync(file).isDirectory());
   assert.equal(readFileSync(marker, 'utf8'), 'later exit ran');
-});
-
-test('writeAttempt refuses an attempt link to another workspace folder', (t) => {
-  const { ws } = fixture(t);
-  const dir = join(ws, 'attempts');
-  const file = join(dir, ATTEMPT + '.md');
-  const mission = join(ws, 'MISSION.md');
-  mkdirSync(dir);
-  if (!link(t, mission, file)) return;
-  assert.throws(() => writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA), { message: folderError(`attempts/${ATTEMPT}.md`) });
-  assertLink(file);
-  assert.deepEqual(readdirSync(dir), [ATTEMPT + '.md']);
-  assert.equal(readFileSync(mission, 'utf8'), '# Mission\n');
-});
-
-test('previousTaskAttempt refuses a redirected attempts folder', (t) => {
-  const { ws } = fixture(t);
-  const dir = join(ws, 'attempts');
-  link(t, join(ws, 'lessons'), dir, 'dir');
-  assert.throws(() => previousTaskAttempt(ws, LESSON), { code: VAULT_PATH_OUTSIDE, message: ATTEMPT_ERROR });
-  assertLink(dir);
-});
-
-test('writeAttempt refuses a regular file at attempts', (t) => {
-  const { ws } = fixture(t);
-  const file = join(ws, 'attempts');
-  writeFileSync(file, 'attempts marker\n');
-  assert.throws(() => writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA), { message: ATTEMPT_ERROR });
-  assert.equal(readFileSync(file, 'utf8'), 'attempts marker\n');
 });
 
 for (const target of ['lessons', 'workspace root']) {
@@ -586,32 +524,6 @@ test('supersedeRecord refuses a record destination redirected before its rewrite
   assert.deepEqual(readFileSync(target), before);
 });
 
-test('writeAttempt refuses a linked destination immediately before creating the attempt', (t) => {
-  const { ws, outside } = fixture(t);
-  const dir = join(ws, 'attempts');
-  const attempt = join(dir, ATTEMPT + '.md'), staged = join(dir, 'attempt.link');
-  mkdirSync(dir);
-  if (!link(t, join(outside, 'missing.md'), staged)) return;
-  const before = snapshot(outside);
-  afterFsCall(t, 'existsSync', attempt, () => renameSync(staged, attempt));
-  assert.throws(() => writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA),
-    { message: folderError(`attempts/${ATTEMPT}.md`) });
-  assertLink(attempt);
-  assert.deepEqual(snapshot(outside), before);
-});
-
-test('writeAttempt retries at the next suffix when another writer claims the selected filename', (t) => {
-  const { ws } = fixture(t);
-  const dir = join(ws, 'attempts');
-  const file = join(dir, 'a-20261026-205700-0001.md');
-  afterFsCall(t, 'existsSync', file, () => writeFileSync(file, 'the other writer\n', { flag: 'wx' }));
-  const attempt = writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA);
-  assert.equal(attempt.id, 'a-20261026-205700-0001-2');
-  assert.equal(readFileSync(file, 'utf8'), 'the other writer\n');
-  assert.equal(readFileSync(attempt.path, 'utf8'),
-    '---\ntype: attempt\ndate: 2026-10-26\nlesson: 0001-one\ntotal: 1\nwrong: []\nrecords: []\n---\n');
-});
-
 test('fixRecordFrontmatter refuses a record name held outside its workspace folder', (t) => {
   const { ws, outside } = fixture(t);
   const dir = join(ws, 'learning-records');
@@ -630,8 +542,8 @@ test('fixRecordFrontmatter refuses a record name held outside its workspace fold
 
 test('workspace folder assertion refuses a directory nested at a different workspace location', (t) => {
   const { ws } = fixture(t);
-  const dir = join(ws, 'lessons', 'attempts');
+  const dir = join(ws, 'lessons', 'records');
   mkdirSync(dir);
-  assert.throws(() => assertInsideWorkspaceFolder(ws, dir), { message: ATTEMPT_ERROR });
+  assert.throws(() => assertInsideWorkspaceFolder(ws, dir), { message: folderError('records/') });
   assert.deepEqual(readdirSync(dir), []);
 });

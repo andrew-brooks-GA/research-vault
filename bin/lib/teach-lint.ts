@@ -139,11 +139,11 @@ function ownScriptFindings(html: string, ws: string, page: string, add: (code: s
 }
 
 // --- Floor and path ---
-// The mission's Floor: terms they can define, terms they named as new (tools: missionKnownTools).
+// The mission's Floor: terms they can define, terms they named as new.
 export function missionFloor(workspaceDir: string): MissionFloor {
   return {
-    knownTerms: readMissionList(workspaceDir, /^#{1,6}\s+known terms\b/i, 'whole term'),
-    newTerms: readMissionList(workspaceDir, /^#{1,6}\s+new to me\b/i, 'whole term'),
+    knownTerms: readMissionList(workspaceDir, /^#{1,6}\s+known terms\b/i),
+    newTerms: readMissionList(workspaceDir, /^#{1,6}\s+new to me\b/i),
   };
 }
 

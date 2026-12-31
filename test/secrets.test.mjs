@@ -9,9 +9,10 @@ test('findSecrets returns a token kind and start index without its text', () => 
   assert.deepEqual(hits, [{ kind: 'aws-access-key', index: 5 }]);
 });
 
-test('findSecrets returns the name of a declared value without its text', () => {
-  const value = 'made-up-license-value';
-  const hits = findSecrets(`license: ${value}`, [['LAB_LICENSE', value]]);
-  assert.ok(!JSON.stringify(hits).includes(value));
-  assert.deepEqual(hits, [{ kind: 'LAB_LICENSE', index: 9 }]);
+test('first keeps one hit for each token kind in binary input', () => {
+  const body = Buffer.from('é AKIAABCDEFGHIJKLMNOP AKIAQRSTUVWXYZABCDEF xoxb-1234567890');
+  assert.deepEqual(findSecrets(body, { first: true }), [
+    { kind: 'aws-access-key', index: 3 },
+    { kind: 'slack-token', index: 45 },
+  ]);
 });

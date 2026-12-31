@@ -124,7 +124,7 @@ function teachingImportChains(list, teaching) {
   return chains.sort();
 }
 
-const libraryViolations = (list) => forbiddenImports(isLib, (to) => isLib(to) || to === 'skills/research-teach/assets/quiz.js', list);
+const libraryViolations = (list) => forbiddenImports(isLib, isLib, list);
 const launcherImport = (to, from) => javascriptFiles.get(from) === to;
 const entryImport = (to, from) => isLib(to) || launcherImport(to, from);
 const hookViolations = (list) => forbiddenImports(isHook, entryImport, list);

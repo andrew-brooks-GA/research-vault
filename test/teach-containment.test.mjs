@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { testEnv } from './helpers.mjs';
+import { testEnv, vaultSnapshot, watchFs } from './helpers.mjs';
 import { isInside } from '../bin/lib/containment.ts';
 import { ledgerRoot } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -160,12 +160,12 @@ test('serve and export accept a workspace reached through a linked root', async 
   assertExportedFile({ ...f, ws: alias }, 'assets/local.txt');
 });
 
-for (const [folder, name] of [['media', 'local.txt'], ['attempts', 'a-20260101-120000-0001.md']]) {
+for (const [folder, name] of [['media', 'local.txt'], ['learning-records', '0001-record.md']]) {
   test(`serve and export refuse assets/ linked to the workspace's ${folder}/ folder`, async (t) => {
     const f = fixture(t);
     const storage = join(f.ws, folder);
     mkdirSync(storage);
-    writeFileSync(join(storage, name), folder === 'attempts' ? `---\ntype: attempt\nlesson: 0001-example\n---\n${MARKER}\n` : MARKER);
+    writeFileSync(join(storage, name), MARKER);
     link(t, storage, join(f.ws, 'assets'), 'dir');
     const r = await fetchPath(await listen(t, f.ws), `/assets/${name}`);
     assert.equal(r.status, 404);
@@ -299,25 +299,27 @@ test('export quotes refusal paths and escapes Unicode controls and format charac
   assert.equal(teach.unservableLine(name), String.raw`unservable "assets/\"\\\n\u007f\u0085\u00ad\u202e\u2028\u2029\ud800\udb40\udc01é.txt"`);
 });
 
-test('the workspace index ignores outside attempts and learning-records folders', (t) => {
+test('the workspace index ignores an outside learning-records folder', async (t) => {
   const { ws, outside } = fixture(t);
-  writeFileSync(join(outside, 'a-20260101-120000-0001.md'), '---\nlesson: 0001-refused-attempt\ntotal: 2\nwrong: []\ndate: 2026-01-01\n---\n');
-  writeFileSync(join(outside, '0001-refused-record.md'), '---\nstatus: active\nkind: fact\ndate: 2026-01-01\n---\n');
-  for (const folder of ['attempts', 'learning-records']) link(t, outside, join(ws, folder), 'dir');
-  const index = teach.teachIndex(ws, { now: new Date() });
-  assert.deepEqual([index.attempts, index.records], [[], []]);
+  writeFileSync(join(outside, '0001-refused-record.md'),
+    '---\ntype: learning-record\ntitle: Outside\nstatus: active\nkind: understanding\ndate: 2026-01-01\n---\n');
+  const records = join(ws, 'learning-records');
+  link(t, outside, records, 'dir');
+  const before = vaultSnapshot(outside);
+  const access = await watchFs(t, ['readdirSync'], () => assert.deepEqual(teach.teachIndex(ws).records, []));
+  assert.ok(!access.some(([, path]) => path === records));
+  assert.deepEqual(vaultSnapshot(outside), before);
 });
 
-test('progress ignores and teach export and serve refuse an outside MISSION.md link', async (t) => {
+test('the index ignores and teach export and serve refuse an outside MISSION.md link', async (t) => {
   const f = fixture(t);
   const mission = join(f.ws, 'MISSION.md');
   const source = join(f.outside, 'MISSION.md');
-  writeFileSync(source, `# Mission\n\n## Constraints\n\n- Hints: on request\n\n## Success looks like\n\n- ${MARKER}\n`);
+  writeFileSync(source, `# Mission\n\n\n## Success looks like\n\n- ${MARKER}\n`);
   rmSync(mission);
   if (!link(t, source, mission)) return;
 
-  const { criteria, prefs } = teach.teachIndex(f.ws, { now: new Date() });
-  assert.deepEqual([criteria, prefs.hints], [[], 'always']);
+  assert.deepEqual(teach.teachIndex(f.ws).criteria, []);
 
   for (const [verb, result] of [['export', exportCli(f)], ['serve', teachCli(f, 'serve', '--vault', f.vault)]]) {
     assert.equal(result.status, 2, verb);

@@ -161,7 +161,7 @@ In the host runs, each role’s transcript contained tool calls only to its decl
 
 The check reads regular files under `assets/`, `short/`, `evidence/` and `learning-records/`, and the root files `MISSION.md`, `GLOSSARY.md`, `NOTES.md`, `GATE-LOG.md`, `PATH.md` and `README.md`. It skips links and names starting with a dot and warns when it skips an unreadable input or a file over 8 MiB. Other workspace folders are outside its scope.
 
-It detects five token shapes. `LESSON_SECRET` reports the path, line and kind. Secrets in other forms are outside the check's coverage.
+The check matches five token shapes. `LESSON_SECRET` reports the path, line and kind.
 
 ## Static export (`teach export`)
 

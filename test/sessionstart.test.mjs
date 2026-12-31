@@ -28,7 +28,8 @@ test('SessionStart keeps the vault summary and prints no line for an old workspa
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ws = join(root, 'learn', 'teach');
   cpSync(new URL('./fixtures/teach', import.meta.url), ws, { recursive: true });
-  writeFileSync(join(ws, 'reference', 'good.html'), '<p data-cite="2020-01-01-old">The source</p>\n');
+  mkdirSync(join(ws, 'lessons'));
+  cpSync(new URL('../skills/research-teach/short-examples/reading.html', import.meta.url), join(ws, 'lessons', '0001-old.html'));
   const result = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: root }), cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
@@ -38,11 +39,10 @@ test('SessionStart keeps the vault summary and prints no line for an old workspa
 
 test('CLI outside a bound repo prints the summary line only', () => {
   const { vault } = repo();
-  // cwd has no .research-vault.json but holds a workspace with an attempt.
+  // cwd has no .research-vault.json but holds a teaching workspace.
   const elsewhere = tmpVault('rv-sessionstart-cwd-');
-  mkdirSync(join(elsewhere, 'ws', 'attempts'), { recursive: true });
+  mkdirSync(join(elsewhere, 'ws'), { recursive: true });
   writeFileSync(join(elsewhere, 'ws', 'MISSION.md'), '# m\n');
-  writeFileSync(join(elsewhere, 'ws', 'attempts', 'a-20260101-120000-0001.md'), '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-x\ntotal: 3\nwrong: [2]\nrecords: []\n---\n');
   const r = spawnSync(process.execPath, [HOOK], { input: JSON.stringify({ cwd: elsewhere }), cwd: elsewhere, env: testEnv({ RESEARCH_VAULT_PATH: vault }), encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, `research-vault: 2 entries; 1 stale; ${vault} (env)\n`);
@@ -171,7 +171,7 @@ test('CLI quotes both reviewer paths containing line feeds on one line', (t) => 
   const plugin = join(f.root, 'plugin-\nname');
   const source = join(dirname(HOOK), '..');
   for (const path of ['schema', 'bin/lib', 'hooks/session-start.mjs', 'hooks/session-start.ts', 'agents/claims-reviewer.md',
-    'skills/research-teach/assets/lesson.css', 'skills/research-teach/assets/quiz.js', 'package.json']) {
+    'package.json']) {
     cpSync(join(source, path), join(plugin, path), { recursive: true });
   }
   const r = f.run(cwd, join(plugin, 'hooks', 'session-start.mjs'));

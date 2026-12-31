@@ -125,7 +125,12 @@ test('loads taxonomy and field definitions', () => {
   assert.equal(taxonomy.volatility.fast.refresh_after_days, 90);
   assert.equal(fields.common[0], 'title');
   assert.deepEqual(teach.common, ['title', 'type', 'date']);
-  assert.equal(teach.taxonomy.type_folder.attempt, 'attempts');
+  assert.equal(teach.taxonomy.type_folder['learning-record'], 'learning-records');
+});
+
+test('the teaching taxonomy no longer accepts the attempt type', () => {
+  const { taxonomy } = loadTeachSchema(REPO_ROOT);
+  assert.deepEqual(taxonomy.type, ['learning-record']);
 });
 
 function schemaFixture(t, file, edit) {

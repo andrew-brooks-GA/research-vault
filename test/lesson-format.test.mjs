@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LESSON_ID_RE, RECORD_ID_RE, attrOf, blockSpans, extractCites, imgAttr, lessonBodyAttr, lessonIdOf, lessonItems, lessonNumberOf, lessonShape, parseQuiz, readPath, uniq } from '../bin/lib/lesson-format.ts';
+import { LESSON_ID_RE, RECORD_ID_RE, attrOf, blockSpans, imgAttr, lessonIdOf, lessonNumberOf, openingTags, readPath, uniq } from '../bin/lib/lesson-format.ts';
 
 test('lesson file names yield the extensionless id and four-digit number', () => {
   assert.equal(lessonIdOf('0042-fx-returns.html'), '0042-fx-returns');
@@ -11,79 +11,64 @@ test('lesson file names yield the extensionless id and four-digit number', () =>
   assert.equal(lessonNumberOf('0042-fx-returns.html'), '0042');
 });
 
-test('lessonShape returns null without a body tag', () => {
-  assert.equal(lessonShape('<div data-shape="concept"></div>'), null);
+test('openingTags reads the real body after a commented body tag', () => {
+  assert.equal(bodyTool('<!-- <body> --><body data-tool="tool">'), 'tool');
 });
 
-test('lessonShape returns null when the body has no data-shape attribute', () => {
-  assert.equal(lessonShape('<body class="lesson"></body>'), null);
+test('openingTags reads a body attribute when the next tag supplies the closing angle bracket', () => {
+  assert.equal(bodyTool('<body data-tool="tool"\n<p>Text</p>'), 'tool');
 });
 
-test('lessonShape preserves an empty data-shape attribute', () => {
-  assert.equal(lessonShape('<body data-shape=""></body>'), '');
+test('openingTags reads the body after an abruptly closed empty comment', () => {
+  assert.equal(bodyTool('<!--><body data-tool="tool">'), 'tool');
+  assert.equal(bodyTool('<!---><body data-tool="tool">'), 'tool');
 });
 
-test('lessonShape trims and lowercases a data-shape value', () => {
-  assert.equal(lessonShape('<body data-shape="  DiAgNoSe  "></body>'), 'diagnose');
+test('openingTags reads an attribute immediately after a slash separator', () => {
+  assert.equal(bodyTool('<body/data-tool="tool">'), 'tool');
+  assert.equal(bodyTool('<body class="a"/data-tool="tool">'), 'tool');
 });
 
-test('lessonShape reads the real body after a commented body tag', () => {
-  assert.equal(lessonShape('<!-- <body> --><body data-shape="tool">'), 'tool');
+test('openingTags reads an attribute after a stray quote in an attribute name', () => {
+  assert.equal(bodyTool('<body class="a""  data-tool="tool">'), 'tool');
 });
 
-test('lessonShape reads a body attribute when the next tag supplies the closing angle bracket', () => {
-  assert.equal(lessonShape('<body data-shape="tool"\n<p>Text</p>'), 'tool');
+test('openingTags keeps an apostrophe in an unquoted value', () => {
+  assert.equal(bodyTool("<body data-tool=\"tool\" t=it's>"), 'tool');
 });
 
-test('lessonShape reads the body after an abruptly closed empty comment', () => {
-  assert.equal(lessonShape('<!--><body data-shape="tool">'), 'tool');
-  assert.equal(lessonShape('<!---><body data-shape="tool">'), 'tool');
+test('openingTags reads the body after the first angle bracket of HTML CDATA syntax', () => {
+  assert.equal(bodyTool('<![CDATA[example ><body data-tool="tool">'), 'tool');
 });
 
-test('lessonShape reads an attribute immediately after a slash separator', () => {
-  assert.equal(lessonShape('<body/data-shape="tool">'), 'tool');
-  assert.equal(lessonShape('<body class="a"/data-shape="tool">'), 'tool');
+test('openingTags keeps earlier attributes when a quoted value closes beyond an angle bracket', () => {
+  const html = `<body data-tool="tool" title="unfinished>later" t=it's>`;
+  assert.equal(bodyTool(html), 'tool');
+  assert.equal(attrOf([...openingTags(html)][0].attrs, 'title'), 'unfinished>later');
 });
 
-test('lessonShape reads an attribute after a stray quote in an attribute name', () => {
-  assert.equal(lessonShape('<body class="a""  data-shape="tool">'), 'tool');
+test('openingTags skips a body in a comment even after an angle bracket in the comment', () => {
+  assert.equal(bodyTool('<!-- example > <body data-tool="concept"> --><body data-tool="tool">'), 'tool');
 });
 
-test('lessonShape keeps an apostrophe in an unquoted value', () => {
-  assert.equal(lessonShape("<body data-shape=\"tool\" t=it's>"), 'tool');
-});
-
-test('lessonShape reads the body after the first angle bracket of HTML CDATA syntax', () => {
-  assert.equal(lessonShape('<![CDATA[example ><body data-shape="tool">'), 'tool');
-});
-
-test('lessonShape keeps earlier attributes when a quoted value closes beyond an angle bracket', () => {
-  const html = `<body data-shape="tool" title="unfinished>later" t=it's>`;
-  assert.equal(lessonShape(html), 'tool');
-  assert.equal(lessonBodyAttr(html, 'title'), 'unfinished>later');
-});
-
-test('lessonBodyAttr reads the second body when the first lacks the attribute', () => {
-  assert.equal(lessonBodyAttr('<body class="lesson"><body data-teaches="fxctl">', 'data-teaches'), 'fxctl');
-});
-
-test('lessonShape skips a body in a comment even after an angle bracket in the comment', () => {
-  assert.equal(lessonShape('<!-- example > <body data-shape="concept"> --><body data-shape="tool">'), 'tool');
-});
-
-test('lessonShape skips a body in a template', () => {
-  assert.equal(lessonShape('<template><body data-shape="concept"></template><body data-shape="tool">'), 'tool');
+test('openingTags skips a body in a template', () => {
+  assert.equal(bodyTool('<template><body data-tool="concept"></template><body data-tool="tool">'), 'tool');
 });
 
 for (const tag of ['script', 'style', 'textarea', 'title', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript']) {
-  test(`lessonShape skips a body in ${tag} text`, () => {
-    assert.equal(lessonShape(`<${tag}><body data-shape="concept"></${tag}><body data-shape="tool">`), 'tool');
+  test(`openingTags skips a body in ${tag} text`, () => {
+    assert.equal(bodyTool(`<${tag}><body data-tool="concept"></${tag}><body data-tool="tool">`), 'tool');
   });
 }
 
-test('lessonShape skips a body in plaintext', () => {
-  assert.equal(lessonShape('<plaintext><body data-shape="concept">'), null);
+test('openingTags skips a body in plaintext', () => {
+  assert.equal(bodyTool('<plaintext><body data-tool="concept">'), null);
 });
+
+const bodyTool = (html) => {
+  const body = [...openingTags(html)].find(({ name }) => name === 'body');
+  return body ? attrOf(body.attrs, 'data-tool') : null;
+};
 
 function pathFixture(t, text) {
   const dir = mkdtempSync(join(tmpdir(), 'rv-lesson-format-'));
@@ -123,18 +108,10 @@ test('blockSpans extends an unclosed block to the end of the document', () => {
   assert.deepEqual({ html: block.html, end: block.end }, { html: 'tail', end: 27 });
 });
 
-test('lessonItems ignores a loose quiz when there is a predict block and no quiz block', () => {
-  const html = `<script type="application/json" data-quiz>{"items":[{"options":["Loose"]}]}</script>
-<section data-block="predict">
-  <script type="application/json" data-quiz>{"items":[{"options":["Prediction"]}]}</script>
-</section>`;
-  assert.deepEqual(lessonItems(html), { items: [{ options: ['Prediction'] }] });
-});
-
-test('readPath matches field names case-insensitively and preserves the lesson value as written', (t) => {
+test('readPath ignores the retired lesson field', (t) => {
   const dir = pathFixture(t, '1. Inspect results | Terms: output | TOOL: fxctl | After: floor | Lesson: 0001-Inspect\n');
   assert.deepEqual(readPath(dir), [
-    { n: 1, title: 'Inspect results', terms: ['output'], tool: 'fxctl', after: ['floor'], lesson: '0001-Inspect' },
+    { n: 1, title: 'Inspect results', terms: ['output'], tool: 'fxctl', after: ['floor'] },
   ]);
 });
 
@@ -153,11 +130,11 @@ test('readPath lowercases after values', (t) => {
   assert.deepEqual(readPath(dir)[0].after, ['floor']);
 });
 
-test('readPath treats CRLF as a line ending, including on an untitled draft line', (t) => {
+test('readPath treats CRLF as a line ending, including across an untitled line', (t) => {
   const dir = pathFixture(t, '1. Inspect results | terms: output\r\n2. \r\n3. Check status | lesson: 0003-status\r\n');
   assert.deepEqual(readPath(dir), [
-    { n: 1, title: 'Inspect results', terms: ['output'], tool: null, after: [], lesson: null },
-    { n: 3, title: 'Check status', terms: [], tool: null, after: [], lesson: '0003-status' },
+    { n: 1, title: 'Inspect results', terms: ['output'], tool: null, after: [] },
+    { n: 3, title: 'Check status', terms: [], tool: null, after: [] },
   ]);
 });
 
@@ -197,69 +174,15 @@ test('imgAttr matches an uppercase attribute name with a lowercase lookup', () =
   assert.equal(imgAttr(' SRC="x.png"', 'src'), 'x.png');
 });
 
-test('parseQuiz ignores a data-quiz marker in the script body', () => {
-  const html = '<script type="application/json">{"items":[],"label":"data-quiz"}</script>';
-  assert.deepEqual(parseQuiz(html), { error: 'no quiz data block' });
-});
-
-test('parseQuiz includes the JSON parser message for an empty script', () => {
-  const html = '<script type="application/json" data-quiz></script>';
-  assert.match(parseQuiz(html).error, /^quiz JSON does not parse: ./s);
-});
-
-test('extractCites returns attribute values including an empty citation', () => {
-  assert.deepEqual(extractCites('<a data-cite="source"></a><a data-cite=\'\'></a>'), ['source', '']);
-});
-
 test('blockSpans preserves the opening tag attributes', () => {
   const [block] = blockSpans('<section id="claim" data-block="fact" class="card">text</section>');
   assert.equal(block.attrs, ' id="claim" data-block="fact" class="card"');
 });
 
-test('parseQuiz reports a missing items array for a null quiz', () => {
-  const html = '<script type="application/json" data-quiz>null</script>';
-  assert.deepEqual(parseQuiz(html), { error: 'quiz JSON has no items array' });
-});
-
-test('parseQuiz reports a missing items array for numeric items', () => {
-  const html = '<script type="application/json" data-quiz>{"items":5}</script>';
-  assert.deepEqual(parseQuiz(html), { error: 'quiz JSON has no items array' });
-});
-
-test('parseQuiz reports the first invalid item index when that item is null', () => {
-  const html = '<script type="application/json" data-quiz>{"items":[{"options":[]},null,{}]}</script>';
-  assert.deepEqual(parseQuiz(html), { error: 'quiz item 1 has no options array' });
-});
-
-test('parseQuiz reports a missing options array for numeric options', () => {
-  const html = '<script type="application/json" data-quiz>{"items":[{"options":5}]}</script>';
-  assert.deepEqual(parseQuiz(html), { error: 'quiz item 0 has no options array' });
-});
-
-test('lessonItems puts predict items before quiz items even when quiz appears first', () => {
-  const html = `<section data-block="quiz">
-  <script type="application/json" data-quiz>{"items":[{"options":["Quiz"]}]}</script>
-</section>
-<section data-block="predict">
-  <script type="application/json" data-quiz>{"items":[{"options":["Prediction"]}]}</script>
-</section>`;
-  assert.deepEqual(lessonItems(html), { items: [{ options: ['Prediction'] }, { options: ['Quiz'] }] });
-});
-
-test('lessonItems returns the predict error when both parts fail to parse', () => {
-  const html = `<section data-block="predict">
-  <script type="application/json" data-quiz>{"items":5}</script>
-</section>
-<section data-block="quiz">
-  <script type="application/json" data-quiz>{"items":[null]}</script>
-</section>`;
-  assert.deepEqual(lessonItems(html), { error: 'quiz JSON has no items array' });
-});
-
 test('readPath fills in defaults for a line without fields', (t) => {
   const dir = pathFixture(t, '1. Inspect results\n');
   assert.deepEqual(readPath(dir), [
-    { n: 1, title: 'Inspect results', terms: [], tool: null, after: [], lesson: null },
+    { n: 1, title: 'Inspect results', terms: [], tool: null, after: [] },
   ]);
 });
 

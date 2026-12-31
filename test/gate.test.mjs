@@ -762,28 +762,41 @@ test('a Markdown table row is its own unit keyed by its first cell, and gate evi
 // To print these pins, save the following as /tmp/rv-unit-pins.mjs and run from the repo: node /tmp/rv-unit-pins.mjs
 // import { readFileSync } from 'node:fs';
 // const { teachGate } = await import(process.cwd() + '/bin/lib/teach-gate.ts');
-// console.log(teachGate.unitHashes(readFileSync('test/fixtures/teach/lessons/0001-good.html')));
+// console.log(teachGate.unitHashes(readFileSync('test/fixtures/gate/compat/block-page.html')));
 // console.log(teachGate.unitHashes('# A\n\ntext\n\n## B\n\n| k | v |\n|---|---|\n| x | y |\n', null, 'a.md'));
-test('unitHashes over the shared parseBlocks keeps the hashes ledger rows were keyed to (spec 13)', () => {
-  const f = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'teach', 'lessons', '0001-good.html');
-  assert.deepEqual(teachGate.unitHashes(readFileSync(f)), {
-    prereq: 'a2f78466c34816b23168b1d3a8d6197e591900357ac054ade858f1f2f137b06e',
-    mission: '1e495a726619cc2b3d278a380870119ef5c906d411b8aa374c949af8c4093b9d',
-    model: '829e24c9448fe39cb19782cc284912b594e307fef6f83d248dcc0e85eef744fe',
-    'fact:0': 'ad47b501da76642ec606c953af1346f5bff9952302b527710a56a33a5d2de653',
-    'fact:1': '3b91005be86f18c73d5e3c7a7cee5036afa1cadd975ca56c22f09632a544b6e0',
-    example: '593926b55cc55250c2cae84b875476dec4cdfb6f89d8f2d14e8a60808b4f20bd',
-    'quiz:0': 'db7c2f7d4a137ed47e0670825b3e8d2b1c913daf2b230d7c4c8a1784659d396d',
-    'quiz:1': '1314fa197610cc4d88eab76955c7178ea233d4c90c577eb5e5468c7cbd9e125c',
-    'quiz:2': 'dd6315f923221f2ad643a98e193b61e94037229cec8025ea8d4d6baf322aaf4a',
-    step: 'ac86fe13d81803cbc782f402f66bffc4dba25a91e1d21505b1c0a61c38dcff30',
-    sources: 'a3139580587c951b4271a1b2aa488e43690dfd6917b3439b6e91a11e7a698451',
-    followup: '0d56143cfcdc326c0c4dbc65b9615fc233150b86346e096865780ef9e2dcf81e',
-    rest: 'b20889b3a534f72225c05d0e2b915a4c55d8118f8c522fe705b0a988382c920c',
+const BLOCK_HASHES = {
+  prereq: 'a2f78466c34816b23168b1d3a8d6197e591900357ac054ade858f1f2f137b06e',
+  mission: '1e495a726619cc2b3d278a380870119ef5c906d411b8aa374c949af8c4093b9d',
+  model: '829e24c9448fe39cb19782cc284912b594e307fef6f83d248dcc0e85eef744fe',
+  'fact:0': 'ad47b501da76642ec606c953af1346f5bff9952302b527710a56a33a5d2de653',
+  'fact:1': '3b91005be86f18c73d5e3c7a7cee5036afa1cadd975ca56c22f09632a544b6e0',
+  example: '593926b55cc55250c2cae84b875476dec4cdfb6f89d8f2d14e8a60808b4f20bd',
+  'quiz:0': 'db7c2f7d4a137ed47e0670825b3e8d2b1c913daf2b230d7c4c8a1784659d396d',
+  'quiz:1': '1314fa197610cc4d88eab76955c7178ea233d4c90c577eb5e5468c7cbd9e125c',
+  'quiz:2': 'dd6315f923221f2ad643a98e193b61e94037229cec8025ea8d4d6baf322aaf4a',
+  step: 'ac86fe13d81803cbc782f402f66bffc4dba25a91e1d21505b1c0a61c38dcff30',
+  sources: 'a3139580587c951b4271a1b2aa488e43690dfd6917b3439b6e91a11e7a698451',
+  followup: '0d56143cfcdc326c0c4dbc65b9615fc233150b86346e096865780ef9e2dcf81e',
+  rest: 'b20889b3a534f72225c05d0e2b915a4c55d8118f8c522fe705b0a988382c920c',
+};
+
+test('a block page under gates.globs keeps its literal unit hashes', (t) => {
+  const root = boundRepo('vault');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"vault","gates":{"globs":["docs/*.html"]}}\n');
+  writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
+  const page = join(root, 'docs', 'block-page.html');
+  cpSync(join(FIXTURES, 'compat', 'block-page.html'), page);
+  const html = readFileSync(page);
+  assert.deepEqual(teachGate.unitHashes(html), BLOCK_HASHES);
+  // Keep the fixture's original script tag to pin the missing dependency and the residual hash.
+  assert.deepEqual(teachGate.unitHashes(html, null, page), {
+    ...BLOCK_HASHES,
+    'script:../assets/quiz.js': 'c88961ca29f62717915122a4abd516711ad16cd1ba0cce1eb03b62409a6d38b7',
   });
 });
 
-test('a Markdown draft is cut into its own sections whatever data-block HTML it quotes, and a lesson page is cut as before', () => {
+test('a Markdown draft is cut into its own sections whatever data-block HTML it quotes', () => {
   const vault = fixtureVault();
   const root = boundRepo(vault);
   const md = (rule) => `# Format\n\nWrite a note as \`<p data-block="note">\`.\n\n## Example\n\n\`\`\`html\n<section data-block="mission"><p>m</p></section>\n<section data-block="fact"><p>f</p></section>\n\`\`\`\n\n## Rules\n\n${rule}\n`;
@@ -802,9 +815,6 @@ test('a Markdown draft is cut into its own sections whatever data-block HTML it 
     'sec:b': '18420a4dcb5667abbf9077b6f87de9735fae9dfda9f7777cdaa3554782ab185c',
     'sec:b/x': '10d09e490264e5c169bb6e96a6786b905e3d61db9fe35aafcd10983861fddee6',
   });
-  // An HTML lesson given its path gets the units and hashes pinned above.
-  const lesson = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'teach', 'lessons', '0001-good.html');
-  assert.deepEqual(teachGate.unitHashes(readFileSync(lesson), null, lesson), { ...teachGate.unitHashes(readFileSync(lesson)), 'script:../assets/quiz.js': 'c88961ca29f62717915122a4abd516711ad16cd1ba0cce1eb03b62409a6d38b7' });
 });
 
 // ---- code links (spec 15 D4) ----
@@ -1401,8 +1411,8 @@ test('a reference page shares the path: its images are img: units too', () => {
   assert.deepEqual(Object.keys(teachGate.unitHashes(readFileSync(ref), null, ref)), ['note', 'rest', 'img:../assets/shot.png']);
 });
 
-test('a lesson with no image has the units and hashes it had before image units', () => {
-  const f = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'teach', 'lessons', '0001-good.html');
+test('a block page with no image has the units and hashes it had before image units', () => {
+  const f = join(FIXTURES, 'compat', 'block-page.html');
   const u = teachGate.unitHashes(readFileSync(f), null, f);
   // Persisted ledger compatibility; regenerate: node /tmp/rv-unit-pins.mjs (script above the spec 13 test).
   assert.equal(u.mission, '1e495a726619cc2b3d278a380870119ef5c906d411b8aa374c949af8c4093b9d');
@@ -1956,8 +1966,8 @@ test('R10 shipped exemption and passed old copies survive plugin upgrades', asyn
   mkdirSync(join(ws, 'assets'), { recursive: true });
   writeFileSync(join(ws, 'MISSION.md'), '# Mission');
   const file = join(ws, 'page.html');
-  const html = '<div data-block="note">one</div><script src="assets/quiz.js"></script>';
-  const shipped = join(assets, 'quiz.js'), local = join(ws, 'assets', 'quiz.js');
+  const html = '<div data-block="note">one</div><script src="assets/short.js"></script>';
+  const shipped = join(assets, 'short.js'), local = join(ws, 'assets', 'short.js');
   writeFileSync(local, readFileSync(shipped));
   writeFileSync(file, html);
   assert.deepEqual(relocatedGate.changedUnits(ws, file), ['note', 'rest']);
@@ -1965,7 +1975,7 @@ test('R10 shipped exemption and passed old copies survive plugin upgrades', asyn
   writeFileSync(shipped, 'upgraded script');
   assert.deepEqual(relocatedGate.changedUnits(ws, file), []);
   writeFileSync(local, 'custom script');
-  assert.deepEqual(relocatedGate.changedUnits(ws, file), ['script:assets/quiz.js']);
+  assert.deepEqual(relocatedGate.changedUnits(ws, file), ['script:assets/short.js']);
 });
 
 function scriptDraft(t, sources) {
@@ -2010,13 +2020,13 @@ test('R10 swapped script bytes reopen both path identities', (t) => {
 });
 
 for (const shipped of [false, true]) test(`R10 exact legacy script row ${shipped ? 'accepts current shipped bytes' : 'reopens own script'}`, (t) => {
-  const { root, file } = scriptDraft(t, ['assets/quiz.js']);
-  writeFileSync(join(root, 'assets/quiz.js'), shipped ? readFileSync(new URL('../skills/research-teach/assets/quiz.js', import.meta.url)) : 'own script');
+  const { root, file } = scriptDraft(t, ['assets/short.js']);
+  writeFileSync(join(root, 'assets/short.js'), shipped ? readFileSync(new URL('../skills/research-teach/assets/short.js', import.meta.url)) : 'own script');
   const row = claimsFixture(teachGate, root, file, 'PASS');
-  delete row.units['script:assets/quiz.js'];
+  delete row.units['script:assets/short.js'];
   writeFileSync(join(root, LEDGER_FILENAME), JSON.stringify(row) + '\n');
   assert.equal(teachGate.gateStatus(root, file).verdict, shipped ? 'PASS' : null);
-  assert.deepEqual(teachGate.changedUnits(root, file), shipped ? [] : ['script:assets/quiz.js']);
+  assert.deepEqual(teachGate.changedUnits(root, file), shipped ? [] : ['script:assets/short.js']);
 });
 
 test('R10 nested edit changes inner and enclosing raw units only', () => {

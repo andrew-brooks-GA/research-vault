@@ -5,11 +5,10 @@ import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runGit } from '../bin/lib/git.ts';
 
-// Three full runs on Node 26.15.0 on Linux on 2026-12-25 each measured
-// 98.07% lines, 93.73% branches and 98.81% functions. CI Linux on the same tree,
-// including Docker tests skipped locally, measured 98.07%, 93.69% and 98.81%.
+// The long lesson removal measured 98.53% lines, 93.88% branches and 98.93%
+// functions on Node 24.19.0 on Linux on 2026-12-31.
 // Each floor is the lowest observation minus 0.5 points, rounded down to one decimal.
-const COVERAGE_FLOORS = { Lines: 97.5, Branches: 93.1, Functions: 98.3 };
+const COVERAGE_FLOORS = { Lines: 98.0, Branches: 93.3, Functions: 98.4 };
 const COVERAGE_METRICS = [
   { name: 'Lines', hit: 'LH', found: 'LF' },
   { name: 'Branches', hit: 'BRH', found: 'BRF' },
