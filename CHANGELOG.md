@@ -17,7 +17,7 @@ A draft can now name files of its own repository as evidence, short lessons expl
 - `references.hosts` in the binding, a list of host names. After an edit of a vault entry that is no source, the hook names each address in its prose whose host is listed and whose page no source records. A wrong list is reported by the hook and by `doctor`, and does not stop the claims gate. If a binding needs an acknowledgement, run `research-vault trust` again after adding the list.
 - `init --refresh-docs` prints the state of each template under `meta/`: `absent`, `same` or `differs`. `--meta-add` writes the absent ones, and `--meta-overwrite <path>[,<path>]` makes the named ones equal to the plugin's. A template that is a link out of the vault or cannot be read now stops the whole command with exit 2, also without these options.
 - `teach lint` warns when code that a short lesson or its evidence names as `<path>:<first>-<last>@<commit>` has moved, changed or gone in the last commit, or cannot be compared. The warnings do not hold up a lesson.
-- A term that a short lesson defines with `<dfn>` is explained where a later step or lesson uses it: hovering, keyboard focus or a tap opens the definition, with a link to the step. The course page lists all terms. It works over `teach serve` and in an exported copy, for courses with a generated course page. No lesson file changes. For an existing course follow "Upgrading short courses to show definitions" in `docs/REFERENCE.md`.
+- A term that a short lesson defines with `<dfn>` is explained at its first use in the running text of a later step or lesson, in a browser with popovers: hovering, keyboard focus or a tap opens the definition, with a link to the step. The course page lists the terms of the published lessons whose checks hold, each with its first definition. It works over `teach serve` and in an exported copy, for courses with a generated course page. No lesson file changes. For an existing course follow "Upgrading short courses to show definitions" in `docs/REFERENCE.md`.
 - The teaching interview has a branch for the author of a fixed course, who confirms the mission in place of a learner.
 - `lint` gives `WARN_SECRET` for an entry that looks as if it holds a secret, with the line and the kind and without the text. `capture` of a single entry, `embed` and `export` say it too. Exit codes stay, and the text is still exported or sent.
 
@@ -25,12 +25,12 @@ A draft can now name files of its own repository as evidence, short lessons expl
 
 - `capture`, its lists and the vault interface refuse an address with a scheme one slip from `http` or `https`, `localhost`, a name with a port and a path but no scheme, and text that is no address. Other schemes pass. `lint` reports such an address of an existing source as `URL_INVALID`.
 - `lint` reports a topic that is a map or a list as `TOPIC_SHAPE`. A topic with a colon needs quotes.
-- `teach lint` reports `WORKSPACE_LINK` for `MISSION.md`, `PATH.md`, `GLOSSARY.md`, `short/`, `learning-records/` or a record that is a link out of its place or cannot be resolved. `teach next` and `teach path` refuse such a link among the files they read, and `serve`, `export`, `course`, `learner` and `publish` one at `MISSION.md`. They and `teach lint` name a missing `MISSION.md`. These refusals exit 2.
-- A comment pattern with alternatives, such as `^#(.*)$|^%(.*)$`, gives the links of every alternative. A project with such a pattern can get files to review that the gate did not list before.
+- `teach lint` reports `WORKSPACE_LINK` for `MISSION.md`, `PATH.md`, `GLOSSARY.md`, `short/`, `learning-records/` or a record that is a link out of its place or cannot be resolved. `teach next` and `teach path` refuse such a link among the files they read, and `serve`, `export`, `course`, `learner` and `publish` one at `MISSION.md`. They and `teach lint` name a missing `MISSION.md`. These refusals exit 2; a `WORKSPACE_LINK` of `teach lint` is a finding, with exit 1.
+- A comment pattern with alternatives, such as `^#(.*)$|^%(.*)$`, gives the links of the alternative that matches, not of the first alone. A project with such a pattern can get files to review that the gate did not list before.
 - The edit hook prints at most 40 rows and 64 KiB of rows for a file and says how many it left out.
-- `teach serve` uses the same port for a workspace each time, so the marks of finished lessons stay. After the update the address differs from earlier ones, so marks made before can seem lost. When the port cannot be used, the server takes another and says so.
-- `teach serve` makes a generated course page for each request, so it no longer shows a lesson that was reopened since the page was written.
-- A new hands-on lesson needs a stored replay before `teach reader` and `teach publish`. A lesson that is published as it stands keeps its check. `teach replay` shows a command that failed under `data-varies`, and `--store` refuses such a run.
+- `teach serve` uses the same port for a workspace each time, so the marks of finished lessons stay. After the update the address can differ from earlier ones, so marks made before can seem lost. When the port is in use or the system refuses it with `EACCES`, the server takes another and says so.
+- `teach serve` makes a generated course page for each request, so it no longer shows the definitions of a lesson that was reopened since the page was written. When the page cannot be made from `MISSION.md`, `PATH.md` and the lessons, the answer is 403.
+- A hands-on lesson needs a stored replay before `teach reader` and `teach publish`. A lesson that is published as it stands keeps its check. `teach replay` shows a command that failed under `data-varies`, and `--store` refuses such a run.
 
 ### Fixed
 
@@ -43,7 +43,7 @@ A draft can now name files of its own repository as evidence, short lessons expl
 - `verify --succession` prints a capture command with all the options it needs, `--url` and `--subject-name` among them.
 - `check` without files says so when the binding of the project names none. The teaching interview uses the topic of the workspace when the binding has no topics.
 - `search --topic`, `teach path candidates` and the usage report go on past a topic that cannot be turned into text. A term inside an HTML comment of `MISSION.md` no longer counts.
-- Two corrections of the learner's statement on one day no longer end in `id taken`: the guide numbers the statements.
+- A second statement of the learner on one day no longer ends in `id taken`: the guide numbers the statements.
 - The capture and verify skills have recipes for a synthesis, an excerpt and a refresh, and the lint command says how the exit status shows whether the manifest was rewritten.
 
 ## [0.32.0] - 2026-12-31
