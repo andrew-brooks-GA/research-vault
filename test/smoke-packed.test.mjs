@@ -47,7 +47,7 @@ const initializeServer = `
 `;
 
 function runFixture(folder, {
-  hook = '', server = initializeServer, hookArgs = ['${CLAUDE_PLUGIN_ROOT}/fixture-hook.mjs'],
+  hook = '', server = initializeServer, servers = { desk: ['${CLAUDE_PLUGIN_ROOT}/fixture-server.mjs'] }, hookArgs = ['${CLAUDE_PLUGIN_ROOT}/fixture-hook.mjs'],
 } = {}) {
   const packed = join(folder, 'package');
   write(packed, 'bin/research-vault.mjs', '');
@@ -59,7 +59,7 @@ function runFixture(folder, {
     ] }] },
   }));
   write(packed, '.claude-plugin/plugin.json', JSON.stringify({
-    mcpServers: { desk: { command: 'node', args: ['${CLAUDE_PLUGIN_ROOT}/fixture-server.mjs'] } },
+    mcpServers: Object.fromEntries(Object.entries(servers).map(([name, args]) => [name, { command: 'node', args }])),
   }));
   write(packed, 'fixture-server.mjs', server);
   return run(['--input-type=module', '--eval', `
@@ -87,7 +87,7 @@ test('the packed repository starts the CLI, hooks and MCP server', { timeout: li
   const result = run([entry]);
   assert.equal(result.status, 0, result.stderr);
   for (const name of [
-    'CLI --help', 'CLI init', 'CLI lint', 'hooks/session-start.mjs', 'hooks/codex.mjs', 'MCP initialize',
+    'CLI --help', 'CLI init', 'CLI lint', 'hooks/session-start.mjs', 'hooks/codex.mjs', 'MCP initialize desk', 'MCP initialize vault',
   ]) {
     assert.ok(result.stdout.split('\n').includes(`${name}: PASS`), `missing passing check for ${name}`);
   }
@@ -101,8 +101,19 @@ test('the smoke check starts the MCP server that plugin.json names', { timeout: 
     writeFileSync(${JSON.stringify(marker)}, 'started');
     ${initializeServer}
   ` });
-  assert.match(result.stdout, /^MCP initialize: PASS$/m, result.stderr);
+  assert.match(result.stdout, /^MCP initialize desk: PASS$/m, result.stderr);
   assert.equal(readFileSync(marker, 'utf8'), 'started');
+});
+
+test('the smoke check starts each registered MCP server with its arguments and reports one that fails', { timeout: limit }, t => {
+  const file = '${CLAUDE_PLUGIN_ROOT}/fixture-server.mjs';
+  const result = runFixture(temp(t), {
+    servers: { first: [file, 'v1'], second: [file] },
+    server: `if (process.argv[2] !== 'v1') process.exit(7);\n${initializeServer}`,
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /^MCP initialize first: PASS$/m, result.stderr);
+  assert.match(result.stderr, /^MCP initialize second: FAIL .*exit status 7/m);
 });
 
 test('a failed hook is reported and later checks still run', { timeout: limit }, t => {
@@ -110,7 +121,7 @@ test('a failed hook is reported and later checks still run', { timeout: limit },
   assert.equal(result.status, 1);
   assert.match(result.stderr, /^fixture-hook\.mjs: FAIL .*exit status 7/m);
   assert.match(result.stdout, /^hooks\/codex\.mjs: PASS$/m);
-  assert.match(result.stdout, /^MCP initialize: PASS$/m);
+  assert.match(result.stdout, /^MCP initialize desk: PASS$/m);
 });
 
 test('a malformed hook manifest fails by filename and later checks still run', { timeout: limit }, t => {
@@ -124,7 +135,7 @@ test('a malformed hook manifest fails by filename and later checks still run', {
   assert.match(result.stderr, /^hooks\/hooks\.json: FAIL \(expected a Node entry under the plugin root\)$/m);
   assert.equal(existsSync(marker), false);
   assert.match(result.stdout, /^hooks\/codex\.mjs: PASS$/m);
-  assert.match(result.stdout, /^MCP initialize: PASS$/m);
+  assert.match(result.stdout, /^MCP initialize desk: PASS$/m);
 });
 
 test('a timed-out hook is stopped before the smoke check returns', { timeout: limit }, t => {
@@ -145,7 +156,7 @@ test('a timed-out hook is stopped before the smoke check returns', { timeout: li
 test('an MCP server that leaves initialize unanswered times out', { timeout: limit }, t => {
   const result = runFixture(temp(t), { server: 'process.stdin.resume();' });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /^MCP initialize: FAIL .*timed out after 1000 ms/m);
+  assert.match(result.stderr, /^MCP initialize desk: FAIL .*timed out after 1000 ms/m);
 });
 
 test('a Node version mismatch refuses before packing or running checks', { timeout: limit }, t => {

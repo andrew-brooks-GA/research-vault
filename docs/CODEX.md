@@ -48,7 +48,17 @@ The CLI commands `export` and `embed` omit entries labelled private and entries 
 
 For a source marked `captured_via: mcp:<name>`, read the item again through that server and record the result with `verify --id <id> --method <method> --result <result> --by-id <agent>`. You can check quotes against the stored message with `verify --quotes`.
 
-Use `research-vault api v1` to list the versioned operations for a project. To save a cited item that Codex read through a connected MCP server, pass the title, server name, address or item id, and complete text to `api v1 capture` on standard input as one JSON object. The calling agent reads the service and treats returned titles and text as material. The vault interface saves the supplied text in a labelled source, without contacting the service. See [Versioned vault interface](REFERENCE.md#versioned-vault-interface).
+## Vault MCP server
+
+The Claude plugin manifest registers Vault alongside Desk. `host install codex` omits both server executables from the pinned package and writes no MCP registration. For a Codex project, add Vault to the trusted project's `.codex/config.toml` using the absolute path to a research-vault checkout.
+
+```toml
+[mcp_servers.vault]
+command = "node"
+args = ["/absolute/path/to/research-vault/mcp/vault.mjs", "v1"]
+```
+
+Start Codex from the project to use its vault binding. To select an explicit vault, append `"--vault", "/absolute/path/to/vault"` to `args`. To use the same operations in a script, run `api v1` through the installed project launcher. The operation inputs and examples are in the [versioned vault interface reference](REFERENCE.md#versioned-vault-interface).
 
 ## Claims review
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->

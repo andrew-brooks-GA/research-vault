@@ -103,11 +103,13 @@ function registration(path: string): unknown {
   return parseJson(readFileSync(path, 'utf8'));
 }
 
-function nodeEntry(command: unknown): string {
+function nodeEntry(command: unknown): { entry: string; args: string[] } {
   if (isRecord(command) && command.command === 'node' && Array.isArray(command.args)) {
     const args: unknown[] = command.args;
-    const [entry] = args;
-    if (typeof entry === 'string' && entry.startsWith(PLUGIN_PATH_PREFIX)) return entry.slice(PLUGIN_PATH_PREFIX.length);
+    const [entry, ...rest] = args;
+    if (typeof entry === 'string' && entry.startsWith(PLUGIN_PATH_PREFIX) && rest.every((arg) => typeof arg === 'string')) {
+      return { entry: entry.slice(PLUGIN_PATH_PREFIX.length), args: rest };
+    }
   }
   throw new Error('expected a Node entry under the plugin root');
 }
@@ -121,10 +123,10 @@ function hooksFrom(packageFolder: string): Map<string, Record<string, unknown>> 
     for (const group of groups) {
       if (!isRecord(group) || !Array.isArray(group.hooks)) throw new Error(`expected hooks for ${hookEventName}`);
       for (const command of group.hooks) {
-        const entry = nodeEntry(command);
+        const { entry } = nodeEntry(command);
         if (entries.has(entry)) continue;
         // Choose the first matching tool. The file path is outside the vault, and
-        // there is no fit reader or bound vault to consult in the working directory.
+        // there is no bound vault to consult in the working directory.
         const toolName = typeof group.matcher === 'string' ? group.matcher.split('|')[0] : undefined;
         const toolInput = toolName === 'Edit' || toolName === 'Write' ? { file_path: 'smoke.md' } : {};
         entries.set(entry, {
@@ -172,17 +174,32 @@ function isInitializeResult(line: string): boolean {
     && typeof serverInfo.version === 'string' && serverInfo.version.length > 0;
 }
 
+function serversFrom(packageFolder: string): [string, unknown][] {
+  const manifest = registration(join(packageFolder, '.claude-plugin/plugin.json'));
+  if (!isRecord(manifest) || !isRecord(manifest.mcpServers)) throw new Error('expected an mcpServers object');
+  const servers = Object.entries(manifest.mcpServers);
+  if (servers.length === 0) throw new Error('expected an MCP server');
+  return servers;
+}
+
 async function checkMcp(check: Check, run: RunEntry, packageFolder: string): Promise<void> {
-  await check('MCP initialize', () => {
-    const manifest = registration(join(packageFolder, '.claude-plugin/plugin.json'));
-    if (!isRecord(manifest) || !isRecord(manifest.mcpServers)) throw new Error('expected an mcpServers object');
-    const entry = nodeEntry(manifest.mcpServers.desk);
-    const request = {
-      jsonrpc: JSON_RPC_VERSION, id: INITIALIZE_ID, method: 'initialize',
-      params: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'smoke-packed', version: '1.0.0' } },
-    };
-    return run(entry, [], { input: JSON.stringify(request) + '\n', acceptResponse: isInitializeResult });
-  });
+  let servers: ReturnType<typeof serversFrom>;
+  try {
+    servers = serversFrom(packageFolder);
+  } catch (error) {
+    await check('.claude-plugin/plugin.json', () => Promise.reject(error));
+    return;
+  }
+  const request = {
+    jsonrpc: JSON_RPC_VERSION, id: INITIALIZE_ID, method: 'initialize',
+    params: { protocolVersion: MCP_PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: 'smoke-packed', version: '1.0.0' } },
+  };
+  for (const [name, command] of servers) {
+    await check(`MCP initialize ${name}`, async () => {
+      const { entry, args } = nodeEntry(command);
+      await run(entry, args, { input: JSON.stringify(request) + '\n', acceptResponse: isInitializeResult });
+    });
+  }
 }
 
 function report(name: string, error?: unknown): void {

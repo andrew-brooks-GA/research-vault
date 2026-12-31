@@ -11,6 +11,10 @@
     "desk": {
       "command": "node",
       "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/desk.mjs"]
+    },
+    "vault": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/mcp/vault.mjs", "v1"]
     }
   }
 }
