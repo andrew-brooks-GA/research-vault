@@ -24,6 +24,11 @@ import { isoDay } from './time.ts';
 export type UnitEvidence = {
   list: (units: readonly string[], extra?: readonly string[], charge?: ChargeReplay) => { ids: string[]; uncovered: string[] };
   fingerprint: (id: string, charge?: ChargeReplay) => string | null;
+  supersededBasis: (unit: string, charge?: ChargeReplay) => readonly string[];
+  supersededSince: (id: string, print: string | null | undefined, charge?: ChargeReplay) => boolean;
+  supersededEntry: (id: string) => ManifestEntry | undefined;
+  noteSources: (id: string, listed: ReadonlySet<string>) => string[];
+  indirectSuperseded: (units: readonly string[], extra: readonly string[]) => { entry: ManifestEntry; note?: string }[];
   text: (id: string) => string | undefined;
   isExcerpt: (id: string) => boolean;
   basis: ReadonlyMap<string, EvidenceBasis>;
@@ -65,6 +70,12 @@ export type Evidence = {
 
 const BODY_TYPES = new Set<unknown>(['source', 'note']);
 
+const FRONTMATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?=\r?\n|$)/;
+const RELATION_FIELDS = /^(?:related|superseded_by):[^\r\n]*(?:\r?\n[\t ]+[^\r\n]*)*/gm;
+function withoutRelations(text: string): string {
+  return text.replace(FRONTMATTER, front => front.replace(RELATION_FIELDS, field => field.replace(/[^\r\n]/g, '')));
+}
+
 function otherEvidence(text: string, cut: GateCut, all: readonly Citation[]): UnitSelection[] {
   const lines = text.split(/\r?\n/);
   const ranges = Map.groupBy(cut.ranges, range => range.unit);
@@ -97,7 +108,7 @@ function evidenceSelection(text: string, cut: GateCut, all: readonly Citation[])
 
 type VaultView = ReturnType<typeof readVault>;
 export type VaultViews = Map<string, VaultReplayView>;
-type VaultReplayView = { evidence?: VaultView; paths?: string[]; pins?: ReturnType<typeof pinEvidencePrints> };
+type VaultReplayView = { evidence?: VaultView; readableEvidence?: VaultView | null; paths?: string[]; pins?: ReturnType<typeof pinEvidencePrints> };
 
 export function vaultReplayView(vaultPath: string, views?: VaultViews): VaultReplayView {
   const cached = views?.get(vaultPath);
@@ -146,6 +157,16 @@ function resolveEvidence(selection: ReturnType<typeof evidenceSelection>, vaultL
   };
 }
 
+function noteSources(note: ManifestEntry | undefined, byId: ReadonlyMap<string, ManifestEntry>, cited: { has: (id: string) => boolean }, charge?: ChargeReplay) {
+  if (note?.type !== 'note') return [];
+  return (note.sources || []).flatMap(id => {
+    charge?.(1);
+    const named = byId.get(id);
+    const source = named?.excerpt_of && !cited.has(id) ? byId.get(named.excerpt_of) : named;
+    return source ? [source] : [];
+  });
+}
+
 function evidenceList(manifest: Manifest, schema: ReturnType<typeof loadSchema>, day: string,
   index = citationIndex(manifest.entries),
 ) {
@@ -177,11 +198,7 @@ function evidenceList(manifest: Manifest, schema: ReturnType<typeof loadSchema>,
       for (const noteEntry of [...hit.values()]) {
         if (noteEntry.type !== 'note') continue;
         const sources: string[] = [];
-        for (const id of noteEntry.sources || []) {
-          charge?.(1);
-          const referenced = byId.get(id);
-          const source = referenced?.excerpt_of && !hit.has(id) ? byId.get(referenced.excerpt_of) : referenced;
-          if (!source) continue;
+        for (const source of noteSources(noteEntry, byId, hit, charge)) {
           hit.set(source.id, source);
           sources.push(source.id);
         }
@@ -194,8 +211,14 @@ function evidenceList(manifest: Manifest, schema: ReturnType<typeof loadSchema>,
 
 // The vault as an evidence list is derived from it on one day.
 // An explicit evidence: all marker selects the whole draft through the resolver.
-function readVault(vaultPath: string, paths: readonly string[], now: Date, pluginRoot: string) {
-  const files = paths.map(path => readEntry(path, { vaultPath, includeRaw: true }));
+function readVault(vaultPath: string, paths: readonly string[], now: Date, pluginRoot: string, skipUnreadable = false) {
+  const files = paths.flatMap(path => {
+    try { return [readEntry(path, { vaultPath, includeRaw: true })]; }
+    catch (error) {
+      if (!skipUnreadable || !(error instanceof Error)) throw error;
+      return [];
+    }
+  });
   const sources = new Map(files.filter(entry => entry.folder === TYPE_FOLDER.source).map(entry => [entry.id, entry]));
   const manifest = manifestFromEntries(files, now, id => excerptProblemFrom(id, key => sources.get(key)));
   const index = citationIndex(manifest.entries);
@@ -203,7 +226,12 @@ function readVault(vaultPath: string, paths: readonly string[], now: Date, plugi
   const schema = loadSchema(pluginRoot);
   const stale = new Map(listStale(vaultPath, { manifest, now: day }).map(row => [row.id, row]));
   const list = evidenceList(manifest, schema, day, index);
-  return { manifest, schema, day, stale, list, files: new Map(files.map(entry => [entry.id, entry])), index };
+  const superseded = new Map(manifest.entries.filter(entry => entry.status === 'superseded').map(entry => [entry.id, entry]));
+  return { manifest, schema, day, stale, list, files: new Map(files.map(entry => [entry.id, entry])), index, superseded };
+}
+
+function entryPrint(entry: Parameters<typeof pinEvidencePrint>[0], stale: boolean, problem: unknown, status: unknown) {
+  return contentHash(JSON.stringify([pinEvidencePrint(entry), stale, problem, status]));
 }
 
 function codeAgeExemptions(
@@ -256,8 +284,77 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
     const resolver = (current: VaultView) => resolved ??= resolveEvidence(selection, current.list);
     const read = (id: string) => view()?.files.get(id);
     const prints = new Map<string, string | null>();
+    const readable = (charge?: ChargeReplay) => {
+      if (vaultPath === undefined) return undefined;
+      if (vault.evidence) return vault.evidence;
+      if (vault.readableEvidence !== undefined) return vault.readableEvidence ?? undefined;
+      try { return view(charge); }
+      catch (error) { if (!(error instanceof Error)) throw error; }
+      // This check is also used for legacy rows whose replay never needed to read the vault.
+      try { return vault.readableEvidence = readVault(vaultPath, vaultPaths(vaultPath, vault, chargeView ?? charge), now, pluginRoot, true); }
+      catch (error) {
+        if (!(error instanceof Error)) throw error;
+        vault.readableEvidence = null;
+        return undefined;
+      }
+    };
+    let basisResolver: ReturnType<typeof resolveEvidence> | undefined;
+    let codeLinks: Map<string, readonly string[]> | undefined;
+    const basisByUnit = new Map<string, readonly string[]>();
+    const supersededPrints = new Map<string, readonly string[]>();
+    const supersededBasis = (unit: string, charge?: ChargeReplay) => {
+      const held = basisByUnit.get(unit);
+      if (held) return held;
+      const current = readable(charge);
+      if (!current?.superseded.size || unit.startsWith('script:')) return [];
+      let ids: Iterable<string>;
+      if (code) {
+        codeLinks ??= new Map(codeUnits(text, code.lang).map(unit => [unit.unit, unit.links.map(link => link.id)]));
+        const linked = codeLinks.get(unit) ?? [];
+        ids = linked.flatMap(id => [id, ...noteSources(current.index.byId.get(id), current.index.byId, new Set(linked), charge).map(source => source.id)]);
+      } else {
+        if (!basisResolver) {
+          const clean = withoutRelations(text);
+          const basisCut = clean === text || !cut.markdown ? cut : { ...cut, units: cut.units.map(unit => unit.earlier
+            ? { ...unit, earlier: { ...unit.earlier, hashInput: withoutRelations(unit.earlier.hashInput) } } : unit) };
+          basisResolver = resolveEvidence(evidenceSelection(clean, basisCut, clean === text ? all : extractCitations(clean)), current.list);
+        }
+        ids = basisResolver.union(basisResolver.units([unit]), !cut.markdown && !cut.ranges.length, [], charge).hit.keys();
+      }
+      const result = [...new Set(ids)].filter(id => current.superseded.has(id));
+      basisByUnit.set(unit, result);
+      return result;
+    };
     return {
       basis,
+      supersededBasis,
+      supersededSince: (id, print, charge) => {
+        const current = readable(charge);
+        const entry = current?.files.get(id);
+        const superseded = current?.superseded.get(id);
+        if (!entry || !superseded) return false;
+        if (print == null) return true;
+        let prints = supersededPrints.get(id);
+        if (!prints) {
+          prints = [false, true].map(stale => entryPrint(entry, stale, superseded.excerpt_problem, superseded.status));
+          supersededPrints.set(id, prints);
+        }
+        return !prints.includes(print);
+      },
+      supersededEntry: id => readable()?.superseded.get(id),
+      noteSources: (id, listed) => {
+        const byId = view()?.index.byId;
+        return byId ? noteSources(byId.get(id), byId, listed).map(source => source.id) : [];
+      },
+      indirectSuperseded: (units, extra) => {
+        const current = view();
+        if (!current?.superseded.size) return [];
+        const round = resolver(current);
+        const { sourcesByNote } = round.union(round.units(units), Boolean(code) || (!cut.markdown && !cut.ranges.length), extra);
+        const entries = (ids: readonly string[]) => ids.flatMap(id => current.superseded.get(id) ?? []);
+        return [...entries(extra).map(entry => ({ entry })),
+          ...[...sourcesByNote].flatMap(([note, ids]) => entries(ids).map(entry => ({ entry, note })))];
+      },
       render: options => {
         const current = view();
         return current ? renderEvidenceList(text, cut, current, resolver(current), links, code, options) : { entries: [], uncovered: [] };
@@ -283,9 +380,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
           const current = view(charge);
           const entry = read(id);
           const summary = current?.index.byId.get(id);
-          prints.set(id, entry && summary ? contentHash(JSON.stringify([
-            pinEvidencePrint(entry), current?.stale.has(id), summary.excerpt_problem, summary.status,
-          ])) : null);
+          prints.set(id, entry && current && summary ? entryPrint(entry, current.stale.has(id), summary.excerpt_problem, summary.status) : null);
         }
         return prints.get(id) ?? null;
       },

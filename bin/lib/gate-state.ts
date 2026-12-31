@@ -24,6 +24,8 @@ type GateStateInput = GateSnapshot & Readonly<{
   entryPrints: ReadonlyMap<string, string | null>;
   basis: ReadonlyMap<string, string>;
   evidence: (unit: string, extra: readonly string[], charge?: ChargeReplay) => EvidencePrints;
+  supersededBasis?: (unit: string, charge: ChargeReplay) => readonly string[];
+  supersededSince?: (id: string, print: string | null | undefined, charge: ChargeReplay) => boolean;
 }>;
 
 export function snapshotUnits(units: GateCut['units'], charge?: ChargeReplay): GateSnapshot['units'] {
@@ -33,7 +35,7 @@ export function snapshotUnits(units: GateCut['units'], charge?: ChargeReplay): G
   });
 }
 
-type Judgment = { row: Row; hash: string; evidence: EvidencePrints; against: boolean };
+type Judgment = { row: Row; hash: string; evidence: EvidencePrints; against: boolean; used?: readonly string[] };
 type Finding = {
   id: string;
   unit: string;
@@ -47,9 +49,9 @@ export function findingLine({ id, unit, verdict, claim, fix }: { id: string; uni
 }
 
 type OpenFinding = { finding: Finding; judgment: Judgment | undefined };
-type Approval = { row: Row; order: number; unit: string };
+type Approval = { row: Row; order: number; unit: string; judgment?: Judgment };
 type History = {
-  approvals: Map<string, Approval[]>;
+  recorded: Map<string, Approval[]>;
   support: Judgment | undefined;
   inheritedFindings: ReadonlyMap<string, OpenFinding>;
   findings: Map<string, OpenFinding>;
@@ -75,7 +77,7 @@ const noJudgments: History['inheritedJudgments'] = new Map();
 const blankHistory = ({
   inheritedFindings = noFindings, failedRounds = 0, lastFinding = -1, inheritedJudgments = noJudgments, judgments = [], final = false,
 }: Partial<History> = {}): History => ({
-  approvals: new Map(), support: undefined, inheritedFindings, findings: new Map(), failedRounds, lastFinding, inheritedJudgments, judgments, final,
+  recorded: new Map(), support: undefined, inheritedFindings, findings: new Map(), failedRounds, lastFinding, inheritedJudgments, judgments, final,
 });
 
 function combinedFindings(histories: readonly History[], charge: ChargeReplay) {
@@ -149,7 +151,9 @@ function readJudgment(row: Row, name: string): Judgment | undefined {
   const pins = readPinRecords(held.pins);
   if (entries.length !== held.entries.length || uncovered.length !== held.uncovered.length ||
       pins.length !== held.pins.length) return undefined;
-  return { row, hash: held.hash, evidence: { entries, uncovered, pins }, against: held.state === 'failing' || held.state === 'outside' };
+  const used = strings(held.used);
+  return { row, hash: held.hash, evidence: { entries, uncovered, pins }, against: held.state === 'failing' || held.state === 'outside',
+    ...(Array.isArray(held.used) && used.length === held.used.length && { used }) };
 }
 
 function samePins(present: EvidencePrints['pins'], judged: EvidencePrints['pins'], charge: ChargeReplay): boolean {
@@ -332,10 +336,14 @@ function markdownCoverage(input: GateStateInput, charge: ChargeReplay) {
   };
 }
 
+function oldWholePass(input: GateStateInput, row: Row, ended: ReadonlyMap<string, string[]>) {
+  return row.sha256 === input.sha256 && !ended.size && input.acceptsLegacyWholePass &&
+    isRecord(row.units) && Object.keys(row.units).join() === 'all';
+}
+
 function oldCoverage(input: GateStateInput, row: Row, ended: ReadonlyMap<string, string[]>, units: GateSnapshot['units'], charge: ChargeReplay) {
   charge(units.length);
-  const whole = row.sha256 === input.sha256 && !ended.size && input.acceptsLegacyWholePass &&
-    isRecord(row.units) && Object.keys(row.units).join() === 'all';
+  const whole = oldWholePass(input, row, ended);
   const recorded: [string, unknown][] = isRecord(row.units) || Array.isArray(row.units) ? Object.entries(row.units) : [];
   const covered = new Set(recorded.filter(([id]) => !ended.has(id)).map(([, hash]) => hash));
   return units.filter(({ hash }) => whole || covered.has(hash));
@@ -383,9 +391,33 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
   const hashes = new Map(current.map(({ id, hash }) => [id, hash]));
   const legacy = new Map<string, Approval[]>();
   const legacyRows: { row: Row; order: number; ended: ReadonlyMap<string, string[]> }[] = [];
+  const partialWholePasses = new Set<Row>();
   let previous = hashes;
   let histories = new Map(current.map(({ id }) => [id, blankHistory()]));
   const endedApprovals = new Map<string, Set<string>>();
+  const supersededApprovals = new Map<string, Set<string>>();
+  const meritEntries = new Map<Row, ReadonlySet<string>>();
+  const supersededUnder = (unit: string, row: Row, judgment?: Judgment) => {
+    if (!input.supersededSince || unit.startsWith('script:')) return false;
+    const basis = judgment?.used ?? input.supersededBasis?.(unit, charge) ?? [];
+    if (!basis.length) return false;
+    let accepted = meritEntries.get(row);
+    if (!accepted && row.verdict === MERIT && Array.isArray(row.superseded)) {
+      charge(row.superseded.length);
+      accepted = new Set(strings(row.superseded));
+      meritEntries.set(row, accepted);
+    }
+    const entries = judgment?.evidence.entries ?? [];
+    charge(basis.length + entries.length);
+    const prints = new Map(entries.map(({ id, print }) => [id, print]));
+    const ids = basis.filter(id => !accepted?.has(id) && input.supersededSince?.(id, prints.get(id), charge));
+    if (ids.length) {
+      const seen = supersededApprovals.get(unit) ?? new Set<string>();
+      for (const id of ids) seen.add(id);
+      supersededApprovals.set(unit, seen);
+    }
+    return ids.length > 0;
+  };
   let reviewerChanged = false;
   let final = false;
 
@@ -399,8 +431,6 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
     const ended = installed ? endedUnits(row, id => input.excerptPrints.get(id)) : new Map<string, string[]>();
     if (row.format !== ROW_FORMAT) {
       if (!pass || (row.format !== undefined && row.format !== 1)) continue;
-      // A legacy map can omit units. It supplies coverage, never a draft list for continuity.
-      if (installed) legacyRows.push({ row, order, ended });
       let related: ReturnType<typeof matchesByHashAndName> | undefined;
       if (previous !== hashes) {
         charge(previous.size + hashes.size);
@@ -413,13 +443,36 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
       }
       if (installed) {
         const standing = !markdown && ended.size ? oldCoverage(input, row, ended, current, charge) : covered;
+        // An exact legacy row may omit units. Its whole-file verdict also rests on their citations.
+        const affected = row.sha256 === input.sha256 ? current : standing;
+        const blocked = new Set<string>();
+        const blockedHashes = new Set<string>();
+        charge(affected.length);
+        for (const { id } of affected) {
+          if (!supersededUnder(id, row, readJudgment(row, id))) continue;
+          blocked.add(id);
+          const hash = hashes.get(id);
+          if (hash !== undefined) blockedHashes.add(hash);
+        }
         for (const { id } of standing) {
           if (markdown && (ended.has('all') || ended.has(id))) continue;
+          if (blocked.has(id)) continue;
           const approval = { row, order, unit: id };
           const approvals = legacy.get(id);
           if (approvals) approvals.push(approval);
           else legacy.set(id, [approval]);
         }
+        if (blocked.size) {
+          if (oldWholePass(input, row, ended)) partialWholePasses.add(row);
+          // The old aggregate verdict and its pin scan also use the ledger's original unit keys.
+          for (const id of blocked) if (!ended.has(id)) ended.set(id, []);
+          const recordedHashes = hashList(row.units);
+          charge(recordedHashes.size);
+          for (const [name, hash] of recordedHashes) {
+            if (blockedHashes.has(hash) && !ended.has(name)) ended.set(name, []);
+          }
+        }
+        legacyRows.push({ row, order, ended });
       }
       final = false;
       continue;
@@ -439,6 +492,7 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
     }
     if (pass) {
       final = false;
+      const kept = new Set(strings(row.kept));
       for (const name of strings(row.covers)) {
         const hash = previous.get(name), history = histories.get(name);
         if (hash === undefined || !history || !listed.has(name)) continue;
@@ -451,10 +505,12 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
           endedApprovals.set(name, ids);
         }
         if (installed && !fallen) {
-          const standing = history.approvals.get(hash);
-          const approval = { row, order, unit: name };
-          if (standing) standing.push(approval);
-          else history.approvals.set(hash, [approval]);
+          const judgment = row.verdict === PASS && typeof row.run !== 'string'
+            ? kept.has(name) ? history.support : readJudgment(row, name) : undefined;
+          const recorded = history.recorded.get(hash);
+          const approval = { row, order, unit: name, ...(judgment?.hash === hash && { judgment }) };
+          if (recorded) recorded.push(approval);
+          else history.recorded.set(hash, [approval]);
         }
       }
       continue;
@@ -479,7 +535,7 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
       if (value.state === 'failing') {
         history.support = undefined;
         history.lastFinding = order;
-        history.approvals.clear();
+        history.recorded.clear();
       }
       if (value.state === 'failing' || value.state === 'outside' || (answered && row.final === true && !packet)) {
         const judgment = judgmentFor(name);
@@ -495,7 +551,7 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
       const history = histories.get(finding.unit);
       if (!history) continue;
       history.lastFinding = order;
-      history.approvals.clear();
+      history.recorded.clear();
       history.support = undefined;
       history.findings.set(finding.id, { finding, judgment: judgmentFor(finding.unit) });
     }
@@ -519,9 +575,13 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
   for (const unit of current) {
     const { id, hash } = unit;
     const history = present.get(id) ?? blankHistory();
-    const legacyStanding = legacyPending.has(id) ? [] : legacy.get(id) ?? [];
+    const legacyCoverage = legacy.get(id) ?? [];
+    const legacyStanding = legacyPending.has(id) ? legacyCoverage.filter(({ row }) => partialWholePasses.has(row)) : legacyCoverage;
     const legacyApproval = legacyStanding.at(-1);
-    const standing = history.approvals.get(hash) ?? [];
+    // Check the recorded basis after replay has matched moved units to the current draft.
+    const recordedApprovals = history.recorded.get(hash) ?? [];
+    charge(recordedApprovals.length);
+    const standing = recordedApprovals.filter(({ row, judgment }) => !supersededUnder(id, row, judgment));
     const approval = verdictForUnit(standing.at(-1), legacyApproval, history);
     const support = continuingSupport(input, id, hash, history.support, charge.repeated);
     const unchanged = new Map<Judgment, boolean>();
@@ -579,7 +639,8 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
     (allApproved || exactLegacy) && approvals.size ?
       ([...approvals].some(row => row.verdict === MERIT) ? MERIT : PASS) +
         (approvals.size > 1 ? ' (by unit)' : '') : null;
-  return { units, final, verdict: verdict && manual ? `${verdict} (manual)` : verdict, manual, reviewerChanged, endedApprovals };
+  return { units, final, verdict: verdict && manual ? `${verdict} (manual)` : verdict, manual, reviewerChanged, endedApprovals,
+    supersededApprovals: new Map([...supersededApprovals].filter(([id]) => !units.get(id)?.approval)) };
 }
 
 export function noReplay(units: GateSnapshot['units']) {
@@ -587,6 +648,7 @@ export function noReplay(units: GateSnapshot['units']) {
   const reduced = {
     units: new Map<string, UnitState>(), final: false, verdict: null, manual: false, reviewerChanged: false,
     endedApprovals: new Map<string, Set<string>>(),
+    supersededApprovals: new Map<string, Set<string>>(),
   };
   const decision: GateDecision = {
     approval: { verdict: null, pending, units: pending, ts: null },

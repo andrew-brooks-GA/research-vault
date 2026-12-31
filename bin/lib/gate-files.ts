@@ -7,6 +7,7 @@ import type { SkippedDirectoryPredicate } from './files.ts';
 import { linkedWorktreeTop, runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import type { GateDecision } from './gate-decision.ts';
+import type { SupersededBasis } from './gate-contract.ts';
 import type { CodeContext, ManifestCache, VaultViews } from './gate-evidence.ts';
 import { ledgerReader, relativeFile } from './gate-ledger.ts';
 import type { ConfigReadOptions, ReadLedger } from './gate-ledger.ts';
@@ -28,6 +29,7 @@ type GateConfig = {
 export type GateStatus = {
   file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
   pending: string[]; damaged?: number; replayLimited?: boolean; sharedReplayLimited?: true;
+  superseded?: SupersededBasis[];
   content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
 };
 type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };

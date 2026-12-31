@@ -30,6 +30,7 @@ export type CodeLanguage = { comment: RegExp; decl: RegExp };
 
 export type GateDraft = { text: string; page: string | null; language: CodeLanguage | null };
 export type GatePin = { id: string; key: string; version: string };
+export type SupersededBasis = { id: string; superseded_by: string | null; units: string[] };
 export type GateUnit = {
   id: string;
   hashInput: string | Buffer;

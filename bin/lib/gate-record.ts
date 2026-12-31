@@ -177,12 +177,13 @@ function decideMerit(prepared: Prepared, round: PlannedRound, folder: string, re
   }
   const coverage = passingCoverage(prepared, round, covers, Boolean(manual));
   if (coverage.problem) return refusal(prepared, coverage.problem);
+  const superseded = [...new Set(covers.flatMap(unit => prepared.review.evidence.supersededBasis(unit)))].sort();
   const unreviewed = manual ? [] : covers.filter(unit => prepared.review.reduced.units.get(unit)?.unreviewed);
   return recorded(prepared, {
     ...baseRow(prepared), event: CLAIMS_EVENT, verdict: MERIT, reviewer: round.reviewer,
     units: prepared.review.state.units, covers, note, ...coverage,
     ...(manual ? { manual: true } : { merit: [...findings], scripts, asked: [], extra: round.extra }),
-    ...(unreviewed.length && { unreviewed }),
+    ...(unreviewed.length && { unreviewed }), ...(superseded.length && { superseded }),
   }, MERIT, [
     ...(waiting ? [UNRECORDED_PART_REPLIES] : []),
     ...(unreviewed.length ? [renderGateLine('unreviewed', unreviewed.map(screenName).join(', '))] : []),
@@ -259,11 +260,15 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   const findings = findingsOf(answer, round, parts !== undefined);
   const quotes = quotesOf(prepared, round, answer);
   const answers = new Map(answer.units.map(item => [item.unit, item]));
+  const listed = new Set(round.evidence.entries.map(({ id }) => id));
   const judged = Object.fromEntries([...new Set([...round.asked, ...answer.outside.map(item => item.unit)])].map(unit => {
     const evidence = round.unitEvidence.get(unit) ?? prepared.review.evidenceForUnit(unit, round.extra);
     const result = answers.get(unit);
     const named = result?.claims.flatMap(claim => claim.evidence.map(({ id }) => id)) ?? [];
-    const ids = [...new Set([...evidence.entries.map(({ id }) => id), ...named.filter(id => round.reply.evidence.has(id))])].sort();
+    const used = new Set(result?.claims.filter(claim => claim.verdict === 'supported')
+      .flatMap(claim => claim.evidence.map(({ id }) => id)).filter(id => listed.has(id)));
+    for (const id of [...used]) for (const source of prepared.review.evidence.noteSources(id, listed)) used.add(source);
+    const ids = [...new Set([...evidence.entries.map(({ id }) => id), ...named.filter(id => listed.has(id)), ...used])].sort();
     const entries = ids.flatMap(id => {
       const print = prepared.review.evidence.fingerprint(id);
       return print === null ? [] : [{ id, print }];
@@ -271,6 +276,7 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     return [unit, {
       ...evidence, entries, hash: prepared.review.state.units[unit],
       state: result?.state ?? 'outside',
+      ...(result?.state === 'answered' && { used: entries.filter(({ id }) => used.has(id)).map(({ id }) => id) }),
       ...(result?.state === 'unanswered' && { reason: result.reason }),
     }];
   }));

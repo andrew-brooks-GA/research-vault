@@ -26,6 +26,7 @@ import { acceptsParts, cutParts, partPromptName } from '../lib/gate-parts.ts';
 import { mayBeInside } from '../lib/containment.ts';
 import { evidenceSize, LARGE_EVIDENCE_BYTES, renderEvidenceSize, renderLargestEntries } from '../lib/evidence-size.ts';
 import { renderGateLine, screenName, screenText } from '../lib/screen.ts';
+import { supersededCause, supersededReason } from '../lib/stale.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { ParsedArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
@@ -44,7 +45,7 @@ const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
 // Issue 72 item 12: a file with no verdict names each cause the gate can see: another reviewer, cited ids this vault lacks,
 // or (gate staged) a file beside it whose staged and working copies differ.
-const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified' | 'damaged' | 'replayLimited'>) => {
+const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'superseded' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified' | 'damaged' | 'replayLimited'>) => {
   if (gateState.verdict) return gateState.verdict;
   const why = [
     gateState.replayLimited && REPLAY_LIMIT_REASON,
@@ -52,6 +53,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
     typeof gateState.content === 'string' && `content ${gateState.content}`,
     gateState.reviewerChanged && 'reviewer changed',
     ...(gateState.ended ?? []).map(id => `the excerpt ${screenName(id)} it rests on changed or no longer stands`),
+    ...(gateState.superseded ?? []).map(supersededCause),
     gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`,
     ...(gateState.differs ?? []).map(path => `${screenName(path)}: staged and working copies differ`),
     ...(gateState.unfresh ?? []).map(pin => `${screenText(pin.reason, ERROR_DISPLAY_MAX)} in ${screenName(pin.unit)}`),
@@ -309,7 +311,7 @@ function evidencePolicy(
 function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftContext, extra: readonly string[]) {
   const ledger = ledgerReader();
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now, { ledger });
-  const { review: { snapshot, state, decision, reduced, evidence, replayLimited }, code } = prepared;
+  const { review: { snapshot, state, decision, reduced, evidence, replayLimited, superseded }, code } = prepared;
   const file = snapshot.file;
   const ledgerState = ledger(repoRoot);
   const rows = replayLimited ? [] : ledgerState.byFile.get(file)?.slice(-UNUSABLE_LIMIT).map(({ row }) => row) ?? [];
@@ -320,6 +322,13 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   const repair = replayLimited || (!decision.verdict && lines.length > 0);
   const citations = repair || decision.verdict ? [] : evidence.citationRows().filter(row => row.status !== 'ok').map(row =>
     renderCheckRow({ file: relative(cwd, absoluteFile), code: Boolean(code) }, row));
+  if (!repair && !decision.verdict) {
+    for (const { entry, note } of evidence.indirectSuperseded(decision.units, extra)) {
+      const reason = screenText(supersededReason(entry));
+      citations.push(note === undefined ? `--extra names ${screenName(entry.id)}, ${reason}`
+        : `the note ${screenName(note)} has the source ${screenName(entry.id)}, ${reason}`);
+    }
+  }
   const units = decision.units.flatMap(unit => {
     const pending = reduced.units.get(unit);
     return pending ? [{ unit, needs: pending.needs, failedRounds: pending.failedRounds, findings: pending.findings }] : [];
@@ -357,7 +366,8 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   return nextAction({
     file, verdict: typeof decision.verdict === 'string' ? decision.verdict : null, final: reduced.final,
     ...(repair && { ledger: { path: join(repoRoot, LEDGER_FILENAME), lines, ...(replayLimited && { replayLimited }) } }),
-    citations, rows, draftReviewHash: state.reviewHash, log, units, partRepliesPending, ...(review && { review }),
+    citations, rows, draftReviewHash: state.reviewHash, log, units, partRepliesPending,
+    ...(!decision.verdict && { superseded }), ...(review && { review }),
     commands: {
       ...(replies && { replies }),
       evidence: invocation('evidence', options),
@@ -371,7 +381,7 @@ function nextPolicy({ extra, json }: NextRequest, context: DraftContext): GateRe
   const next = nextForDraft(context, extra);
   const exitCode = next.action === 'none' ? EXIT_OK : EXIT_FAIL;
   if (!json) return result(exitCode, stdout(renderNext(next) + '\n'));
-  const { file, units, findings, ledger } = next;
+  const { file, units, findings, ledger, superseded } = next;
   return result(exitCode, { stream: 'json', value: {
     ...next, file: screenText(file, Infinity),
     units: units.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
@@ -379,6 +389,11 @@ function nextPolicy({ extra, json }: NextRequest, context: DraftContext): GateRe
     ...(next.decisionUnits && { decisionUnits: next.decisionUnits.map(unit => screenText(unit, Infinity)) }),
     ...(next.unreviewed && { unreviewed: next.unreviewed.map(unit => screenText(unit, Infinity)) }),
     findings: findings.map(item => ({ ...item, unit: screenText(item.unit, Infinity) })),
+    ...(superseded && { superseded: superseded.map(entry => ({
+      id: screenText(entry.id, Infinity),
+      superseded_by: entry.superseded_by === null ? null : screenText(entry.superseded_by, Infinity),
+      units: entry.units.map(unit => screenText(unit, Infinity)),
+    })) }),
     ...(ledger && { ledger: { ...ledger, path: screenText(ledger.path, Infinity) } }),
   } });
 }

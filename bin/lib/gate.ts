@@ -14,7 +14,7 @@ import { createGateFiles } from './gate-files.ts';
 import type { GateFileSetup, GateOptions, GateStatus } from './gate-files.ts';
 import { contentHash, cutDraft, draftStateFor, hashUnits, withReviewHash } from './gate-format.ts';
 import { PASS } from './gate-contract.ts';
-import type { CodeLanguage, GateCut, GateFormatProvider } from './gate-contract.ts';
+import type { CodeLanguage, GateCut, GateFormatProvider, SupersededBasis } from './gate-contract.ts';
 import type { DraftState, UnitHashes } from './gate-format.ts';
 import { claimsRows, installedReviewerHashes, ledgerRoot, ledgerRows, readLedgerState, relativeFile, runReviewerHash } from './gate-ledger.ts';
 import type { ReadLedger } from './gate-ledger.ts';
@@ -128,8 +128,15 @@ export function createGate(setup: GateSetup) {
       };
       const result = gateDecision({
         ...snapshot, cut, reviewer: snapshot.reviewerHashes[0] ?? null, entryPrints, basis: evidence.basis, evidence: evidenceForUnit,
+        supersededBasis: evidence.supersededBasis, supersededSince: evidence.supersededSince,
       }, pinProblem, charge);
-      return { snapshot, ...result, sharedReplayLimited: false, evidenceForUnit };
+      const superseded = new Map<string, SupersededBasis>();
+      for (const [unit, ids] of result.reduced.supersededApprovals) for (const id of ids) {
+        const found = superseded.get(id);
+        if (found) found.units.push(unit);
+        else superseded.set(id, { id, units: [unit], superseded_by: evidence.supersededEntry(id)?.superseded_by ?? null });
+      }
+      return { snapshot, ...result, sharedReplayLimited: false, evidenceForUnit, superseded: [...superseded.values()] };
     };
     try {
       return { content, cut, evidence, ...replay() };
@@ -141,7 +148,7 @@ export function createGate(setup: GateSetup) {
           ({ id, hash: '', shipped: Boolean(shipped), invalidatesExactPass })),
       };
       return { content, cut, snapshot, evidence, ...noReplay(snapshot.units),
-        sharedReplayLimited: error === STOP_REPLAY_LIMIT, evidenceForUnit: () => ({ entries: [], uncovered: [], pins: [] }) };
+        sharedReplayLimited: error === STOP_REPLAY_LIMIT, superseded: [], evidenceForUnit: () => ({ entries: [], uncovered: [], pins: [] }) };
     }
   }
 
@@ -167,13 +174,14 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { snapshot: { file, sha256, damaged }, decision, replayLimited, sharedReplayLimited } = draftDecision(repoRoot, filePath, opts);
+    const { snapshot: { file, sha256, damaged }, decision, replayLimited, sharedReplayLimited, superseded } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
     const { ts, pending, reviewerChanged, ended } = approval;
     return {
       file, sha256, verdict, ts, units: verdict ? approval.units : decision.units, pending,
       ...(!verdict && damaged !== undefined && { damaged }), ...(replayLimited && { replayLimited }),
       ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
+      ...(!verdict && superseded.length && { superseded }),
       ...(sharedReplayLimited && { sharedReplayLimited: true }),
       ...(approval.verdict !== verdict && { content: approval.verdict }),
       ...(freshness.length && { unfresh: freshness }), ...(verification.length && { unverified: verification }),
@@ -194,7 +202,7 @@ export function createGate(setup: GateSetup) {
     if (!rows.some(({ row }) => row.verdict === PASS)) return undefined;
     const status = gateStatus(root, realFile, { ...opts, vaultPath: realVault,
       ledger: () => ({ ...state, byFile: new Map([[key, rows]]) }) });
-    return status.verdict === PASS && status.sha256 === sha256 ? status : undefined;
+    return status.sha256 === sha256 && (status.verdict === PASS || status.superseded?.length) ? status : undefined;
   }
 
   // A PASS or MERIT for the file's current content, by gate status's rule and the ledger ledgerRoot finds;

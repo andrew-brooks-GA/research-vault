@@ -103,7 +103,7 @@ function validRow(row: LedgerRow): boolean {
     units: isTextMap, kept: isTextList, excerpts: isRecord, pins: isRecord,
     covers: isTextList, round: isText, reply: isText, asked: isTextList, judged: isRecord,
     findings: isObjectList, extra: isTextList, mode: isText, final: isBoolean, reviewedBy: isRecord,
-    quotes: isNumberMap, merit: isTextList, scripts: isTextList, manual: isTrue,
+    quotes: isNumberMap, merit: isTextList, scripts: isTextList, manual: isTrue, superseded: isTextList,
     reason: isText, reviewHash: isText, verdict: isVerdict,
   };
   return isText(row.file) && Object.entries(fields).every(([key, valid]) => !Object.hasOwn(row, key) || valid(row[key]));

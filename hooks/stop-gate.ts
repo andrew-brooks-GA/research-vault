@@ -5,6 +5,7 @@
 // outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
 // gate next names the next step.
 import type { VaultViews } from '../bin/lib/gate-evidence.ts';
+import type { SupersededBasis } from '../bin/lib/gate-contract.ts';
 import { REPLAY_LIMIT_REASON, stopReplayBudget } from '../bin/lib/gate-work.ts';
 import { GATE_NEXT_COMMAND } from '../bin/lib/gate-next.ts';
 import { startTrace } from '../bin/lib/trace.ts';
@@ -26,11 +27,13 @@ import { isPlainName, screenName, screenText } from '../bin/lib/screen.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { MS_PER_HOUR } from '../bin/lib/time.ts';
+import { supersededCause } from '../bin/lib/stale.ts';
 
 type StopConfig = NonNullable<Parameters<typeof teachGate.gatedSelections>[2]> & NonNullable<Parameters<typeof readVersions>[0]>
   & { gates?: { ready_marker?: unknown } | null | undefined };
 type MissingVerdict = {
   file: string; sha256: string; missing?: number; replayLimited?: boolean; sharedReplayLimited?: true;
+  superseded?: SupersededBasis[];
   line?: undefined; symbol?: undefined; id?: undefined; key?: undefined; version?: undefined; declared?: undefined;
 };
 type OutdatedPin = {
@@ -73,12 +76,13 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
     if (globOnly && typeof marker === 'string' && !readFileSync(gatedFile, 'utf8').includes(marker)) continue;
     const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now, vaultViews, chargeReplay });
     changedStatuses.set(gatedFile, status);
-    const { verdict, sha256, units, replayLimited, sharedReplayLimited } = status;
+    const { verdict, sha256, units, replayLimited, sharedReplayLimited, superseded } = status;
     const file = relativeFile(repoRoot, gatedFile);
     if (!verdict) {
       // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.
       const missing = replayLimited ? 0 : teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now, vaultViews);
-      out.push({ file, sha256, ...(missing && { missing }), ...(replayLimited && { replayLimited }), ...(sharedReplayLimited && { sharedReplayLimited }) });
+      out.push({ file, sha256, ...(missing && { missing }), ...(superseded && { superseded }),
+        ...(replayLimited && { replayLimited }), ...(sharedReplayLimited && { sharedReplayLimited }) });
     }
     if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath, { ledger })) out.push({ file, gate: 'fit' });
   }
@@ -133,7 +137,10 @@ export function reasonLine(finding: MissingGate): string {
     return `- ${file}: the Stop hook ran out of its shared replay budget. ${command ? `Check this draft on its own with ${command}` : omitted}`;
   }
   if (finding.sha256 && finding.replayLimited) return `- ${file}: ${REPLAY_LIMIT_REASON}; ${command ? `${command} names the next step` : omitted}`;
-  if (finding.sha256) return `- ${file}: ${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; ${command ? `${command} names the next step` : omitted}`;
+  if (finding.sha256) {
+    const causes = (finding.superseded ?? []).map(entry => `${supersededCause(entry)}; `).join('');
+    return `- ${file}: ${causes}${finding.missing ? `${finding.missing} cited id${finding.missing === 1 ? '' : 's'} not in this vault: rebuild that evidence, then ` : ''}run the research-claims-gate skill; ${command ? `${command} names the next step` : omitted}`;
+  }
   if ('unit' in finding) {
     return `- ${file}:${finding.line} ${screenText(finding.symbol)}: pinned ${screenText(finding.key)}=${screenText(finding.version, OUTPUT_TEXT_MAX)} has no record for this version; ${command ? `run ${command} for ${screenName(finding.unit)}` : `${omitted} for ${screenName(finding.unit)}`}`;
   }

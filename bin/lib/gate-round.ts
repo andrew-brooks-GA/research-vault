@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, ROW_FORMAT } from './gate-contract.ts';
 import type { GateDecision, GateSnapshot } from './gate-decision.ts';
 import type { CodeContext, Evidence, UnitEvidence } from './gate-evidence.ts';
-import type { GateCut, GatePin } from './gate-contract.ts';
+import type { GateCut, GatePin, SupersededBasis } from './gate-contract.ts';
 import type { DraftState } from './gate-format.ts';
 import type { EvidencePrints, reduceGate } from './gate-state.ts';
 import { contentHash } from './gate-format.ts';
@@ -22,6 +22,7 @@ type Gate = {
     state: DraftState;
     snapshot: GateSnapshot;
     decision: GateDecision;
+    superseded: SupersededBasis[];
     replayLimited: boolean;
     reduced: ReturnType<typeof reduceGate>;
     evidence: UnitEvidence;

@@ -1,8 +1,10 @@
 import { CLAIMS_UNUSABLE, GATE_ACTIONS, ROW_FORMAT, UNRECORDED_PART_REPLIES, UNUSABLE_LIMIT } from './gate-contract.ts';
+import type { SupersededBasis } from './gate-contract.ts';
 import { findingLine } from './gate-state.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
 import { renderGateLine, screenName, screenText } from './screen.ts';
 import { shellQuote } from './host-install.ts';
+import { supersededCause } from './stale.ts';
 
 type Finding = { id: string; unit: string; verdict: string; claim: string; fix: string };
 type Pending = {
@@ -18,6 +20,7 @@ type NextState = {
   verdict: string | null;
   ledger?: Damage;
   citations: readonly string[];
+  superseded?: readonly SupersededBasis[];
   rows: readonly Readonly<Record<string, unknown>>[];
   draftReviewHash: string;
   final: boolean;
@@ -46,6 +49,7 @@ export function nextAction(state: NextState) {
   const findings = units.flatMap(unit => unit.findings.map(({ unchanged: _unchanged, ...finding }) => finding));
   const base = {
     file, units: units.map(({ findings: _findings, ...unit }) => unit), findings,
+    ...(state.superseded?.length && { superseded: state.superseded }),
   };
   const merit = state.commands.merit;
   const scripts = units.some(unit => unit.needs === 'controller') ? ' --ack-scripts' : '';
@@ -125,6 +129,7 @@ export function renderNext(next: ReturnType<typeof nextAction>): string {
         next.action === 'none' ? 'verdict' : 'reason', reason,
     )),
     ...(next.finalHeld ? [renderGateLine('reason', FINAL_HELD_REASON)] : []),
+    ...(next.superseded ?? []).map(entry => renderGateLine('reason', `${entry.units.map(screenName).join(', ')}: ${supersededCause(entry)}`)),
     ...(units?.length ? [renderGateLine('units', units.map(screenName).join(', '))] : []),
     ...(kept ? [renderGateLine('reason', `${kept} kept unit${kept === 1 ? '' : 's'} omitted.`)] : []),
     ...(next.partRepliesPending ? [renderGateLine('reason', next.partRepliesPending)] : []),

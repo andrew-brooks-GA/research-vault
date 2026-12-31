@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { loadSchema } from './schema.ts';
 import { buildManifest } from './manifest.ts';
 import { tryTextValue } from './escape.ts';
+import { screenName, screenText } from './screen.ts';
 import { isoDay, MS_PER_DAY } from './time.ts';
 
 type StalenessEntry = { volatility?: unknown; last_verified?: unknown; excerpt_problem?: string | undefined };
@@ -19,6 +20,10 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export function supersededReason({ superseded_by: replacement }: { superseded_by?: unknown }): string {
   return replacement ? `superseded by ${String(replacement)}` : 'marked outdated, no replacement named';
+}
+
+export function supersededCause(entry: { id: string; superseded_by?: unknown }): string {
+  return `the entry ${screenName(entry.id)} it rests on is ${screenText(supersededReason(entry))}`;
 }
 
 // null = volatility unknown/absent, not assessable; false = fresh; object = stale
