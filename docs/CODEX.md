@@ -48,6 +48,8 @@ There is no automatic interception guarantee for hosted web search. Search the v
 
 The CLI commands `export` and `embed` omit entries labelled private and entries that depend on them. `teach export` refuses when a copied page or `GLOSSARY.md` cites one by ID or address, including in code. The `--include-private` flag allows these entries. See [Private entries](REFERENCE.md#private-entries).
 
+An exported short course carries the generated course page’s definitions in its copy of `short.js`, so the definition buttons work when the copy is opened from disk. See [teach export](REFERENCE.md#teach-export).
+
 For a source marked `captured_via: mcp:<name>`, read the item again through that server and record the result with `verify --id <id> --method <method> --result <result> --by-id <agent>`. You can check quotes against the stored message with `verify --quotes`.
 
 ## Vault MCP server

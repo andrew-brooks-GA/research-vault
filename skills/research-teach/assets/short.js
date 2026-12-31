@@ -1,5 +1,5 @@
 // The short lesson format's page script (SHORT-FORMAT.md): steps with Back and Next, a one-page switch,
-// Copy buttons, the prediction's choices, an explicit "done" mark, and the course page's progress.
+// Copy buttons, definitions, the prediction's choices, an explicit "done" mark, and the course page's progress.
 // A page works without it: every step shows as one page and the answer opens by hand.
 
 // The step a page opens on: the number in the address after #, kept inside the page's steps.
@@ -26,6 +26,19 @@ export function courseStates(done) {
   return done.map((isDone, index) => (isDone ? 'Done' : index === first ? 'Start here' : ''));
 }
 
+// The first use of a term in a text: a whole word in any letter case, with or without a plural ending.
+export function termUse(text, term) {
+  const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\p{L}\\p{N}_-])${literal}(?:s|es)?(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'iu').exec(text);
+}
+
+// Which terms of the course a lesson looks up, each with the number of steps to pass over: those of the lessons before it,
+// and its own after the step that defines them. Longer terms first, so that "desired state" is not taken for "state".
+export function lookUps(terms, here) {
+  return terms.filter(({ page }) => page <= here).map((term) => ({ ...term, from: term.page === here ? term.step : 0 }))
+    .sort((left, right) => right.term.length - left.term.length);
+}
+
 // Marks are kept in the browser's storage. A browser that refuses it, at the first write or a later one,
 // keeps them for this page view only, and nothing on the page stops working.
 function store() {
@@ -49,6 +62,106 @@ function element(tag, text, className) {
   made.textContent = text;
   if (className) made.className = className;
   return made;
+}
+
+const NOT_PROSE = 'a, button, code, details, dfn, figure, h1, nav, pre, .where, .definition';
+const HOVER_DELAY_MS = 300;
+const BOX_GAP_PX = 8;
+const BOX_VERTICAL_SPACE_PX = BOX_GAP_PX + BOX_GAP_PX;
+const DECIMAL = 10;
+
+function firstUse(steps, term) {
+  for (const step of steps) {
+    const walker = document.createTreeWalker(step, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      const found = node.parentElement.closest(NOT_PROSE) ? null : termUse(node.data, term);
+      if (found) {
+        const use = node.splitText(found.index);
+        use.splitText(found[0].length);
+        return use;
+      }
+    }
+  }
+  return null;
+}
+
+// Below its word, or above it when only that fits; with room in neither place, on the larger side and as high as that.
+function place(box, word) {
+  box.style.maxHeight = '';
+  const at = word.getBoundingClientRect();
+  const above = at.top - BOX_VERTICAL_SPACE_PX;
+  const below = innerHeight - at.bottom - BOX_VERTICAL_SPACE_PX;
+  const up = box.offsetHeight > below && above > below;
+  box.style.maxHeight = `${up ? above : below}px`;
+  box.style.left = `${scrollX + Math.max(BOX_GAP_PX, Math.min(at.left, document.documentElement.clientWidth - box.offsetWidth - BOX_GAP_PX))}px`;
+  box.style.top = `${scrollY + (up ? at.top - BOX_GAP_PX - box.offsetHeight : at.bottom + BOX_GAP_PX)}px`;
+}
+
+// One definition opens at a time, so one timer serves them all.
+let waiting;
+let shown = null;
+function closeDefinition() {
+  clearTimeout(waiting);
+  shown?.hidePopover();
+}
+
+// Makes a use of a term a button with its definition in a box. The two are one thing: the box is open while either has the
+// pointer or the focus. The browser closes it on Escape and on a press elsewhere.
+function defineUse(use, id, { page, step, definition }, follow) {
+  const button = element('button', use.data, 'term');
+  button.type = 'button';
+  button.setAttribute('aria-describedby', id);
+  button.setAttribute('aria-expanded', 'false');
+  const box = element('span', '', 'definition');
+  box.popover = 'auto';
+  const text = element('span', '');
+  text.id = id;
+  text.append(...definition.map((part) => (part.code ? element('code', part.text) : part.text)));
+  const source = element('a', `Lesson ${Number.parseInt(page, DECIMAL)}, step ${step}`);
+  source.href = `${page}#${step}`;
+  source.onclick = (event) => { closeDefinition(); follow?.(event); };
+  box.append(text, source);
+  use.replaceWith(button, box);
+  button.popoverTargetElement = box;
+  button.popoverTargetAction = 'show';
+  const parts = [button, box];
+  const held = () => parts.some((part) => part.matches(':hover') || part.contains(document.activeElement));
+  const open = () => {
+    if (shown === box) return;
+    box.showPopover();
+    place(box, button);
+  };
+  const after = (action) => { clearTimeout(waiting); waiting = setTimeout(action, HOVER_DELAY_MS); };
+  const leave = () => after(() => { if (shown === box && !held()) box.hidePopover(); });
+  box.addEventListener('beforetoggle', ({ newState }) => {
+    clearTimeout(waiting);
+    if (newState === 'open') shown = box;
+    else if (shown === box) shown = null;
+    button.setAttribute('aria-expanded', String(shown === box));
+  });
+  button.onclick = open;
+  button.onfocus = () => { if (button.matches(':focus-visible')) open(); };
+  for (const part of parts) {
+    part.onpointerenter = ({ pointerType }) => { if (pointerType === 'mouse') after(open); };
+    part.onpointerleave = ({ pointerType }) => { if (pointerType === 'mouse') leave(); };
+    part.addEventListener('focusout', leave);
+  }
+}
+
+// The terms of the course: in the script itself in an exported copy, which cannot read another file, else from teach serve.
+const courseTerms = () => (globalThis.courseTerms ? Promise.resolve(globalThis.courseTerms) : fetch('terms.json').then((reply) => reply.json()));
+
+// One lookup a term: at the first use of an earlier lesson's term, or of this page's own in a step after its definition.
+function lookUpTerms(steps, terms, openStep) {
+  const here = location.pathname.replace(/^.*\//, '');
+  lookUps(terms, here).forEach((term, index) => {
+    const use = firstUse(steps.slice(term.from), term.term);
+    if (use) defineUse(use, `term-${index + 1}`, term, term.page === here ? (event) => { event.preventDefault(); openStep(term.step - 1); } : null);
+  });
+  // What closes a box also ends the wait for one.
+  addEventListener('keydown', ({ key }) => { if (key === 'Escape') clearTimeout(waiting); });
+  addEventListener('pointerdown', () => clearTimeout(waiting));
 }
 
 function lessonPage(saved) {
@@ -114,10 +227,12 @@ function lessonPage(saved) {
     back.disabled = at === 0;
     next.disabled = at === steps.length - 1;
     count.textContent = `${at + 1} / ${steps.length}`;
-    if (!document.body.classList.contains('steps')) return;
-    history.replaceState(null, '', `#${at + 1}`);
-    scrollTo(0, 0);
+    closeDefinition();
+    const onePage = !document.body.classList.contains('steps');
+    if (!onePage) history.replaceState(null, '', `#${at + 1}`);
     if (focus) steps[at]?.querySelector('h1')?.focus();
+    if (onePage && at) steps[at].scrollIntoView();
+    else scrollTo(0, 0);
   };
   const move = (by) => {
     const to = at + by;
@@ -133,14 +248,17 @@ function lessonPage(saved) {
     if (event.key === 'ArrowLeft') move(-1);
   });
   const modeKey = 'short:one-page';
-  const setMode = (onePage) => {
+  const setMode = (onePage, focus = false) => {
     document.body.classList.toggle('steps', !onePage);
     mode.textContent = onePage ? 'Step by step' : 'One page';
     saved.set(modeKey, onePage ? '1' : '');
-    show(false);
+    show(focus);
   };
   mode.onclick = () => setMode(document.body.classList.contains('steps'));
-  setMode(saved.get(modeKey) === '1');
+  // An address with a step in it leads to that step's heading.
+  setMode(saved.get(modeKey) === '1', location.hash !== '');
+  // Without the terms, or in a browser with no popovers, the page stays as it is.
+  if ('popover' in HTMLElement.prototype) courseTerms().then((terms) => lookUpTerms(steps, terms, (index) => { at = index; show(true); })).catch(() => {});
 }
 
 function coursePage(saved, list) {

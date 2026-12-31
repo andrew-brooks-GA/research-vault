@@ -22,12 +22,13 @@ import { errorCode } from './unknowns.ts';
 
 const COURSE_FILE = `${SHORT_DIR}/${SHORT_COURSE_PAGE}`;
 const PATH_FILE = 'PATH.md';
+export const TERMS_FILE = 'terms.json';
 const NO_FOLDER = new Set<unknown>(['ENOENT', 'ENOTDIR']);
 // The mark of a page this module wrote. A course page without it was written by hand and is never written over.
 const GENERATOR = 'research-vault teach course';
 
 type PathLine = NonNullable<ReturnType<typeof readPath>>[number];
-type CourseState = { state: 'none' | 'by hand' | 'current' | 'stale'; problem: string | null };
+type CourseState = { state: 'none' | 'by hand' | 'current' | 'stale'; problem: string | null; terms: CourseTerm[] };
 type VaultPath = string | null | undefined;
 export type CourseTerm = ShortTerm & { page: string };
 type Publishing = { file: string; content: Buffer };
@@ -118,7 +119,7 @@ export const citingPages = (workspace: string): { page: string; cites: string[] 
 export const pageNumber = (page: string): number => Number(lessonNumberOf(lessonIdOf(page)));
 
 // The whole course page, with `pages` as the lessons that are built. Throws when the files do not hold one.
-function courseHtml(workspace: string, pages: readonly BuiltPage[]): string {
+function courseHtml(workspace: string, pages: readonly BuiltPage[]): { html: string; terms: CourseTerm[] } {
   const mission = isRegular(workspace, MISSION_FILE) ? readFileSync(join(workspace, MISSION_FILE), 'utf8') : '';
   const topic = /^#\s+mission:[ \t]*(\S.*?)\s*$/im.exec(mission)?.[1];
   if (topic === undefined) throw new Error(`${MISSION_FILE} has no "# Mission: <topic>" heading`);
@@ -139,6 +140,7 @@ function courseHtml(workspace: string, pages: readonly BuiltPage[]): string {
     byNumber.set(number, built);
   }
   const need = needs(workspace);
+  const terms = termsOf(pages);
   const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -161,13 +163,13 @@ ${need ? `  <p>What you need: ${inline(need)}.</p>\n` : ''}${isDockerPlace(taskE
   <ol class="lessons">
 ${lines.map((line: PathLine) => `    ${entry(line, byNumber.get(line.n))}`).join('\n')}
   </ol>
-${termsHtml(termsOf(pages))}</main>
+${termsHtml(terms)}</main>
 <script type="module" src="${SHORT_SCRIPT}"></script>
 </body>
 </html>
 `;
   if (findSecrets(html, { first: true }).length) throw new Error('the page would hold what looks like a secret; teach lint names the file and line it comes from');
-  return html;
+  return { html, terms };
 }
 
 const messageOf = (caught: unknown): string => (caught instanceof Error ? caught.message : String(caught));
@@ -186,24 +188,27 @@ function courseNow(workspace: string, vaultPath: VaultPath, course: NonNullable<
   try {
     const pages = publications(workspace, vaultPath, publishing, ledger);
     const selected = course.generated ? pages.filter(({ page, state }) => state !== 'never' || linked.has(page)) : pages;
-    return { html: courseHtml(workspace, selected), problem: null };
-  } catch (caught) { return { html: null, problem: messageOf(caught) }; }
+    const { html, terms } = courseHtml(workspace, selected);
+    return { html, problem: null, terms: course.generated ? terms : [] };
+  } catch (caught) { return { html: null, problem: messageOf(caught), terms: [] }; }
 }
 
 // The workspace's course page against its files and the publish rows of its lessons.
 export function courseState(workspace: string, vaultPath: VaultPath, publishing?: Publishing, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): CourseState {
   const course = readCourse(workspace);
-  if (!course) return { state: 'none', problem: null };
-  const { html, problem } = courseNow(workspace, vaultPath, course, publishing, ledger);
+  if (!course) return { state: 'none', problem: null, terms: [] };
+  const { html, problem, terms } = courseNow(workspace, vaultPath, course, publishing, ledger);
   const state = !course.generated ? 'by hand' : html === course.source.toString('utf8').replaceAll('\r\n', '\n') ? 'current' : 'stale';
-  return { state, problem };
+  return { state, problem, terms };
 }
 
-// What teach serve sends for a course page, without writing it. Null when there is no course page.
-export function serveCourse(workspace: string, vaultPath: VaultPath): { status: number; body: Buffer | string; type?: string } | null {
+// What teach serve sends for a course page or its terms. Null when there is no course page.
+export function serveCourse(workspace: string, name: typeof SHORT_COURSE_PAGE | typeof TERMS_FILE, vaultPath: VaultPath): { status: number; body: Buffer | string; type?: string } | null {
   const course = readCourse(workspace);
   if (!course) return null;
-  const body = course.generated ? courseNow(workspace, vaultPath, course, undefined, ledgerReader()).html : course.source;
+  const current = course.generated ? courseNow(workspace, vaultPath, course, undefined, ledgerReader()) : null;
+  if (name === TERMS_FILE) return { status: HTTP.ok, body: JSON.stringify(current?.terms ?? []), type: CONTENT_TYPES['.json'] ?? '' };
+  const body = current === null ? course.source : current.html;
   return body === null
     ? { status: HTTP.forbidden, body: `${COURSE_FILE} is not shown: it cannot be made from ${MISSION_FILE}, ${PATH_FILE} and the lessons; run teach lint\n` }
     : { status: HTTP.ok, body, type: CONTENT_TYPES['.html'] ?? '' };
@@ -217,7 +222,7 @@ export function writeCourse(workspace: string, vaultPath: VaultPath, publishing?
   const { state } = courseState(workspace, vaultPath, publishing, { ledger });
   if (state === 'by hand') return state;
   // Before the answer 'unchanged', since every built lesson counts here.
-  const html = courseHtml(workspace, publications(workspace, vaultPath, publishing, ledger));
+  const { html } = courseHtml(workspace, publications(workspace, vaultPath, publishing, ledger));
   if (state === 'current') return 'unchanged';
   mkdirSync(folder, { recursive: true });
   writeAtomic(file, html, { vaultPath: workspace });

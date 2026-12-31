@@ -12,6 +12,7 @@ import { ledgerReader } from './gate-ledger.ts';
 import type { ReadLedger } from './gate-ledger.ts';
 import { publication, shortSubject } from './short-checks.ts';
 import { courseRefusal, courseState } from './short-course.ts';
+import type { CourseTerm } from './short-course.ts';
 import { hasShortCoursePage, overShortMax, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT } from './short-lesson.ts';
 import { screenName, screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { EXIT_FAIL } from './exit-codes.ts';
@@ -103,7 +104,7 @@ type FileRefusal = (path: string) => void;
 type ExportFiles = Map<string, ServedBody>;
 type CourseState = ReturnType<typeof courseState>['state'];
 type ShortInput = { path: string; html: string | null; refusal: string | null };
-type ShortInputs = { courseIs: CourseState; notGated: string[]; pages: ShortInput[] };
+type ShortInputs = { courseIs: CourseState; terms: CourseTerm[]; notGated: string[]; pages: ShortInput[] };
 type PageSelection = { pages: Map<string, string>; assets: string[]; notGated: string[]; refusals: Map<string, string> };
 
 const coursePage = `${SHORT_DIR}/${SHORT_COURSE_PAGE}`;
@@ -135,7 +136,8 @@ function shortPageContent(content: Buffer, refusal: string | null, skipUngated: 
 
 function readShortInputs(ws: string, vaultPath: string, paths: readonly string[], skipUngated: boolean, refuse: FileRefusal, ledger: ReadLedger): ShortInputs {
   let courseIs: CourseState = 'none';
-  try { courseIs = courseState(ws, vaultPath, undefined, { ledger }).state; } catch { refuse(coursePage); }
+  let terms: CourseTerm[] = [];
+  try { ({ state: courseIs, terms } = courseState(ws, vaultPath, undefined, { ledger })); } catch { refuse(coursePage); }
   const generated = courseIs === 'current' || courseIs === 'stale';
   const notGated: string[] = [];
   const pages: ShortInput[] = [];
@@ -153,7 +155,7 @@ function readShortInputs(ws: string, vaultPath: string, paths: readonly string[]
       : null;
     pages.push({ path, html: shortPageContent(content, refusal, skipUngated), refusal });
   }
-  return { courseIs, notGated, pages };
+  return { courseIs, terms, notGated, pages };
 }
 
 // Raw files of assets/ go out. An HTML page there has no check, so it is named and left out.
@@ -175,9 +177,9 @@ function readServed(ws: string, files: ExportFiles, path: string, refuse: FileRe
   return body;
 }
 
-function renderCourse(files: ExportFiles, { pages, refusals }: PageSelection, skipUngated: boolean): void {
+function renderCourse(files: ExportFiles, { pages, refusals }: PageSelection, terms: readonly CourseTerm[], skipUngated: boolean): void {
   files.set('index.html', COURSE_START);
-  if (pages.size) files.set(`${ASSET_DIR}/short.js`, classicSource('short.js'));
+  if (pages.size) files.set(`${ASSET_DIR}/short.js`, `globalThis.courseTerms = ${JSON.stringify(terms)};\n${classicSource('short.js')}`);
   const leftOut = new Set(skipUngated ? [...refusals.keys()].map((path) => posix.basename(path)) : []);
   for (const [path, body] of pages) files.set(path, shortExportPage(body, leftOut));
 }
@@ -277,7 +279,7 @@ export function exportWorkspace(ws: string, { vaultPath, skipUngated = false, in
   const selection = selectExportPages(ws, assets, shortInputs);
   const files: ExportFiles = new Map();
   for (const path of selection.assets) readServed(ws, files, path, refuse);
-  renderCourse(files, selection, skipUngated);
+  renderCourse(files, selection, shortInputs.terms, skipUngated);
   const glossary = serveFile(ws, '/GLOSSARY.md', { bytes: false }).status === HTTP.ok ? readServed(ws, files, 'GLOSSARY.md', refuse) : undefined;
   if (refused.length) return unservableExport(refused, leftOut);
   if (!includePrivate) {

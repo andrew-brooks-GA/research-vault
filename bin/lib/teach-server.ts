@@ -7,7 +7,7 @@ import { Socket } from 'node:net';
 import { serveFile } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
 import { serveShort } from './short-checks.ts';
-import { serveCourse } from './short-course.ts';
+import { serveCourse, TERMS_FILE } from './short-course.ts';
 import { hasShortCoursePage, SHORT_COURSE_PAGE, SHORT_DIR } from './short-lesson.ts';
 
 const SHORT_URL = `/${SHORT_DIR}/`;
@@ -47,7 +47,7 @@ export function createServer(workspaceDir: string, { vaultPath }: { vaultPath?: 
     // Regenerate the course on request. A lesson page is sent as it was checked.
     if (path.startsWith(SHORT_URL)) {
       const name = path.slice(SHORT_URL.length);
-      const page = (name === SHORT_COURSE_PAGE ? serveCourse(ws, vaultPath) : null) ?? serveShort(ws, name, vaultPath);
+      const page = (name === SHORT_COURSE_PAGE || name === TERMS_FILE ? serveCourse(ws, name, vaultPath) : null) ?? serveShort(ws, name, vaultPath);
       return send(req, res, page.status, page.body, page.type);
     }
     const served = serveFile(ws, path);

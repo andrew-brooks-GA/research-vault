@@ -13,6 +13,11 @@ dfn { font-style:normal; font-weight:700; }
 .where { color:var(--dim); font-size:.85rem; letter-spacing:.04em; text-transform:uppercase; }
 :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 
+/* A term's definition, at one use of it (short.js). */
+.term { font:inherit; color:inherit; padding:0; border:0; background:none; cursor:help; text-decoration:underline dotted var(--accent); text-underline-offset:.2em; }
+.definition { position:absolute; inset:auto; margin:0; width:max-content; max-width:min(24rem, calc(100vw - 1rem)); overflow:auto; overflow-wrap:anywhere; padding:.7rem 1rem; border:1px solid var(--accent); border-radius:8px; background:var(--bg); color:var(--fg); font-size:.95rem; }
+.definition a { display:block; margin-top:.4rem; font-size:.85rem; }
+
 /* Steps: one at a time under body.steps, which short.js sets; otherwise one page with a rule between steps. */
 section { padding-bottom:1.5rem; margin-bottom:1.5rem; border-bottom:1px solid var(--line); }
 section:last-of-type { border-bottom:0; }

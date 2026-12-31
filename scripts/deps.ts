@@ -2039,9 +2039,13 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/short-checks.ts', 'test/short-checks.test.mjs', 'the status test states the next step for a page with no replay', 'teach replay --store'],
   ['bin/lib/teach-export.ts', 'skills/research-teach/assets/short.js', 'the copy loads the page script as a classic one: the tag\u2019s file name, and each line-initial export removed', 'export '],
   ['bin/lib/short-lesson.ts', 'skills/research-teach/assets/short.js', 'the page script acts on what the lint requires: the data-step kinds, pre.run, the choices group with data-ok and the details after it, the onward nav, and the file names short.css and short.js', 'choices'],
-  ['skills/research-teach/assets/short.js', 'skills/research-teach/assets/short.css', 'the classes the script sets and the stylesheet styles: steps and on, bar, step, next, block, done, where, right and wrong, and the lessons list with its state and done marks', 'steps'],
+  ['skills/research-teach/assets/short.js', 'skills/research-teach/assets/short.css', 'the classes the script sets and the stylesheet styles: steps and on, bar, step, next, block, done, where, right and wrong, the lessons list with its state and done marks, and the term and definition classes', 'steps'],
   ['skills/research-teach/short-examples/reading.html', 'test/short-lesson.test.mjs', 'the tests change the example by its own sentences and state its word counts: open 37, ideas 42, 47 and 43, turn 107, 371 in all', 'On a first call'],
   ['skills/research-teach/short-examples/hands-on.html', 'test/short-lesson.test.mjs', 'the tests change the example by its own commands and recorded output', 'go run hello.go'],
+  ...['skills/research-teach/assets/short.js', 'docs/REFERENCE.md', 'SECURITY.md', 'test/short-course.test.mjs'].map<Coupling>((file) =>
+    ['bin/lib/short-course.ts', file, 'the address for the course terms in the server and browser', 'terms.json']),
+  ...['skills/research-teach/assets/short.js', 'docs/REFERENCE.md', 'SECURITY.md', 'test/short-course.test.mjs'].map<Coupling>((file) =>
+    ['bin/lib/teach-export.ts', file, 'the exported script reads this global for its course terms', 'globalThis.courseTerms']),
   ['bin/lib/short-course.ts', 'skills/research-teach/assets/short.js', 'the page script reads the generated course page: the lessons list, each built entry\u2019s link and state, and the progress line', 'progress'],
   ['bin/lib/short-course.ts', 'skills/research-teach/assets/short.css', 'the classes of the generated course page: where, lessons, soon, n, state and terms', 'soon'],
   ['bin/lib/short-course.ts', 'skills/research-teach/MISSION-FORMAT.md', 'the course page reads the topic heading, success lines and known tools', 'Mission:'],

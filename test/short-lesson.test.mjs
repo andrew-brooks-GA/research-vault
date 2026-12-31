@@ -10,7 +10,7 @@ import { REPO_ROOT, testEnv, vaultSnapshot } from './helpers.mjs';
 import { shortTerms, SHORT_LESSON_WORDS, SHORT_WORD_LIMITS } from '../bin/lib/short-lesson.ts';
 import { lintWorkspace } from '../bin/lib/teach-lint.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
-import { courseStates, stepFromHash, storageKey, whereLabel } from '../skills/research-teach/assets/short.js';
+import { courseStates, lookUps, stepFromHash, storageKey, termUse, whereLabel } from '../skills/research-teach/assets/short.js';
 
 const TEACH = join(REPO_ROOT, 'skills', 'research-teach');
 const READING = readFileSync(join(TEACH, 'short-examples', 'reading.html'), 'utf8');
@@ -335,6 +335,27 @@ test('whereLabel numbers idea steps and says Step on a hands-on page', () => {
 test('courseStates marks done lessons and one place to start', () => {
   assert.deepEqual(courseStates([true, false, false]), ['Done', 'Start here', '']);
   assert.deepEqual(courseStates([true, true]), ['Done', 'Done']);
+});
+
+test('termUse finds a whole term in any case and accepts s and es plurals', () => {
+  const found = termUse('dispatches and switchboard and SWITCHES and switch', 'switch');
+  assert.deepEqual([found?.[0], found?.index], ['SWITCHES', 31]);
+  assert.equal(termUse('nodes.', 'node')?.[0], 'nodes');
+  assert.equal(termUse('node', 'NODE')?.[0], 'node');
+  assert.equal(termUse('the stateful application', 'state'), null);
+  assert.equal(termUse('the C++ compiler', 'C++')?.[0], 'C++');
+});
+
+test('lookUps puts longer eligible terms first and starts a local term after its defining step', () => {
+  const rows = [
+    { term: 'state', page: '0001-start.html', step: 3 },
+    { term: 'later lesson', page: '0003-finish.html', step: 2 },
+    { term: 'desired state', page: '0002-change.html', step: 4 },
+  ];
+  assert.deepEqual(lookUps(rows, '0002-change.html'), [
+    { term: 'desired state', page: '0002-change.html', step: 4, from: 4 },
+    { term: 'state', page: '0001-start.html', step: 3, from: 0 },
+  ]);
 });
 
 // The tables of docs/REFERENCE.md under "## Short lessons" whose first header cell is `header`, each as rows of cells.

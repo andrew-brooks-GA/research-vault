@@ -677,6 +677,69 @@ test('teach serve refuses a generated course page it can no longer make', (t) =>
   assert.deepEqual(vaultSnapshot(ws), before);
 });
 
+function exportedTerms(t, { root, ws }, expected) {
+  const out = join(root, 'out');
+  const { status, stdout, stderr } = cli('export', ws, '--out', out, '--skip-ungated');
+  assert.equal(status, 0, stdout + stderr);
+  const script = readFileSync(join(out, 'assets', 'short.js'), 'utf8');
+  assert.equal(script.split('\n', 1)[0], `globalThis.courseTerms = ${JSON.stringify(expected)};`);
+  assert.equal(script.match(/^globalThis\.courseTerms = /gm)?.length, 1);
+  return out;
+}
+
+function servedTerms(t, ws, expected) {
+  const { status, headers, body } = courseRequests(t, ws)('/short/terms.json');
+  assert.deepEqual([status, headers['Content-Type']], [200, 'application/json']);
+  assert.deepEqual(JSON.parse(body), expected);
+}
+
+function courseWithIneligibleTerms(t) {
+  const made = workspace(t, { page: definitionPage('flag', 'sets <code>-n</code> for `count`') });
+  const { ws, checked } = made;
+  const third = 'short/0003-project.html';
+  writeFileSync(join(ws, SECOND), definitionPage('module', 'groups files').replace('</section>', '<a href="../lessons/old.html">Old lesson</a></section>'));
+  writeFileSync(join(ws, third), definitionPage('package', 'groups modules'));
+  publishRow(ws, SECOND);
+  for (const file of [FIRST, SECOND, third]) checked(file);
+  write(ws);
+  return made;
+}
+const ELIGIBLE_TERMS = [{
+  term: 'flag', step: 1, definition: [
+    { text: 'A flag sets ', code: false },
+    { text: '-n', code: true },
+    { text: ' for `count`.', code: false },
+  ], page: '0001-run-a-program.html',
+}];
+
+test('terms.json contains only the terms of eligible lessons', (t) => {
+  const { ws } = courseWithIneligibleTerms(t);
+  servedTerms(t, ws, ELIGIBLE_TERMS);
+});
+
+test('the exported script contains only the terms of eligible lessons', CLI, (t) => {
+  exportedTerms(t, courseWithIneligibleTerms(t), ELIGIBLE_TERMS);
+});
+
+const HAND_WRITTEN_TERMS = '<!DOCTYPE html>\r\n<title>Mine</title><h2>Terms</h2><dl class="terms"><dt>Pod</dt><dd>A pod holds containers.</dd></dl>\r\n';
+function handWrittenTerms(t) {
+  const made = workspace(t, { course: HAND_WRITTEN_TERMS });
+  made.checked(FIRST);
+  return made;
+}
+
+test('terms.json is empty for a hand-written course page even with a terms list', (t) => {
+  const { ws } = handWrittenTerms(t);
+  assert.equal(courseRequests(t, ws)().body, HAND_WRITTEN_TERMS);
+  servedTerms(t, ws, []);
+});
+
+test('the exported script has an empty collection for a hand-written course page even with a terms list', CLI, (t) => {
+  const made = handWrittenTerms(t);
+  const out = exportedTerms(t, made, []);
+  assert.equal(readFileSync(join(out, 'short', 'index.html'), 'utf8'), HAND_WRITTEN_TERMS);
+});
+
 function lessonWithNoLine(t) {
   const made = workspace(t);
   write(made.ws);
