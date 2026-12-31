@@ -253,10 +253,108 @@ test('api v1 capture refuses an unacknowledged binding outside the host project'
 
 test('api v1 reports a vault read failure as internal without writing', TIME, t => {
   const { vault } = workspace(t);
-  mkdirSync(join(vault, 'sources'));
-  writeFileSync(join(vault, 'sources', ID + '.md'), 'no frontmatter');
+  mkdirSync(join(vault, 'sources', ID + '.md'), { recursive: true });
   const before = vaultSnapshot(vault);
   assert.deepEqual(api(vault, 'check', { text: ID }, { status: 2 }), error(vault, 'internal', 'internal error'));
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+const brokenId = '2026-01-02-broken';
+const brokenHint = { count: 1, paths: [`sources/${brokenId}.md`] };
+
+test('api v1 search skips malformed entries and names at most five screened paths', TIME, t => {
+  const { vault } = workspace(t);
+  source(vault, ID, { private: true });
+  for (const word of ['a\u200b', 'b', 'c', 'd', 'e', 'f']) source(vault, `2026-01-02-${word}`, { private: 'yes' });
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(api(vault, 'search', {}), {
+    ...envelope(vault, { entries: [entry], total: 1, next: null }),
+    skipped: { count: 6, paths: ['a', 'b', 'c', 'd', 'e'].map(word => `sources/2026-01-02-${word}.md`) },
+  });
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('api v1 read skips an unrelated malformed entry', TIME, t => {
+  const { vault } = workspace(t);
+  source(vault, ID, { private: true }, 'first line');
+  writeFileSync(join(vault, 'sources', brokenId + '.md'), 'no frontmatter');
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(api(vault, 'read', { id: ID }), {
+    ...envelope(vault, { entry, lines: [{ n: 1, text: 'first line' }], total: 1, next: null }), skipped: brokenHint,
+  });
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('api v1 read of a malformed entry returns not-found with the skipped hint', TIME, t => {
+  const { vault } = workspace(t);
+  source(vault, brokenId, { private: 'yes' });
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(api(vault, 'read', { id: brokenId }, { status: 1 }), {
+    ...error(vault, 'not-found', `entry not found: ${brokenId}`), skipped: brokenHint,
+  });
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('api v1 check skips a malformed entry and keeps its result as a list', TIME, t => {
+  const { vault } = workspace(t);
+  source(vault, ID, { volatility: 'stable', verifications: [{ date: '2999-01-01', method: 'captured', result: 'confirmed' }] });
+  writeFileSync(join(vault, 'sources', brokenId + '.md'), 'no frontmatter');
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(api(vault, 'check', { text: `${ID} and ${brokenId}` }), {
+    ...envelope(vault, [
+      { type: 'id', value: ID, status: 'ok', id: ID, volatility: 'stable', unverified: true },
+      { type: 'id', value: brokenId, status: 'uncovered' },
+    ]), skipped: brokenHint,
+  });
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('api v1 capture refuses a malformed entry with its screened path and reason', TIME, t => {
+  const { vault } = workspace(t);
+  mkdirSync(join(vault, 'sources'));
+  writeFileSync(join(vault, 'sources', '2026-01-02-bro\u200bken.md'), 'no frontmatter');
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(api(vault, 'capture', ITEM, { status: 1 }),
+    error(vault, 'refused', `cannot parse sources/${brokenId}.md: missing or malformed frontmatter`));
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('api v1 search reserves space for the skipped hint when paging', TIME, t => {
+  const { vault } = workspace(t);
+  const summary = 's'.repeat(23200);
+  source(vault, ID, { summary });
+  source(vault, '2026-01-01-other', { summary });
+  assert.equal(api(vault, 'search', {}).result.next, null);
+  for (const word of ['a', 'b', 'c', 'd', 'e']) source(vault, `2026-01-02-${word.repeat(180)}`, { private: 'yes' });
+  const first = api(vault, 'search', {});
+  assert.deepEqual([first.result.entries[0].id, first.result.total, first.result.next, first.skipped.count], [ID, 2, 1, 5]);
+  const second = api(vault, 'search', { from: first.result.next });
+  assert.deepEqual([second.result.entries[0].id, second.result.next, second.skipped], ['2026-01-01-other', null, first.skipped]);
+});
+
+test('api v1 read reserves space for the skipped hint when paging', TIME, t => {
+  const { vault } = workspace(t);
+  const line = 'x'.repeat(2000);
+  source(vault, ID, { summary: 's'.repeat(42900) }, `${line}\n${line}`);
+  assert.equal(api(vault, 'read', { id: ID }).result.next, null);
+  for (const word of ['a', 'b', 'c', 'd', 'e']) source(vault, `2026-01-02-${word.repeat(180)}`, { private: 'yes' });
+  const first = api(vault, 'read', { id: ID });
+  assert.deepEqual([first.result.lines, first.result.total, first.result.next, first.skipped.count], [[{ n: 1, text: line }], 2, 2, 5]);
+  const second = api(vault, 'read', { id: ID, from: first.result.next });
+  assert.deepEqual([second.result.lines, second.result.next, second.skipped], [[{ n: 2, text: line }], null, first.skipped]);
+});
+
+test('api v1 check counts the skipped hint against the answer cap', TIME, t => {
+  const { vault } = workspace(t);
+  const text = `https://example.test/${'x'.repeat(47500)}`;
+  assert.deepEqual(api(vault, 'check', { text }).result, [{ type: 'url', value: text, status: 'uncovered' }]);
+  const paths = ['a', 'b', 'c', 'd', 'e'].map(word => `2026-01-02-${word.repeat(180)}`);
+  for (const id of paths) source(vault, id, { private: 'yes' });
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(api(vault, 'check', { text }, { status: 2 }), {
+    ...error(vault, 'invalid-input', 'citation rows exceed the 48000-byte limit'),
+    skipped: { count: 5, paths: paths.map(id => `sources/${id}.md`) },
+  });
   assert.deepEqual(vaultSnapshot(vault), before);
 });
 
