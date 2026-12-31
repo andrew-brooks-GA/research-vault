@@ -1,16 +1,16 @@
-import { cpSync, mkdirSync, existsSync, writeFileSync } from 'node:fs';
-import { join, dirname, resolve, isAbsolute } from 'node:path';
+import { cpSync, mkdirSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, dirname, resolve, isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { generateAgentsMd } from '../lib/agentsmd.ts';
 import { checkProjectVault, resolveVault, realVaultPath, hasVaultContent, isVault } from '../lib/resolve.ts';
 import { publishManifest, snapshotManifest } from '../lib/manifest-stamp.ts';
-import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
+import { ENTRY_FOLDERS, writeAtomic } from '../lib/fsutil.ts';
 import { compileVault } from '../lib/indexview.ts';
 import { scaffoldProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { acknowledgeBinding, configPathIfAvailable } from '../lib/trust.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { assertInsideVault, compareVaultLocations, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { assertInsideVault, compareVaultLocations, displayPath, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { errorCode } from '../lib/unknowns.ts';
 import { screenName } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
@@ -28,7 +28,10 @@ type InitOptions = {
   now?: unknown;
 };
 type InitResult = { created: false; reason: string; vaultPath: string; exitCode?: typeof EXIT_ERROR } | { created: true; vaultPath: string };
-type RefreshResult = { refreshed: false; reason: string; vaultPath: string } | { refreshed: true; vaultPath: string };
+type TemplateState = 'absent' | 'same' | 'differs' | 'added' | 'replaced';
+type MetaChoice = { add?: boolean; replace?: readonly string[] };
+type RefreshResult = { refreshed: false; reason: string; vaultPath: string; exitCode?: typeof EXIT_ERROR }
+  | { refreshed: true; vaultPath: string; states: { path: string; state: TemplateState }[] };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -79,15 +82,52 @@ function scaffoldVault(vaultPath: HeldVault, pluginRoot: string, now: unknown): 
   try { compileVault(vaultPath, now); } catch (error) { if (errorCode(error) === VAULT_PATH_OUTSIDE) throw error; }
 }
 
-// Doc-resync for an EXISTING vault: regenerate the two derived-from-schema artifacts
-// (AGENTS.md + taxonomy.json) after a plugin upgrade, without the destructive full re-init.
-// Never touches entries, meta/, .gitignore, or the manifest.
-export function refreshDocs({ vaultPath, pluginRoot = PLUGIN_ROOT }: { vaultPath: string; pluginRoot?: string | undefined }): RefreshResult {
+function metaTemplates(templateRoot: string): string[] {
+  return readdirSync(join(templateRoot, 'meta'), { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => relative(templateRoot, join(entry.parentPath, entry.name)).split(sep).join('/'))
+    .sort();
+}
+
+// Regenerate the schema-derived docs for an existing vault and report template
+// differences. Only explicit meta flags update template files.
+export function refreshDocs({ vaultPath, pluginRoot = PLUGIN_ROOT, meta = {} }: {
+  vaultPath: string; pluginRoot?: string | undefined; meta?: MetaChoice;
+}): RefreshResult {
   if (!isVault(vaultPath)) {
     return { refreshed: false, reason: `target is not an existing vault: ${screenName(vaultPath)}. Name the vault's folder with --vault`, vaultPath };
   }
+  const templateRoot = join(pluginRoot, 'vault-template');
+  const templates = metaTemplates(templateRoot);
+  const unknown = meta.replace?.find(path => !templates.includes(path));
+  if (unknown !== undefined) {
+    const reason = `init: --meta-overwrite: ${screenName(unknown)} is no template file. The template has ${templates.join(', ')}`;
+    return { refreshed: false, reason, vaultPath, exitCode: EXIT_ERROR };
+  }
+  // Read and validate every destination before regenerating the docs.
+  const plan = templates.map(path => {
+    const destination = join(vaultPath, path);
+    assertInsideVault(vaultPath, destination);
+    const template = readFileSync(join(templateRoot, path), 'utf8');
+    let present: Buffer | null;
+    try {
+      present = lstatSync(destination, { throwIfNoEntry: false }) ? readFileSync(destination) : null;
+    } catch (error) {
+      throw new Error(`${path} cannot be read (${errorCode(error) ?? 'no code'}); nothing was written`);
+    }
+    const named = meta.replace?.includes(path);
+    const found = present === null ? 'absent' : present.equals(Buffer.from(template)) ? 'same' : 'differs';
+    const state: TemplateState = found === 'absent' && (meta.add || named) ? 'added'
+      : found === 'differs' && named ? 'replaced' : found;
+    return { path, destination, template, state };
+  });
   writeVaultDocs(vaultPath, pluginRoot);
-  return { refreshed: true, vaultPath };
+  for (const { destination, template, state } of plan) {
+    if (state !== 'added' && state !== 'replaced') continue;
+    mkdirSync(dirname(destination), { recursive: true });
+    writeAtomic(destination, template, { vaultPath, exclusive: state === 'added' });
+  }
+  return { refreshed: true, vaultPath, states: plan.map(({ path, state }) => ({ path, state })) };
 }
 
 export function profileHint(platform: string, vaultPath: string): string {
@@ -97,6 +137,13 @@ export function profileHint(platform: string, vaultPath: string): string {
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
+  const metaOverwrite = textFlag(args, 'meta-overwrite');
+  const meta = { add: args['meta-add'] === true, replace: csvList(metaOverwrite) };
+  if (meta.add || metaOverwrite !== undefined) {
+    const problem = !args['refresh-docs'] || args.project ? '--meta-add and --meta-overwrite go with --refresh-docs only'
+      : metaOverwrite !== undefined && !meta.replace.length ? '--meta-overwrite needs a path such as meta/freshness-policy.md' : null;
+    if (problem !== null) { process.stderr.write(`init: ${problem}\n`); return EXIT_ERROR; }
+  }
   // `init --project` binds the CURRENT repo to a vault by writing a .research-vault.json
   // here; it does not scaffold a vault. The vault itself is resolved as usual.
   if (args.project) {
@@ -137,9 +184,13 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   if (args['refresh-docs']) {
     const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
-    const refreshOutcome = refreshDocs({ vaultPath });
-    if (!refreshOutcome.refreshed) { process.stderr.write(refreshOutcome.reason + '\n'); return EXIT_FAIL; }
-    process.stdout.write(`Refreshed AGENTS.md + taxonomy.json at ${vaultPath} (entries, meta/, .gitignore untouched).\n`);
+    const refreshOutcome = refreshDocs({ vaultPath, meta });
+    if (!refreshOutcome.refreshed) { process.stderr.write(refreshOutcome.reason + '\n'); return refreshOutcome.exitCode ?? EXIT_FAIL; }
+    process.stdout.write(`Refreshed AGENTS.md + taxonomy.json at ${vaultPath} (entries and .gitignore untouched).\n`);
+    for (const { path, state } of refreshOutcome.states) process.stdout.write(`meta: ${path} ${state}\n`);
+    if (refreshOutcome.states.some(({ state }) => state === 'absent' || state === 'differs')) {
+      process.stdout.write(`Compare with ${displayPath(join(PLUGIN_ROOT, 'vault-template'))}. --meta-add writes the absent files, --meta-overwrite <path>[,<path>] replaces the named ones.\n`);
+    }
     return EXIT_OK;
   }
   const { path: resolvedPath, source } = resolveVault({ flag: args.vault ?? null });

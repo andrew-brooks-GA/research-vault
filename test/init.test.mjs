@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { cpSync, mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, realpathSync, rmSync, symlinkSync, lstatSync } from 'node:fs';
+import fs, { cpSync, mkdtempSync, mkdirSync, existsSync, writeFileSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, lstatSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
@@ -437,9 +437,161 @@ test('runInit rethrows the index containment error and leaves the link target un
 function snapshotVault(vault) {
   return readdirSync(vault, { recursive: true }).sort().map(name => {
     const path = join(vault, name);
-    return [name, lstatSync(path).isDirectory() ? null : readFileSync(path)];
+    const stat = lstatSync(path);
+    return [name, stat.isSymbolicLink() ? readlinkSync(path) : stat.isDirectory() ? null : readFileSync(path)];
   });
 }
+
+const META_ABSENT = 'meta/probe-manifests/README.md';
+const META_CUSTOM = 'meta/prompt-templates/verify-entry.md';
+const META_BLOCKLIST = 'meta/source-blocklist.json';
+
+function metaRefreshFixture(t) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-refresh-meta-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const project = join(root, 'project');
+  const vault = join(project, 'vault');
+  const home = join(root, 'home');
+  const env = testEnv({
+    HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+    XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'),
+  });
+  const trust = join(dirname(configPath({ platform: process.platform, home, env })), 'trusted-bindings.json');
+  mkdirSync(dirname(trust), { recursive: true });
+  writeFileSync(trust, '{}\n');
+  assert.equal(runInit({ vaultPath: vault }).created, true);
+  writeFileSync(join(vault, 'AGENTS.md'), 'old vault instructions\n');
+  writeFileSync(join(project, 'AGENTS.md'), 'keep project instructions\n');
+  writeFileSync(join(vault, META_CUSTOM), 'local prompt\n');
+  rmSync(join(vault, 'meta', 'probe-manifests'), { recursive: true });
+  const run = (...args) => {
+    const result = spawnSync(process.execPath, [CLI, 'init', '--vault', vault, ...args], {
+      cwd: project, env: testEnv(env), encoding: 'utf8', timeout: 20000,
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+  return { root, project, vault, home, run };
+}
+
+test('init refresh reports every template state without writing meta files', t => {
+  const { vault, run } = metaRefreshFixture(t);
+  const before = snapshotVault(join(vault, 'meta'));
+  const result = run('--refresh-docs');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.trimEnd().split('\n'), [
+    `Refreshed AGENTS.md + taxonomy.json at ${vault} (entries and .gitignore untouched).`,
+    'meta: meta/entry-skeletons/experiment.md same',
+    'meta: meta/entry-skeletons/note.md same',
+    'meta: meta/entry-skeletons/question.md same',
+    'meta: meta/entry-skeletons/snippet.md same',
+    'meta: meta/entry-skeletons/source.md same',
+    'meta: meta/entry-skeletons/synthesis.md same',
+    'meta: meta/freshness-policy.md same',
+    `meta: ${META_ABSENT} absent`,
+    'meta: meta/prompt-templates/probe-tool.md same',
+    `meta: ${META_CUSTOM} differs`,
+    `meta: ${META_BLOCKLIST} same`,
+    `Compare with ${join(REPO_ROOT, 'vault-template')}. --meta-add writes the absent files, --meta-overwrite <path>[,<path>] replaces the named ones.`,
+  ]);
+  assert.deepEqual(snapshotVault(join(vault, 'meta')), before);
+});
+
+test('init refresh with meta-add restores absent templates and keeps custom templates', t => {
+  const { vault, run } = metaRefreshFixture(t);
+  const result = run('--refresh-docs', '--meta-add');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(`meta: ${META_ABSENT} added\n`));
+  assert.ok(result.stdout.includes(`meta: ${META_CUSTOM} differs\n`));
+  assert.deepEqual(readFileSync(join(vault, META_ABSENT)), readFileSync(join(REPO_ROOT, 'vault-template', META_ABSENT)));
+  assert.equal(readFileSync(join(vault, META_CUSTOM), 'utf8'), 'local prompt\n');
+});
+
+test('init refresh with meta-overwrite replaces only named differing templates', t => {
+  const { vault, run } = metaRefreshFixture(t);
+  const other = 'meta/prompt-templates/probe-tool.md';
+  writeFileSync(join(vault, other), 'another local prompt\n');
+  writeFileSync(join(vault, META_BLOCKLIST), '[{"domain":"example.org"}]\n');
+  const result = run('--refresh-docs', '--meta-overwrite', `${META_CUSTOM},${META_BLOCKLIST}`);
+  assert.equal(result.status, 0, result.stderr);
+  for (const path of [META_CUSTOM, META_BLOCKLIST]) {
+    assert.ok(result.stdout.includes(`meta: ${path} replaced\n`));
+    assert.deepEqual(readFileSync(join(vault, path)), readFileSync(join(REPO_ROOT, 'vault-template', path)));
+  }
+  assert.equal(readFileSync(join(vault, other), 'utf8'), 'another local prompt\n');
+  assert.equal(existsSync(join(vault, META_ABSENT)), false);
+});
+
+test('init refresh with meta-overwrite adds a named absent template', t => {
+  const { vault, run } = metaRefreshFixture(t);
+  const result = run('--refresh-docs', '--meta-overwrite', META_ABSENT);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(`meta: ${META_ABSENT} added\n`));
+  assert.deepEqual(readFileSync(join(vault, META_ABSENT)), readFileSync(join(REPO_ROOT, 'vault-template', META_ABSENT)));
+  assert.equal(readFileSync(join(vault, META_CUSTOM), 'utf8'), 'local prompt\n');
+});
+
+test('init refresh with meta-overwrite follows a folder link inside the vault', t => {
+  const { vault, run } = metaRefreshFixture(t);
+  const folder = join(vault, 'meta', 'prompt-templates');
+  const destination = join(vault, 'notes', 'prompts');
+  fs.renameSync(folder, destination);
+  symlinkSync(destination, folder, process.platform === 'win32' ? 'junction' : 'dir');
+  const result = run('--refresh-docs', '--meta-overwrite', META_CUSTOM);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(lstatSync(folder).isSymbolicLink());
+  assert.deepEqual(readFileSync(join(destination, 'verify-entry.md')), readFileSync(join(REPO_ROOT, 'vault-template', META_CUSTOM)));
+});
+
+const metaModeError = /^init: --meta-add and --meta-overwrite go with --refresh-docs only\n$/;
+for (const [name, args, message, arrange = () => {}] of [
+  ['meta-add without refresh-docs', ['--meta-add', '--force'], metaModeError],
+  ['meta-overwrite without refresh-docs', ['--meta-overwrite', META_CUSTOM, '--force'], metaModeError],
+  ['meta-add with project', ['--meta-add', '--refresh-docs', '--project'], metaModeError],
+  ['meta-overwrite with project', ['--meta-overwrite', META_CUSTOM, '--refresh-docs', '--project'], metaModeError],
+  ['an empty overwrite list', ['--refresh-docs', '--meta-overwrite='], /^init: --meta-overwrite needs a path such as meta\/freshness-policy\.md\n$/],
+  ['an unknown template', ['--refresh-docs', '--meta-overwrite', `${META_CUSTOM},meta/unknown.md`],
+    /^init: --meta-overwrite: meta\/unknown\.md is no template file\. The template has /],
+  ['a file link outside the vault', ['--refresh-docs', '--meta-overwrite', META_CUSTOM],
+    /^error: meta[\\/]prompt-templates[\\/]verify-entry\.md: path is outside the vault or cannot be resolved\n$/,
+    ({ vault, outside }) => {
+      const path = join(vault, META_CUSTOM);
+      rmSync(path);
+      symlinkSync(join(outside, 'verify-entry.md'), path, 'file');
+    }],
+  ['a folder link outside the vault', ['--refresh-docs', '--meta-add'],
+    /^error: meta[\\/]probe-manifests[\\/]README\.md: path is outside the vault or cannot be resolved\n$/,
+    ({ vault, outside }) => symlinkSync(outside, join(vault, 'meta', 'probe-manifests'), process.platform === 'win32' ? 'junction' : 'dir')],
+  ['an unreadable template destination', ['--refresh-docs', '--meta-add'],
+    /^error: meta\/prompt-templates\/verify-entry\.md cannot be read \(EISDIR\); nothing was written\n$/,
+    ({ vault }) => {
+      rmSync(join(vault, META_CUSTOM));
+      mkdirSync(join(vault, META_CUSTOM));
+    }],
+]) {
+  test(`init refresh refuses ${name} before any write`, t => {
+    const { root, project, vault, home, run } = metaRefreshFixture(t);
+    const outside = join(root, 'outside');
+    mkdirSync(outside);
+    writeFileSync(join(outside, 'verify-entry.md'), 'outside bytes\n');
+    arrange({ vault, outside });
+    const folders = [project, home, outside];
+    const before = folders.map(snapshotVault);
+    const result = run(...args);
+    assert.deepEqual(folders.map(snapshotVault), before);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, message);
+  });
+}
+
+test('init help lists the two meta refresh options', t => {
+  const { run } = metaRefreshFixture(t);
+  const result = run('--help');
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes('--meta-add'));
+  assert.ok(result.stdout.includes('--meta-overwrite <path>[,<path>]'));
+});
 
 function refreshDocsCli(vault) {
   const result = spawnSync(process.execPath, [CLI, 'init', '--refresh-docs', '--vault', vault], {

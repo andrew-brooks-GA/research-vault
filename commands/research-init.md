@@ -14,4 +14,5 @@ To bind the current repo to a vault instead of scaffolding one, run `node "${CLA
 
 ## Other init modes
 
-- `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" init --refresh-docs` regenerates only `AGENTS.md` and `taxonomy.json` from the current plugin schema. The target needs `meta/freshness-policy.md` or both `sources/` and `notes/`, plus `.vault-manifest.json` or a `taxonomy.json` with `artifact_type` and `verification_method`. If it fails this check, the command exits 1 without writing. Use `--vault` to name the vault's folder.
+- `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" init --refresh-docs` regenerates `AGENTS.md` and `taxonomy.json` from the current plugin schema and reports the state of each shipped `meta/` file. The target needs `meta/freshness-policy.md` or both `sources/` and `notes/`, plus `.vault-manifest.json` or a `taxonomy.json` with `artifact_type` and `verification_method`. If it fails this check, the command exits 1 without writing. Use `--vault` to name the vault's folder.
+- With `--refresh-docs`, `--meta-add` copies absent templates. `--meta-overwrite <path>[,<path>]` copies the named templates, replacing existing files. Use paths such as `meta/freshness-policy.md`. A template marked `differs` may hold intentional local edits. Replacing `meta/source-blocklist.json` clears the vault's list.

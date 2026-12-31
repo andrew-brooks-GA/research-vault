@@ -11,7 +11,7 @@ type Command = {
 // and ignored there. `--topics` is a list for capture and init and takes no value for lint and manifest.
 // Keep the name and literal loader on the same line for the dispatch extractor in scripts/deps.ts.
 export const commandRegistry: readonly Command[] = [
-  { name: 'init', load: () => import('./commands/init.ts'), options: ['code-links domain globs topics volatility', 'force project refresh-docs set-default'] },
+  { name: 'init', load: () => import('./commands/init.ts'), options: ['code-links domain globs meta-overwrite topics volatility', 'force meta-add project refresh-docs set-default'] },
   { name: 'lint', load: () => import('./commands/lint.ts'), options: ['', 'check fix json topics'] },
   { name: 'capture', load: () => import('./commands/capture.ts'), options: ['answer-summary authority-basis authority-tier batch body-file by-id captured-via confidence content content-file content-hash contributing-ids cwd date-run domain excerpt fill language model-id operation-id outcome passages provider question read-from related series source-type sources state subject-name subject-version summary synthesis-basis task title topics type url volatility',
     'ack-data-egress ack-no-writers remove-writer-lock continue discard force json large replace scaffold store-body tested'] },
