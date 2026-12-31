@@ -13,10 +13,10 @@ This release removes the long lesson format. Short lessons stay as they are. If 
 
 ### Added
 
-- `research-vault api v1 <operation>` answers JSON from standard input with JSON, for any project. The operations are `search`, `read`, `check` and `capture`. Without an operation it prints their definitions. Within `v1`, optional inputs, output keys and operations may be added; any other change gets a new version.
+- `research-vault api v1 <operation>` answers JSON from standard input with JSON, for any project. The operations are `search`, `read`, `check` and `capture`. Without an operation it prints their definitions. `search`, `read` and `check` leave out entries that cannot be parsed and name them under `skipped`; `capture` refuses while there is one. Within `v1`, optional inputs, output keys and operations may be added; any other change gets a new version.
 - The plugin registers a second MCP server, `vault`, with the same four operations as tools. Another host can start it with `node <plugin>/mcp/vault.mjs v1`.
-- `capture` of this interface saves an item that an agent read through another MCP server, such as a message or a page, as a source with its server, its address or id, and its text. It adds sources only: it cannot overwrite, delete, verify or record a verdict.
-- An entry can carry `private: true`; items saved through the interface do. `export` and `embed` leave out such entries and every entry that rests on one, and print how many. `teach export` refuses a page that cites one. `--include-private` takes them in.
+- `capture` of this interface saves an item that an agent read through another MCP server, such as a message or a page, as a source with its server, its address or id, and its text. It adds sources only: it cannot overwrite, delete, verify or record a verdict. Each field has a size limit, listed in `docs/REFERENCE.md`.
+- An entry can carry `private: true`; items saved through the interface do. `export` and `embed` leave out such entries and every entry that rests on one, and print how many. `teach export` refuses when a page or the glossary cites one. `--include-private` takes them in.
 
 ### Changed
 
