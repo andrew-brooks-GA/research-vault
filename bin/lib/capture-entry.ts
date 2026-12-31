@@ -192,6 +192,8 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
     if (!opts.url) throw new Error('source requires url');
     const problem = invalidCaptureAddress(opts.url);
     if (problem !== null) throw Object.assign(new Error(problem), { code: INVALID_ADDRESS });
+    if (opts.storeBody && !String(opts.content ?? '').trim())
+      throw new Error('--store-body needs text: pass --content-file <file> that is not empty, or capture without it and then run capture --fill <id> --ack-data-egress');
   }
   // The source blocklist (spec 32): refused before the dedup check; --force records the override. The
   // refusal shows the row's fields through screenText (S-11): one line each, no hidden characters.

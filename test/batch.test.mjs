@@ -275,7 +275,7 @@ for (const [kind, content] of [['zero', 0], ['false', false], ['an empty string'
     const plan = join(dirname(dir), 'plan.json');
     const hash = 'sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
     writeFileSync(plan, JSON.stringify([
-      { type: 'source', title: 'Fallback', url: 'https://example.org/content', content, contentHash: hash, storeBody: true },
+      { type: 'source', title: 'Fallback', url: 'https://example.org/content', content, contentHash: hash },
     ]));
     const result = runBatch(dir, plan, { ...NOW, ackDataEgress: true });
     assert.deepEqual(result.errors, []);
@@ -959,4 +959,37 @@ test('capture --batch reports an invalid address as a failed item without writin
   assert.deepEqual(JSON.parse(result.stdout).errors, [{
     index: 0, state: 'failed', error: 'invalid address htps://example.org/page: its scheme is "htps"; did you mean https?',
   }]);
+});
+
+test('a JSON capture plan requesting body storage without text writes nothing', t => {
+  const { dir, plan } = batchFixture(t, '[{"type":"source","title":"Missing text","url":"https://example.org/blank","storeBody":true}]');
+  const before = snapshotBatchVault(dir);
+  const result = runBatch(dir, plan, { ...NOW, ackDataEgress: true });
+  assert.deepEqual(snapshotBatchVault(dir), before);
+  assert.deepEqual(result, {
+    created: [], skipped: [], notWritten: [], errors: [{
+      index: 0, state: 'failed',
+      error: '--store-body needs text: pass --content-file <file> that is not empty, or capture without it and then run capture --fill <id> --ack-data-egress',
+    }],
+  });
+});
+
+test('URL-list ingest stores a blank page as a pointer and keeps another page’s text', async t => {
+  const vault = freshVault();
+  t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+  const blank = 'https://example.org/blank.html';
+  const full = 'https://example.org/full.html';
+  const list = join(dirname(vault), 'pages.txt');
+  writeFileSync(list, `${blank}\n${full}\n`);
+  const pages = new Map([
+    [blank, '<html><body> </body></html>'],
+    [full, '<html><head><title>Full page</title></head><body><p>Useful passage.</p></body></html>'],
+  ]);
+  const fetch = async url => ({ status: 200, body: Buffer.from(pages.get(url)) });
+  const result = await ingest(vault, list, { ...NOW, fetch, storeBody: true, ackDataEgress: true });
+  assert.deepEqual(result.errors, []);
+  const stored = result.created.map(({ path }) => readEntry(path));
+  assert.deepEqual(stored.map(({ data }) => data.source_url), [blank, full]);
+  assert.match(stored[0].body.trim(), /^# [^\n]+$/);
+  assert.match(stored[1].body, /\nUseful passage\.\n/);
 });

@@ -1714,6 +1714,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fsutil.ts', 'test/lintfix.test.mjs', 'lint and post-edit relay the round-trip check failure', 'value does not round-trip'],
   ['bin/lib/lintrules.ts', 'test/lint.test.mjs', 'the tests check the title shape violation', 'TITLE_SHAPE'],
   ['bin/lib/lintrules.ts', 'docs/REFERENCE.md', 'the title shape violation is documented', 'TITLE_SHAPE'],
+  ...['test/capture.test.mjs', 'test/batch.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/capture-entry.ts', endpoint, 'single capture and JSON plans explain the missing stored text', '--store-body needs text:']),
   ...['test/lint.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
     ['bin/lib/lintrules.ts', endpoint, 'a map or list in the topic list has its own violation code', 'TOPIC_SHAPE']),
   ...['test/capture.test.mjs', 'test/batch.test.mjs', 'test/vault-interface.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>

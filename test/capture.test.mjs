@@ -36,7 +36,7 @@ for (const [name, oldText, newText, answer] of [
   test(`capture comparison with ${name}`, { timeout: 30000 }, t => {
     const dir = freshVault();
     t.after(() => rmSync(dirname(dir), { recursive: true, force: true }));
-    const old = captureEntry(dir, { ...statement, now: '2026-01-01', content: oldText, storeBody: true, ackDataEgress: true });
+    const old = captureEntry(dir, { ...statement, now: '2026-01-01', content: oldText, storeBody: oldText !== '', ackDataEgress: true });
     if (answer === missingHash) {
       const text = readFileSync(old.path, 'utf8');
       assert.match(text, /First/);
@@ -1473,3 +1473,23 @@ test('capture --json redacts a token in an invalid address without writing', t =
   });
   assert.equal((result.stdout + result.stderr).includes(token), false);
 });
+
+for (const [label, content] of [['a zero-byte file', ''], ['a whitespace-only file', ' \n\t']]) {
+  test(`capture --store-body refuses ${label} without writing`, t => {
+    const vault = freshVault();
+    t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+    const file = join(dirname(vault), 'text.txt');
+    writeFileSync(file, content);
+    const before = snapshotTree(vault);
+    const result = spawnSync(process.execPath, [CLI, 'capture', '--vault', vault, '--json',
+      '--type', 'source', '--title', 'Missing text', '--url', 'https://example.org/blank',
+      '--content-file', file, '--store-body', '--ack-data-egress'],
+    { cwd: dirname(vault), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(result.error);
+    assert.deepEqual(snapshotTree(vault), before);
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), {
+      state: 'failed', error: '--store-body needs text: pass --content-file <file> that is not empty, or capture without it and then run capture --fill <id> --ack-data-egress',
+    });
+  });
+}

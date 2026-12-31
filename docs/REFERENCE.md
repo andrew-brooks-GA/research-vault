@@ -295,6 +295,10 @@ For an entry with `captured_via: mcp:<name>`, `refresh`, `capture --fill` and `v
 
 **Times and counts.** Set `RESEARCH_VAULT_TRACE=1` to print elapsed milliseconds and call counts on standard error for the phases that ran: `load`, `command`, `entry-read` and `git`. The total starts at process launch, and phases can overlap. Entry-read attempts include failures. The read totals count each read that returned text and its UTF-8 bytes, including repeat reads. With `RESEARCH_VAULT_TRACE_LOG=<absolute path>`, each traced hook attempts to append one JSON line with a timestamp, hook name, total milliseconds, read count and byte count. Trace lines contain no query, entry ID, title or path.
 
+### Stored source text
+
+`capture --store-body` requires nonblank text. Supply it with `--content-file <file>` or `--content`, or capture the source as a pointer and then run `capture --fill <id> --ack-data-egress`. A JSON capture plan item with `storeBody` also requires text. A URL list can still capture a page whose extracted text is blank as a pointer alongside pages whose text is stored.
+
 ### Vault secret warnings
 
 Single-entry capture warns on stderr with the line and kind of a token-shaped value. Export and embed name up to five affected entries on stderr, before the first embedding request. These warnings leave exit codes unchanged. The exported or sent text can still contain the token.

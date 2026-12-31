@@ -120,7 +120,7 @@ export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: Ingest
         if (Number(status) >= HTTP_ERROR_MIN) throw new Error(`http ${status}`);
         // The body stored is the page's text, by the extractor `capture --fill` uses (spec 52); the hash is the bytes'.
         const content = cliOpts.storeBody ? extractText(body, new URL(read || url).pathname) ?? '' : '';
-        specs[index] = { type: 'source', title: titleOf(body.toString('utf8'), url), url, contentBytes: body, content, storeBody: cliOpts.storeBody };
+        specs[index] = { type: 'source', title: titleOf(body.toString('utf8'), url), url, contentBytes: body, content, storeBody: content.trim() !== '' };
       } catch (caught) {
         if (isRecord(caught) && errorCode(caught) === SOURCE_BLOCKED) {
           const block = caught.block;
