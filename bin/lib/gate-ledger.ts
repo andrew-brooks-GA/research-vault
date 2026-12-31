@@ -92,6 +92,7 @@ const isText = (value: unknown) => typeof value === 'string';
 const isTextList = (value: unknown) => Array.isArray(value) && value.every(isText);
 const isTextMap = (value: unknown) => isRecord(value) && Object.values(value).every(isText);
 const isNumberMap = (value: unknown) => isRecord(value) && Object.values(value).every(item => typeof item === 'number');
+const isNumber = (value: unknown) => typeof value === 'number';
 const isBoolean = (value: unknown) => typeof value === 'boolean';
 const isTrue = (value: unknown) => value === true;
 const isObjectList = (value: unknown) => Array.isArray(value) && value.every(isRecord);
@@ -105,6 +106,7 @@ function validRow(row: LedgerRow): boolean {
     findings: isObjectList, extra: isTextList, mode: isText, final: isBoolean, reviewedBy: isRecord,
     quotes: isNumberMap, merit: isTextList, scripts: isTextList, manual: isTrue, superseded: isTextList,
     reason: isText, reviewHash: isText, verdict: isVerdict,
+    plugin: isText, bytes: isNumber,
   };
   return isText(row.file) && Object.entries(fields).every(([key, valid]) => !Object.hasOwn(row, key) || valid(row[key]));
 }

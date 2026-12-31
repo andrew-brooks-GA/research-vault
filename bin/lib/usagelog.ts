@@ -1,11 +1,12 @@
 // The usage log (spec 29): one JSON object per line at _index/usage.jsonl in the vault, appended
-// by the pre-web hook, the post-edit hook and search. _index/ is ignored by the template's
-// .gitignore, pruned by SKIP_DIRS and never walked as an entry folder. Readers: the #6 report.
+// by the pre-web hook, the post-edit hook, search and gate record. _index/ is ignored by the
+// template's .gitignore, pruned by SKIP_DIRS and never walked as an entry folder.
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { assertInsideVault, isInside } from './containment.ts';
 
 export const USAGE_LOG: string = join('_index', 'usage.jsonl');
+export const LEDGER_USAGE_KIND = 'ledger';
 
 export function appendUsage(vaultPath: string, event: object, now: unknown): void {
   if (!(now instanceof Date) || !Number.isFinite(now.getTime())) throw new Error('appendUsage: now must be a Date');

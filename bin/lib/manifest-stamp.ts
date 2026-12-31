@@ -28,7 +28,7 @@ type StampBasis = { since: string; entries: string; recent: string };
 type ManifestReading = { manifest: Manifest; unverifiedSources: string[] };
 export type ManifestSnapshot = ManifestReading & { basis: StampBasis | null };
 
-function pluginVersion(): string {
+export function pluginVersion(): string {
   const metadata = parseJson(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
   if (!isRecord(metadata) || typeof metadata.version !== 'string') throw new Error('package.json: expected a version');
   return metadata.version;

@@ -1627,6 +1627,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/evidence-size.ts', 'docs/REFERENCE.md', 'the line on the largest entries', 'largest entries:'],
   ['bin/lib/stale.ts', 'docs/REFERENCE.md', 'the cause for an approval that relied on a superseded entry', 'it rests on is'],
   ['bin/lib/stale.ts', 'test/gate-superseded.test.mjs', 'the cause for an approval that relied on a superseded entry', 'it rests on is'],
+  ['bin/lib/usagelog.ts', 'docs/REFERENCE.md', 'the kind of the usage event that notes a ledger', /['`]ledger['`]/],
   ['bin/lib/evidence-size.ts', 'test/gate-parts.test.mjs', 'the line on the largest entries', 'largest entries:'],
   ['bin/lib/gate-record.ts', 'test/gate-record.test.mjs', 'the cause of a provisional final round', 'a final round is never recorded as a PASS'],
   ['bin/lib/gate-contract.ts', 'test/gate-parts.test.mjs', 'next and MERIT warn about pending part replies', 'Part replies of a round were not recorded'],

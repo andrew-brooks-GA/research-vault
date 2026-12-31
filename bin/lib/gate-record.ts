@@ -1,5 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { evidenceSize } from './evidence-size.ts';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT, UNRECORDED_PART_REPLIES } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
 import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
@@ -12,6 +13,7 @@ import { findingLine } from './gate-state.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import type { PlannedRound } from './gate-round.ts';
 import { acceptsParts, cutParts, joinReplies, PART_REPLY_NAME, partReplyName } from './gate-parts.ts';
+import { pluginVersion } from './manifest-stamp.ts';
 import { RUN_KEY } from './research-run.ts';
 import { isPlainName, renderGateLine, screenName, screenText } from './screen.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
@@ -108,7 +110,14 @@ function provisionalLines(round: PlannedRound, reply: ValidatedReply): string[] 
 
 function baseRow(prepared: Prepared) {
   const { review: { state, snapshot }, now } = prepared;
-  return { format: ROW_FORMAT, ts: now.toISOString(), file: snapshot.file, sha256: state.sha256 };
+  return { format: ROW_FORMAT, ts: now.toISOString(), file: snapshot.file, sha256: state.sha256, plugin: pluginVersion() };
+}
+
+function replyRow(prepared: Prepared, round: PlannedRound, reply: string, parts?: number) {
+  return {
+    ...baseRow(prepared), round: round.reviewHash, reply, final: round.final,
+    bytes: evidenceSize(round.evidence, round.asked).bytes, ...(parts !== undefined && { parts }),
+  };
 }
 
 function refusal(prepared: Prepared, problem: string): Decision {
@@ -235,18 +244,18 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
   const payload = decodeReply(bytes);
   const answer = readReply(payload.text, round.reply);
   if ('unread' in answer) return unreadRefusal(prepared, answer.unread);
-  const header = { ...baseRow(prepared), round: round.reviewHash, reply: replyHash };
+  const header = replyRow(prepared, round, replyHash);
   if ('problem' in answer) {
     return {
       status: 1, text: `unusable claims reply: ${screenText(answer.problem)}`,
       row: { ...header, event: CLAIMS_UNUSABLE, reason: screenText(answer.problem), reviewHash: prepared.review.state.reviewHash },
     };
   }
-  return decideAnswer(prepared, round, { ...request, requested: request.requested ?? payload.requested }, answer, replyHash);
+  return decideAnswer(prepared, round, { ...request, requested: request.requested ?? payload.requested }, answer, header);
 }
 
-function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRequest, answer: ValidatedReply, replyHash: string, parts?: number): Decision {
-  const header = { ...baseRow(prepared), round: round.reviewHash, reply: replyHash, ...(parts && { parts }) };
+function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRequest, answer: ValidatedReply,
+  header: ReturnType<typeof replyRow>): Decision {
   const outcome = roundOutcome(round, answer, Boolean(request.ackScripts));
   // A clean packet can only settle an explicit comparison. Packet replay keeps no support.
   if (outcome === 'packet' && !answer.units.some(unit => unit.state === 'answered' && round.compare?.has(unit.unit))) {
@@ -257,7 +266,7 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   const covers = [...new Set([...round.asked, ...round.kept.keys(), ...scripts])];
   const coverage = decision === PASS ? passingCoverage(prepared, round, covers, false) : {};
   if (coverage.problem) return refusal(prepared, coverage.problem);
-  const findings = findingsOf(answer, round, parts !== undefined);
+  const findings = findingsOf(answer, round, header.parts !== undefined);
   const quotes = quotesOf(prepared, round, answer);
   const answers = new Map(answer.units.map(item => [item.unit, item]));
   const listed = new Set(round.evidence.entries.map(({ id }) => id));
@@ -288,7 +297,7 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     ...(decision !== 'provisional' && { verdict: decision }),
     ...(decision === PASS && { covers }), ...coverage,
     reviewer: round.reviewer, units: prepared.review.state.units,
-    asked: round.asked, judged, findings, kept, scripts, extra: round.extra, mode: round.mode, final: round.final,
+    asked: round.asked, judged, findings, kept, scripts, extra: round.extra, mode: round.mode,
     reviewedBy: { requested: reviewDetail(request.requested), observed: reviewDetail(request.observed) },
     quotes: quotes.counts,
   };
@@ -389,16 +398,16 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
     }
   }
   if (badFiles.length) return refusal(prepared, badFiles.join('; '));
+  const header = replyRow(prepared, round, replyHash, parts.length);
   if (unusable.length) {
     const reason = summarizeUnusableParts(unusable);
     return {
       status: 1, text: `unusable claims replies: ${reason}`,
-      row: { ...baseRow(prepared), event: CLAIMS_UNUSABLE, reason: screenText(reason), round: round.reviewHash,
-        reply: replyHash, reviewHash: prepared.review.state.reviewHash, parts: parts.length, usable },
+      row: { ...header, event: CLAIMS_UNUSABLE, reason: screenText(reason), reviewHash: prepared.review.state.reviewHash, usable },
     };
   }
   const joined = joinReplies(round, parts, answers);
-  return decideAnswer(prepared, joined.round, request, joined.answer, replyHash, parts.length);
+  return decideAnswer(prepared, joined.round, request, joined.answer, header);
 }
 
 export function pendingParts(row: Readonly<Record<string, unknown>>, ordinary: PlannedRound, final?: PlannedRound) {

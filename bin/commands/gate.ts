@@ -1,7 +1,7 @@
 // Claims-gate CLI: derive a draft's evidence list, record a reviewer verdict keyed to the
 // draft's content hash, and report whether the current content carries a passing verdict.
 import { resolve, dirname, join, relative } from 'node:path';
-import { lstatSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
@@ -13,6 +13,7 @@ import { saveTranscriptReply } from '../lib/reply-transcript.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
 import { renderRound, roundUnits } from '../lib/gate-render.ts';
 import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts';
+import { draftHistory, listLedgers } from '../lib/gate-history.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
 import { CORRECT_PART_REPLIES, gateInvocation, nextAction, renderNext } from '../lib/gate-next.ts';
@@ -27,6 +28,7 @@ import { mayBeInside } from '../lib/containment.ts';
 import { evidenceSize, LARGE_EVIDENCE_BYTES, renderEvidenceSize, renderLargestEntries } from '../lib/evidence-size.ts';
 import { renderGateLine, screenName, screenText } from '../lib/screen.ts';
 import { supersededCause, supersededReason } from '../lib/stale.ts';
+import { appendUsage, LEDGER_USAGE_KIND } from '../lib/usagelog.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { ParsedArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
@@ -61,7 +63,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | history [<draft>] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -94,15 +96,16 @@ type RecordRequest = GateFile & {
 type RubricRequest = GateFile & { subcommand: 'rubric' };
 type FitRequest = GateFile & { subcommand: 'fit' };
 type StatusRequest = GateFile & { subcommand: 'status'; check: boolean };
+type HistoryRequest = GateLocation & { subcommand: 'history'; file: string | undefined };
 type ReplyRequest = Pick<GateLocation, 'cwd'> & { subcommand: 'reply'; file: string; destination: { out: string } | { replies: string } };
-type GateRequest = ReplyRequest | StagedRequest | EvidenceRequest | NextRequest | ChangedRequest | RecordRequest | RubricRequest | FitRequest | StatusRequest;
+type GateRequest = ReplyRequest | StagedRequest | EvidenceRequest | NextRequest | ChangedRequest | RecordRequest | RubricRequest | FitRequest | StatusRequest | HistoryRequest;
 type UsageRefusal = { subcommand: 'usage' };
 
 export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
   const cwd = textFlag(args, 'cwd');
   const [, subcommand, file, verdict, note, ...surplus] = args._;
   const usage: UsageRefusal = { subcommand: 'usage' };
-  if (!subcommand || !['evidence', 'next', 'changed', 'record', 'rubric', 'fit', 'status', 'staged', 'reply'].includes(subcommand)) return usage;
+  if (!subcommand || !['evidence', 'next', 'changed', 'record', 'rubric', 'fit', 'status', 'history', 'staged', 'reply'].includes(subcommand)) return usage;
   const location = { cwd, vault: args.vault };
   if (subcommand === 'reply') {
     const out = textFlag(args, 'out');
@@ -116,6 +119,7 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
   if ('out' in args) return usage;
   if (('parts' in args && subcommand !== 'evidence') || ('replies' in args && subcommand !== 'record')) return usage;
   if (subcommand === 'staged') return { subcommand, ...location, check: Boolean(args.check) };
+  if (subcommand === 'history') return verdict === undefined ? { subcommand, ...location, file } : usage;
   if (!file) return usage;
 
   const draft = { ...location, file };
@@ -426,6 +430,10 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
   }
   const replies = request.replies && resolve(cwd, request.replies);
   const recorded = teachGate.record(repoRoot, absoluteFile, vaultPath, { ...request, reply, replies }, now);
+  if (recorded.row) {
+    try { appendUsage(vaultPath, { kind: LEDGER_USAGE_KIND, folder: realpathSync(repoRoot) }, now); }
+    catch { /* The claims row was saved. Usage is advisory. */ }
+  }
   const after = recorded.row && nextForDraft(context, request.extra);
   const next = after?.action;
   const lines = [recorded.text];
@@ -479,7 +487,6 @@ function gatePolicy(request: GateRequest | UsageRefusal, now: Date, emit: Emit):
   if (request.subcommand === 'usage') return refusal(USAGE, EXIT_ERROR);
   const cwd = request.cwd ?? process.cwd();
   if (request.subcommand === 'staged') return stagedPolicy(request, cwd, now);
-
   if (request.subcommand === 'reply') {
     const { destination } = request;
     try {
@@ -493,6 +500,10 @@ function gatePolicy(request: GateRequest | UsageRefusal, now: Date, emit: Emit):
   }
 
   const { file } = request;
+  if (file === undefined) {
+    const { path: vaultPath } = resolveVault({ flag: request.vault ?? null, cwd });
+    return result(EXIT_OK, stdout(listLedgers(vaultPath)));
+  }
   const absoluteFile = resolve(cwd, file);
   if (request.subcommand === 'rubric' && FIT_PATH_LINE_BREAK_RE.test(absoluteFile)) {
     return refusal('gate rubric: the lesson page path contains a line break and cannot be used in a reader prompt');
@@ -514,6 +525,8 @@ function gatePolicy(request: GateRequest | UsageRefusal, now: Date, emit: Emit):
     case 'rubric':
     case 'fit': return lessonFitPolicy(request, context);
     case 'status': return statusPolicy(request, context, emit);
+    case 'history': return result(EXIT_OK, stderr(`ledger: ${screenName(join(repoRoot, LEDGER_FILENAME))}\n`),
+      stdout(draftHistory(repoRoot, teachGate.ledgerKey(repoRoot, absoluteFile))));
   }
 }
 

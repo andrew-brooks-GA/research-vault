@@ -946,7 +946,7 @@ test('gate record writes manual MERIT with the claims reviewer hash', boundComma
   writeFileSync(join(fx.vault, 'GATE-LOG.md'), '## manual note\n');
   assert.equal(command(fx, ['gate', 'record', path, 'MERIT', 'manual note', '--manual']).status, 0);
   const [row] = rows(fx.ledger);
-  assert.deepEqual(Object.keys(row).sort(), ['covers', 'event', 'file', 'format', 'manual', 'note', 'reviewer', 'sha256', 'ts', 'units', 'verdict']);
+  assert.deepEqual(Object.keys(row).sort(), ['covers', 'event', 'file', 'format', 'manual', 'note', 'plugin', 'reviewer', 'sha256', 'ts', 'units', 'verdict']);
   assert.equal(row.reviewer, sha(readFileSync(EXISTING_REVIEWER)));
 });
 
