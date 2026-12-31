@@ -63,10 +63,18 @@ test('api v1 describes the fields of capture without a combined schema', TIME, t
   const { vault } = workspace(t);
   const { result: { operations } } = api(vault);
   for (const { inputSchema } of operations) assert.deepEqual(Object.keys(inputSchema), ['type', 'additionalProperties', 'required', 'properties']);
-  const { url, item, version } = operations[3].inputSchema.properties;
-  assert.match(url.description, /exactly one of url and item/);
-  assert.match(item.description, /exactly one of url and item/);
-  assert.equal(version.description, 'Revision or edit time of the item.');
+  const properties = operations[3].inputSchema.properties;
+  assert.match(properties.url.description, /exactly one of url and item/);
+  assert.match(properties.item.description, /exactly one of url and item/);
+  assert.match(properties.version.description, /^Revision or edit time of the item\./);
+  for (const [key, limit] of Object.entries({
+    title: '240', server: '128', url: '2,048', item: '1,024', text: '300,000', version: '256', author: '256',
+    authority_tier: '64', authority_basis: '64', summary: '2,048', volatility: '64',
+  })) assert.ok(properties[key].description.includes(`${limit} UTF-8 bytes`), key);
+  for (const key of ['topics', 'domain']) {
+    assert.equal(properties[key].maxItems, 32);
+    assert.match(properties[key].description, /32 strings with 512 UTF-8 bytes in total/);
+  }
 });
 
 test('api v1 lists only its four operations and their input schemas', TIME, t => {
@@ -189,6 +197,62 @@ for (const operation of ['check', 'capture']) {
     assert.deepEqual(vaultSnapshot(vault), before);
   });
 }
+
+for (const [field, value, limit] of [
+  ['title', 'x'.repeat(5000), 240], ['server', 'x'.repeat(129), 128],
+  ['url', `https://example.test/${'x'.repeat(2048)}`, 2048], ['item', 'x'.repeat(1025), 1024],
+  ['version', 'é'.repeat(129), 256], ['author', 'x'.repeat(257), 256],
+  ['authority_tier', 'x'.repeat(65), 64], ['authority_basis', 'x'.repeat(65), 64], ['volatility', 'x'.repeat(65), 64],
+]) {
+  test(`api v1 capture rejects ${field} over its byte limit before writing`, TIME, t => {
+    const { vault } = workspace(t);
+    const { url, ...item } = ITEM;
+    const before = vaultSnapshot(vault);
+    const input = { ...item, ...(field !== 'item' && { url }), [field]: value };
+    assert.deepEqual(api(vault, 'capture', input, { status: 2 }), error(vault, 'invalid-input', `${field} exceeds ${limit} bytes`));
+    assert.deepEqual(vaultSnapshot(vault), before);
+  });
+}
+
+test('api v1 capture bounds summary bytes and keeps the accepted entry readable', TIME, t => {
+  const { vault } = workspace(t);
+  const title = 'x'.repeat(240);
+  const id = newId(title);
+  const summary = 'é'.repeat(1024);
+  const before = vaultSnapshot(vault);
+  assert.deepEqual(api(vault, 'capture', { ...ITEM, title, summary: summary + 'é' }, { status: 2 }),
+    error(vault, 'invalid-input', 'summary exceeds 2048 bytes'));
+  assert.deepEqual(vaultSnapshot(vault), before);
+  assert.deepEqual(api(vault, 'capture', { ...ITEM, title, summary }), envelope(vault, { state: 'created', id }));
+  const { result } = api(vault, 'read', { id });
+  assert.deepEqual([result.entry.title, result.entry.summary, result.lines], [title, summary, [{ n: 1, text: TEXT }]]);
+});
+
+for (const [field, word] of [['topics', 'é'.repeat(130)], ['domain', 'systems-infrastructure']]) {
+  test(`api v1 capture rejects ${field} over its total byte limit before writing`, TIME, t => {
+    const { vault } = workspace(t);
+    const list = Array(field === 'topics' ? 2 : 24).fill(word);
+    const before = vaultSnapshot(vault);
+    assert.deepEqual(api(vault, 'capture', { ...ITEM, [field]: list }, { status: 2 }), error(vault, 'invalid-input', `${field} exceeds 512 bytes`));
+    assert.deepEqual(vaultSnapshot(vault), before);
+  });
+
+  test(`api v1 capture rejects ${field} over its list count limit before writing`, TIME, t => {
+    const { vault } = workspace(t);
+    const list = Array(33).fill(field === 'topics' ? '' : 'learning');
+    const before = vaultSnapshot(vault);
+    assert.deepEqual(api(vault, 'capture', { ...ITEM, [field]: list }, { status: 2 }), error(vault, 'invalid-input', `${field} must contain at most 32 items`));
+    assert.deepEqual(vaultSnapshot(vault), before);
+  });
+}
+
+test('api v1 capture rejects binding topics over the stored byte limit before saving', TIME, t => {
+  const { root, vault } = workspace(t);
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault', defaults: { topics: ['é'.repeat(257)] } }));
+  const before = vaultSnapshot(root);
+  assert.deepEqual(api(vault, 'capture', ITEM, { cwd: root, status: 2 }), error(vault, 'invalid-input', 'topics exceeds 512 bytes'));
+  assert.deepEqual(vaultSnapshot(root), before);
+});
 
 test('api v1 refuses a caller path as an unknown check input', TIME, t => {
   const { root, vault } = workspace(t);

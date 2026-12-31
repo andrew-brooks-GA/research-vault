@@ -312,6 +312,19 @@ Search, read and check skip entries that cannot be parsed. When any are skipped,
 
 To capture a cited item, supply its complete `text` (up to 300,000 UTF-8 bytes) and a neutral, specific `title`. A `server` consists of ASCII letters, digits, dots, underscores and hyphens. The `url` is kept as supplied. With `item`, capture stores `mcp://<server>/<encoded item>` using `encodeURIComponent` and refuses `.` or `..` as an item id. An optional `version` becomes the source's subject version, with the server as its subject name. Optional `author`, `authority_tier`, `authority_basis`, `summary`, `topics`, `domain` and `volatility` become entry fields. Supply `topics` and `domain` as arrays of strings. Authority defaults to `tertiary` and `community-report`. The binding or the ordinary capture defaults supply absent topics, domain and volatility. An omitted summary is left out.
 
+Capture checks these limits before saving. Oversized fields give `invalid-input`. Each limit also appears in the field's description.
+
+| Capture fields | Limit in UTF-8 bytes |
+|----------------|----------------------|
+| `text` | 300,000 |
+| `title` | 240 |
+| `server` | 128 |
+| `url`, `summary` | 2,048 each |
+| `item` | 1,024 |
+| `version`, `author` | 256 each |
+| `authority_tier`, `authority_basis`, `volatility` | 64 each |
+| `topics`, `domain` | 512 across the strings in each list, up to 32 strings per list. The limits also apply after defaults and topic aliases are resolved. |
+
 Capture adds an ordinary source with `private: true`, `captured_via: mcp:<server>`, the day of capture and the hash of the supplied text. Its `captured` verification row identifies the actor as an `agent`. The source still needs an independent confirming check. Read an item again through its server before capturing it on a later day. The plugin opens no connection to the server. If the item changes or proves wrong, capture the correction if available, then record `verify --result outdated` for the old source. Use `--superseded-by <id>` when there is a replacement and `--by-id <agent>` for a check made by an agent. That result ends a claims approval that relied on the outdated source.
 
 Capture returns `created`, `created-needs-repair` if manifest publication fails after the entry is saved, or `reused` when an active entry has the same address, version, server, complete stored text and private label. A different entry at that address and version or a taken id gives `conflict` with the existing `id`. A new version at the same address needs an unused id. The duplicate check needs every entry. If any entry cannot be parsed, capture writes nothing and returns `refused` with the first such entry's screened relative path and parse reason. The writer lock waits 30 seconds by default.

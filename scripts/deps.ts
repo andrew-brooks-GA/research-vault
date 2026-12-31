@@ -1383,6 +1383,10 @@ export const COUPLINGS: Coupling[] = [
   ...['docs/REFERENCE.md', 'test/vault-interface.test.mjs']
     .map<Coupling>(endpoint => ['bin/lib/vault-interface.ts', endpoint, 'the v1 envelope names skipped paths and gives their total count', 'skipped']),
   ['bin/lib/vault-interface.ts', 'test/vault-interface.test.mjs', 'capture names the malformed entry and its parse problem', 'cannot parse '],
+  ...['docs/REFERENCE.md', 'test/vault-interface.test.mjs']
+    .map<Coupling>(endpoint => ['bin/lib/vault-interface.ts', endpoint, 'the v1 capture list byte limit', '512']),
+  ['bin/lib/vault-interface.ts', 'test/vault-interface.test.mjs', 'v1 capture field descriptions state the byte limits', 'UTF-8 bytes'],
+  ['schema/taxonomy.json', 'test/vault-interface.test.mjs', 'the capture list limit tests use allowed domain values', 'systems-infrastructure'],
   ['mcp/vault.mjs', 'test/launcher-paths.mjs', 'the launcher graph allows this JavaScript and TypeScript pair'],
   ...['docs/REFERENCE.md', 'test/vault-interface.test.mjs']
     .map<Coupling>(endpoint => ['bin/lib/vault-interface.ts', endpoint, 'the result size cap and repair result belong to the v1 contract', /48[_,]?000[\s\S]*created-needs-repair/]),
