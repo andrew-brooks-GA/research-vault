@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.33.0] - 2026-12-31
 
-A draft can now name files of its own repository as evidence, and many everyday faults of capture, lint, the hooks and the teaching commands are fixed. Before the first draft names a repository file, update the plugin, run `host install codex` again for each Codex installation, and update the commit hook of everyone who reviews or commits: an older version does not read the file and can approve the draft without it.
+A draft can now name files of its own repository as evidence, short lessons explain a term where it is used again, and many everyday faults of capture, lint, the hooks and the teaching commands are fixed. Before the first draft names a repository file, update the plugin, run `host install codex` again for each Codex installation, and update the commit hook of everyone who reviews or commits: an older version does not read the file and can approve the draft without it.
 
 ### Added
 
@@ -17,6 +17,8 @@ A draft can now name files of its own repository as evidence, and many everyday 
 - `references.hosts` in the binding, a list of host names. After an edit of a vault entry that is no source, the hook names each address on a listed host that no source records. A wrong list is reported by the hook and by `doctor`, and does not stop the claims gate. If a binding needs an acknowledgement, run `research-vault trust` again after adding the list.
 - `init --refresh-docs` prints the state of each template under `meta/`: `absent`, `same` or `differs`. `--meta-add` writes the absent ones, and `--meta-overwrite <path>[,<path>]` makes the named ones equal to the plugin's.
 - `teach lint` warns when code that a short lesson or its evidence names as `<path>:<first>-<last>@<commit>` has moved, changed or gone in the last commit, or cannot be compared. The warnings do not hold up a lesson.
+- A term that a short lesson defines with `<dfn>` is explained where a later step or lesson uses it: hovering, keyboard focus or a tap opens the definition, with a link to the step. The course page lists all terms. It works over `teach serve` and in an exported copy, for courses with a generated course page. No lesson file changes. For an existing course follow "Upgrading short courses to show definitions" in `docs/REFERENCE.md`.
+- The teaching interview has a branch for the author of a fixed course, who confirms the mission in place of a learner.
 - `lint` gives `WARN_SECRET` for an entry that looks as if it holds a secret, with the line and the kind and without the text. `capture` of a single entry, `embed` and `export` say it too. Exit codes stay, and the text is still exported or sent.
 
 ### Changed
@@ -26,6 +28,9 @@ A draft can now name files of its own repository as evidence, and many everyday 
 - `teach lint` reports `WORKSPACE_LINK` for a workspace file that is a link out of the workspace or cannot be resolved. `teach next`, `path`, `serve`, `export`, `course`, `learner` and `publish` name such a file, or a missing `MISSION.md`, and exit 2.
 - A comment pattern with alternatives, such as `^#(.*)$|^%(.*)$`, gives the links of every alternative. A project with such a pattern can get files to review that the gate did not list before.
 - The edit hook prints at most 40 rows and 64 KiB of rows for a file and says how many it left out.
+- `teach serve` uses the same port for a workspace each time, so the marks of finished lessons stay. After the update the address differs from earlier ones, so marks made before can seem lost. When the port is in use, the server takes another and says so.
+- `teach serve` makes a generated course page for each request, so it no longer shows a lesson that was reopened since the page was written.
+- A new hands-on lesson needs a stored replay before `teach reader` and `teach publish`. A lesson that is published as it stands keeps its check. `teach replay` shows a command that failed under `data-varies`, and `--store` refuses such a run.
 
 ### Fixed
 
@@ -38,6 +43,7 @@ A draft can now name files of its own repository as evidence, and many everyday 
 - `verify --succession` prints a complete capture command, with the address and the subject name.
 - `check` without files says so when the binding of the project names none. The teaching interview uses the topic of the workspace when the binding has no topics.
 - `search --topic`, `teach path candidates` and the usage report go on past a topic that is no text. A term inside an HTML comment of `MISSION.md` no longer counts.
+- Two corrections of the learner's statement on one day no longer end in `id taken`: the guide numbers the statements.
 - The capture, verify and lint texts have recipes for a synthesis, an excerpt and a refresh, and say how the exit status of `lint` shows whether the manifest was rewritten.
 
 ## [0.32.0] - 2026-12-31
