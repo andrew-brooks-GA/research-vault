@@ -18,7 +18,7 @@ import { compareText } from './ordering.ts';
 import { loadSchema } from './schema.ts';
 import { screenName, screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { listStale } from './stale.ts';
-import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
+import { hasStoredBody } from './stored-body.ts';
 import { isoDay } from './time.ts';
 
 export type UnitEvidence = {
@@ -416,7 +416,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
       if (!file) throw new Error(`evidenceFor: expected the file for ${screenName(entry.id)}`);
       return {
         id: entry.id, type: entry.type, status: entry.status, stale: stale.has(entry.id),
-        noBody: BODY_TYPES.has(entry.type) && bodyText(file.body).length < MIN_BODY_CHARS,
+        noBody: BODY_TYPES.has(entry.type) && !hasStoredBody(file.body, file.data.captured_via),
         bytes: file.rawBytes,
         ...(indirect.has(entry.id) && { behindNote: true }),
         ...(entry.excerpt_of && { excerptOf: entry.excerpt_of }),

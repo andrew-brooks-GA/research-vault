@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, testEnv, lintAndReport } from './helpers.mjs';
+import { REPO_ROOT, testEnv, lintAndReport, captureCommandOutput, tmpVault, vaultSnapshot } from './helpers.mjs';
 import { refreshVault, run } from '../bin/commands/refresh.ts';
 import { fetchSource } from '../bin/lib/fetchsource.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
@@ -39,6 +39,26 @@ function handWriteStaleSource(dir, id, sourceUrl, extra = {}) {
   mkdirSync(join(dir, 'sources'), { recursive: true });
   writeEntry(join(dir, 'sources', `${id}.md`), data, `# ${id}\n`, fieldOrder(schema, 'source'));
 }
+
+test('refresh --id directs an unlabelled MCP source back to its server without fetching', async t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = '2026-01-01-item';
+  handWriteStaleSource(vault, id, 'https://example.test/item', { captured_via: 'mcp:messages' });
+  const before = vaultSnapshot(vault);
+  const output = captureCommandOutput(t);
+  const previous = process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+  process.env.RESEARCH_VAULT_ALLOW_NETWORK = '1';
+  t.after(() => {
+    if (previous === undefined) delete process.env.RESEARCH_VAULT_ALLOW_NETWORK;
+    else process.env.RESEARCH_VAULT_ALLOW_NETWORK = previous;
+  });
+  const fetch = t.mock.fn(async () => ({ status: 200, hash: 'sha256:login' }));
+  assert.equal(await run({ vault, id, json: true, fetch }), 0);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(JSON.parse(output.stdout), [{ id, result: 'unreachable', detail: 'read through the MCP server messages; read it there and run verify' }]);
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
 
 test('matching hash -> confirmed', async () => {
   const dir = freshVault();

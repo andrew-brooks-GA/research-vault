@@ -11,7 +11,7 @@ import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { assertSafeUrl } from './ssrfguard.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
-import { bodyText, fencedBlock, MIN_BODY_CHARS, sourceHeading, withoutCarriageReturns } from './stored-body.ts';
+import { bodyText, fencedBlock, mcpSourceNotice, MIN_BODY_CHARS, sourceHeading, withoutCarriageReturns } from './stored-body.ts';
 import { sha256Tagged } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
 import type { VaultRoot } from './resolve.ts';
@@ -79,6 +79,8 @@ export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOp
   if (!path) return refused(`not a source entry of this vault${sameWords(vaultPath, String(id), 'source')}`);
   const entry = readEntry(path);
   if (entry.data.type !== 'source') return refused('not a source entry of this vault');
+  const mcpNotice = mcpSourceNotice(entry.data.captured_via);
+  if (mcpNotice !== null) return refused(mcpNotice);
   const sourceUrl = entry.data.source_url;
   const readFrom = opts.readFrom?.href;
   const requested = readFrom ?? sourceUrl;

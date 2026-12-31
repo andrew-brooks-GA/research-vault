@@ -23,7 +23,7 @@ import { FINDING_CODES, fileLines } from './research-review.ts';
 import { givesReasons, handInUnderLock, isPlainObject, readRunJson, replaceRunJson, RESULT_BYTES_MAX, resultTooLarge, runFile, supportsInPart } from './research-run.ts';
 import type { checkHandInTicket, RunLockOptions, RunVersion } from './research-run.ts';
 import { PUBLICATION_FILE, SECOND_VERDICT_FILE, VERDICT_FILE } from './research-state.ts';
-import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
+import { hasStoredBody } from './stored-body.ts';
 import { isoDay } from './time.ts';
 import { isIntegerInRange } from './unknowns.ts';
 
@@ -152,7 +152,7 @@ function namesPage(run: string, vault: string, candidate: Candidate, { pages, ro
   if (!row || !page || row.status === 'failed') return false;
   if ('line' in against) {
     const source = boundSource(vault, candidate, row.sourceId);
-    return source !== 'changed' && bodyText(source.body).length >= MIN_BODY_CHARS && against.line <= source.body.split('\n').length;
+    return source !== 'changed' && hasStoredBody(source.body, source.data.captured_via) && against.line <= source.body.split('\n').length;
   }
   const at = page.claims.findIndex(claim => claim.n === against.claim);
   const saved = boundRunFile(run, candidate, quotesFile(against.page));

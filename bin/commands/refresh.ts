@@ -7,6 +7,7 @@ import { loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklis
 import { join } from 'node:path';
 import { readEntry, sameWords, TYPE_FOLDER } from '../lib/fsutil.ts';
 import { isStubBody } from '../lib/advise.ts';
+import { mcpSourceNotice } from '../lib/stored-body.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
@@ -50,6 +51,8 @@ function hasSourceUrl(entry: ManifestEntry): entry is SourceEntry {
   return typeof entry.source_url === 'string' && entry.source_url !== '';
 }
 
+const targetPath = (vaultPath: string, id: string): string => join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
+
 function gather(vaultPath: string, opts: RefreshOptions): SourceEntry[] {
   const manifest = buildManifest(vaultPath, opts.commandNow);
   const byId = new Map(manifest.entries.map((entry: ManifestEntry): [string, ManifestEntry] => [entry.id, entry]));
@@ -59,8 +62,9 @@ function gather(vaultPath: string, opts: RefreshOptions): SourceEntry[] {
     if (selectedEntry.type !== 'source' || !hasSourceUrl(selectedEntry)) throw new Error(`not a fetchable source: ${opts.id}`);
     return [selectedEntry];
   }
-  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, ISO_DAY_LENGTH) ?? opts.now }).map((staleEntry: ReturnType<typeof listStale>[number]) => staleEntry.id));
-  return manifest.entries.filter((entry: ManifestEntry): entry is SourceEntry => entry.type === 'source' && hasSourceUrl(entry) && isWebFetchable(entry.source_url) && staleIds.has(entry.id));
+  const staleIds = new Set(listStale(vaultPath, { now: opts.commandNow?.toISOString().slice(0, ISO_DAY_LENGTH) ?? opts.now, manifest }).map(({ id }) => id));
+  return manifest.entries.filter((entry: ManifestEntry): entry is SourceEntry => entry.type === 'source' && hasSourceUrl(entry) && staleIds.has(entry.id)
+    && (isWebFetchable(entry.source_url) || mcpSourceNotice(readEntry(targetPath(vaultPath, entry.id), { vaultPath }).data.captured_via) !== null));
 }
 
 export async function refreshVault(vaultPath: string, opts: RefreshOptions = {}): Promise<RefreshResult[]> {
@@ -69,19 +73,24 @@ export async function refreshVault(vaultPath: string, opts: RefreshOptions = {})
   const checkUrl = sourceBlockCheck(loadBlocklist(vaultPath));
   const results: RefreshResult[] = [];
   for (const target of targets) {
-    const path = join(vaultPath, TYPE_FOLDER.source, `${target.id}.md`);
     let outcome: RefreshResult;
     try {
+      const entry = readEntry(targetPath(vaultPath, target.id), { vaultPath });
+      const mcpNotice = mcpSourceNotice(entry.data.captured_via);
+      if (mcpNotice !== null) {
+        results.push({ id: target.id, result: 'unreachable', detail: mcpNotice });
+        continue;
+      }
       if (!opts.targets) {
         // The manifest has already normalized this URL for indexing.
-        const declared = readEntry(path, { vaultPath }).data.source_url;
+        const declared = entry.data.source_url;
         if (declared !== target.source_url) checkUrl(declared);
       }
       const { status, hash } = await fetch(target.source_url, { checkUrl });
       if (status !== undefined && status >= HTTP_ERROR_MIN) outcome = { id: target.id, result: 'unreachable', detail: `http ${status}` };
       else if (hash === target.content_hash) outcome = { id: target.id, result: 'confirmed' };
-      // storedBody: whether the entry holds text to diff against (spec 27); read for changed results only.
-      else outcome = { id: target.id, result: 'changed', detail: 'run verify', storedBody: !isStubBody(readEntry(path).body) };
+      // storedBody: whether the entry now holds text to diff against (spec 27).
+      else outcome = { id: target.id, result: 'changed', detail: 'run verify', storedBody: !isStubBody(readEntry(targetPath(vaultPath, target.id)).body) };
     } catch (err) {
       if (err === null || err === undefined) throw new Error('refreshVault: expected a thrown value');
       const code = errorCode(err);
@@ -106,7 +115,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (args['dry-run']) {
     const targets = gather(vaultPath, { id, commandNow: now });
     if (targets.length === 0) process.stdout.write('refresh: no targets\n');
-    for (const target of targets) process.stdout.write(`would-fetch  ${screenText(target.id)}  ${screenText(target.source_url, DISPLAY_MAX)}\n`);
+    for (const target of targets) {
+      const notice = mcpSourceNotice(readEntry(targetPath(vaultPath, target.id), { vaultPath }).data.captured_via);
+      process.stdout.write(notice === null ? `would-fetch  ${screenText(target.id)}  ${screenText(target.source_url, DISPLAY_MAX)}\n`
+        : `unreachable  ${screenText(target.id)}  (${screenText(notice, DISPLAY_MAX)})\n`);
+    }
     return EXIT_OK;
   }
   const results = await refreshVault(vaultPath, { id, commandNow: now, fetch: typeof args.fetch === 'function' ? args.fetch : undefined });

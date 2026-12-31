@@ -22,7 +22,7 @@ import type { ResearchPage } from './research-pages.ts';
 import { storedFinding, storedVerdict } from './research-publication.ts';
 import { VERDICT_FILE } from './research-state.ts';
 import { loadSchema } from './schema.ts';
-import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
+import { hasStoredBody } from './stored-body.ts';
 import { errorCode, isIntegerInRange, isRecord } from './unknowns.ts';
 
 const EVIDENCE_COUNT_FILE = 'evidence-count.json';
@@ -135,7 +135,7 @@ const callLimit = ({ evidenceCallLimit }: EvidenceOptions): number =>
 // A page's source entry: its frontmatter, and its body when that holds enough text to read.
 type PageSource = { body: string | undefined; data: Record<string, unknown> };
 const pageSource = ({ body, data }: { body: string; data: Record<string, unknown> }): PageSource =>
-  ({ body: bodyText(body).length >= MIN_BODY_CHARS ? body : undefined, data });
+  ({ body: hasStoredBody(body, data.captured_via) ? body : undefined, data });
 
 function storedSource(vault: string, row: FinalRow): PageSource | undefined {
   if (row.status === 'failed') return;

@@ -46,6 +46,8 @@ There is no automatic interception guarantee for hosted web search. Search the v
 
 The CLI commands `export` and `embed` omit entries labelled private and entries that depend on them. `teach export` refuses to copy a selected short page that cites one. The `--include-private` flag allows these entries. See [Private entries](REFERENCE.md#private-entries).
 
+For a source marked `captured_via: mcp:<name>`, read the item again through that server and record the result with `verify --id <id> --method <method> --result <result> --by-id <agent>`. You can check quotes against the stored message with `verify --quotes`.
+
 ## Claims review
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 

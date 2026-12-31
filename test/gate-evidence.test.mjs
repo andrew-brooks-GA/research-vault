@@ -42,6 +42,22 @@ function draft(t, text, edited) {
 
 const ids = result => result.entries.map(entry => entry.id);
 
+test('gate evidence counts a short stored MCP message as text', async t => {
+  const id = '2026-01-01-short-message';
+  const { evidence, vault } = draft(t, `See ${id}.\n`);
+  put(vault, 'source', id, { source_url: 'mcp://messages/one', captured_via: 'mcp:messages' }, '# Item\n\nThe build is ready for review.\n');
+  const result = await evidence();
+  assert.deepEqual(result.entries.map(({ id, noBody }) => [id, noBody]), [[id, false]]);
+});
+
+test('gate evidence still lists a hash-only MCP item as no-body', async t => {
+  const id = '2026-01-01-hash-only';
+  const { evidence, vault } = draft(t, `See ${id}.\n`);
+  put(vault, 'source', id, { source_url: 'mcp://messages/two', captured_via: 'mcp:messages', content_hash: 'sha256:stored-hash' });
+  const result = await evidence();
+  assert.deepEqual(result.entries.map(({ id, noBody }) => [id, noBody]), [[id, true]]);
+});
+
 test('a section takes the citations of the nearest enclosing section by level', async t => {
   const text = `# Outer\n${SOURCE}\n## Middle\n${EXPERIMENT}\n### Leaf\nOriginal.\n## Sibling\n${SOURCE}\n`;
   const { evidence } = draft(t, text, text.replace('Original.', 'Revised.'));

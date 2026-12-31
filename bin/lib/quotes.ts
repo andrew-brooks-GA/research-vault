@@ -10,7 +10,7 @@ import { loadBlocklist, matchBlock, sourceBlockCheck, SOURCE_BLOCKED } from './b
 import { fetchSource, rawFileUrl } from './fetchsource.ts';
 import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
-import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
+import { hasStoredBody, mcpSourceNotice } from './stored-body.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
 import { RUN_KEY, BODY_HASH_HEX_DIGITS } from './packet.ts';
 import { screenText } from './screen.ts';
@@ -102,8 +102,8 @@ export function matchText(lines: readonly string[]): (quote: string) => Match | 
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
 const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((line: string) => line.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
 
-export function storedQuoteFinder(body: string): ((quote: string) => Match | undefined) | undefined {
-  return bodyText(body).length >= MIN_BODY_CHARS ? matchText(body.split('\n')) : undefined;
+export function storedQuoteFinder(body: string, capturedVia?: unknown): ((quote: string) => Match | undefined) | undefined {
+  return hasStoredBody(body, capturedVia) ? matchText(body.split('\n')) : undefined;
 }
 
 export const quoteText = (item: unknown): string => soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
@@ -148,16 +148,17 @@ export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown
   // A run's key in a body row lets `gate evidence --packet` tell this run's quotes from another's.
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
   const now = opts.now || isoDay(clock);
-  const matchBody = storedQuoteFinder(entry.body);
+  const mcpNotice = mcpSourceNotice(entry.data.captured_via);
+  const matchBody = storedQuoteFinder(entry.body, entry.data.captured_via);
   const stored = matchBody !== undefined;
   const identity = sourceIdentity(entry);
   const bodyHash = identity.bodySha256.slice(0, BODY_HASH_HEX_DIGITS);
   const found: QuoteSearch['found'] = [];
   const search = { id: String(id), source: identity, clock, now, pluginRoot: opts.pluginRoot || PLUGIN_ROOT, found };
-  const fetch = opts.fetch || (opts.allowNetwork ? fetchSource : null);
+  const fetch = mcpNotice === null ? opts.fetch || (opts.allowNetwork ? fetchSource : null) : null;
   const source = opts.withSource ? { source: identity } : {};
   // With the identity asked for, a source with no stored text is an answer and not a throw: each quote is not found.
-  if (!stored && !fetch && !opts.withSource) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
+  if (!stored && !fetch && !opts.withSource && mcpNotice === null) throw new Error('network access is off: this source holds no stored text, so set RESEARCH_VAULT_ALLOW_NETWORK=1 to check quotes against its page');
 
   const items: readonly unknown[] = quotes;
   let page: LivePage | undefined;
@@ -197,13 +198,13 @@ export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown
     const quote = quoteText(item);
     const base = { ...(item && typeof item === 'object' && 'n' in item ? { n: item.n } : {}), ...source };
     if (!stored && !fetch) {
-      found.push({ result: { ...base, found: false, reason: 'this source holds no stored text' } });
+      found.push({ result: { ...base, found: false, reason: mcpNotice ?? 'this source holds no stored text' } });
       continue;
     }
     const short = quoteRefusal(quote);
     if (short) { found.push({ result: { ...base, found: false, refused: true, reason: short } }); continue; }
     let hit = matchBody?.(quote);
-    let foundIn: 'body' | 'page' = 'body', reason = STORED_MISS;
+    let foundIn: 'body' | 'page' = 'body', reason = mcpNotice ?? STORED_MISS;
     if (!hit && fetch) {
       const fetchedPage = await readPage(fetch);
       if ('error' in fetchedPage) reason = stored ? `${reason}${STORED_MISS_SEPARATOR}${fetchedPage.error}` : fetchedPage.error;

@@ -21,6 +21,17 @@ export function sourceHeading(title: string): string {
 }
 
 export const MIN_BODY_CHARS = 200;
+export const MCP_CAPTURE_PREFIX = 'mcp:';
+
+function mcpServer(capturedVia: unknown): string | null {
+  return typeof capturedVia === 'string' && capturedVia.startsWith(MCP_CAPTURE_PREFIX)
+    ? capturedVia.slice(MCP_CAPTURE_PREFIX.length) : null;
+}
+
+export function mcpSourceNotice(capturedVia: unknown): string | null {
+  const server = mcpServer(capturedVia);
+  return server === null ? null : `read through the MCP server ${server}; read it there and run verify`;
+}
 
 // Body text after the first `# ` title line, trimmed.
 export function bodyText(body: string): string {
@@ -28,4 +39,9 @@ export function bodyText(body: string): string {
   if (!title) return body.trim();
   const end = body.indexOf('\n', title.index + title[0].length);
   return end < 0 ? '' : body.slice(end + 1).trim();
+}
+
+export function hasStoredBody(body: string, capturedVia: unknown): boolean {
+  const text = bodyText(body);
+  return mcpServer(capturedVia) === null ? text.length >= MIN_BODY_CHARS : text.length > 0;
 }

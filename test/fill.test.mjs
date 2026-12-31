@@ -6,7 +6,7 @@ import { cpSync, existsSync, statSync, readdirSync, readFileSync, writeFileSync,
 import { gzipSync } from 'node:zlib';
 import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
-import { REPO_ROOT, testEnv, tmpVault, put } from './helpers.mjs';
+import { REPO_ROOT, testEnv, tmpVault, put, captureCommandOutput, vaultSnapshot } from './helpers.mjs';
 import { run as captureRun } from '../bin/commands/capture.ts';
 import { fillSource } from '../bin/lib/fill.ts';
 import { htmlToText, mdToText, extractText } from '../bin/lib/extract.ts';
@@ -24,6 +24,20 @@ const page = (body = PAGE) => async () => ({ status: 200, hash: sha256Tagged(bod
 const src = (dir, id, extra = {}, body) => put(dir, 'source', id, { source_type: 'article', source_url: 'https://example.org/p', ...extra }, body);
 const entry = (dir, id) => readEntry(join(dir, 'sources', `${id}.md`));
 const raw = (dir, id) => readFileSync(join(dir, 'sources', `${id}.md`), 'utf8');
+
+test('capture --fill refuses to fetch an unlabelled MCP source and preserves the vault', async t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = src(vault, '2026-01-01-item', { captured_via: 'mcp:messages' });
+  mkdirSync(join(vault, '.capture-operations'));
+  const before = vaultSnapshot(vault);
+  const output = captureCommandOutput(t);
+  const fetch = t.mock.fn(page());
+  assert.equal(await captureRun({ vault, fill: id, json: true, 'ack-data-egress': true, fetch }), 1);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(JSON.parse(output.stdout), { id, result: 'refused', reason: 'read through the MCP server messages; read it there and run verify' });
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
 
 test('extract: a sentence over a code element is one line, pre is kept, entities are decoded, script is dropped, gzip and charset are read', () => {
   const text = extractText(PAGE);

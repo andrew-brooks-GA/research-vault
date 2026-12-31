@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { REPO_ROOT, tmpVault, put } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, vaultSnapshot } from './helpers.mjs';
 import { checkQuotes, findQuotes, recordQuotes } from '../bin/lib/quotes.ts';
 import { applyVerification, run as verifyRun } from '../bin/commands/verify.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
@@ -25,6 +25,28 @@ async function searchAndRecord(vault, ...args) {
   return withWriterLock(realpathSync(vault), 'quote-test', { now: search.clock, waitMs: 0 },
     held => recordQuotes(held, search));
 }
+
+test('verify --quotes directs an unlabelled MCP source back to its server without fetching', async t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', ID, { source_url: 'https://example.test/item', captured_via: 'mcp:messages' });
+  const before = vaultSnapshot(vault);
+  const fetch = t.mock.fn(page('<p>You need to sign in first.</p>'));
+  const result = await searchAndRecord(vault, ID, ['You need to sign in first.'], { ...NOW, fetch });
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.deepEqual(result, [{ found: false, reason: 'read through the MCP server messages; read it there and run verify' }]);
+  assert.deepEqual(vaultSnapshot(vault), before);
+});
+
+test('verify --quotes finds a quote in a short stored MCP message', async t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const message = 'The build is ready for review.';
+  put(vault, 'source', ID, { source_url: 'mcp://messages/item', captured_via: 'mcp:messages' }, `# Item\n\n${message}\n`);
+  const [result] = await searchAndRecord(vault, ID, [message], { ...NOW, byId: 'review-agent' });
+  assert.deepEqual([result.found, result.foundIn, result.lines, result.rowAdded], [true, 'body', [3], true]);
+  assert.deepEqual(matched(vault).map(({ method, result, by_type, by_id }) => [method, result, by_type, by_id]), [['quote-matched', 'inconclusive', 'agent', 'review-agent']]);
+});
 
 test('verify --quotes: a quote on one line of a stored body adds one inconclusive row with its line and body hash, and a second call adds none', async () => {
   const dir = tmpVault(); src(dir, BODY);

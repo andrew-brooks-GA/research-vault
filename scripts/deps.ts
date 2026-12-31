@@ -585,6 +585,10 @@ export const COUPLINGS: Coupling[] = [
   ...['test/stored-body.test.mjs', 'test/batch.test.mjs', 'test/fill.test.mjs', 'test/research-review.test.mjs', 'test/research-plan.test.mjs']
     .map<Coupling>(endpoint => ['bin/lib/stored-body.ts', endpoint, 'literal expectations pin the fence form or heading escaping']),
   ['bin/lib/stored-body.ts', 'docs/REFERENCE.md', 'the body floor counts the trimmed body after the first title heading', '200'],
+  ...['docs/REFERENCE.md', 'SECURITY.md', 'test/refresh.test.mjs', 'test/fill.test.mjs', 'test/quotes.test.mjs']
+    .map<Coupling>(endpoint => ['bin/lib/stored-body.ts', endpoint, 'the instruction when a source was read through MCP', 'read it there and run verify']),
+  ['bin/lib/stored-body.ts', 'docs/CODEX.md', 'MCP provenance identifies the server that can reread the item', 'mcp:'],
+  ['bin/lib/stored-body.ts', 'test/gate-evidence.test.mjs', 'MCP provenance uses nonempty stored text for evidence', 'mcp:'],
   ['bin/lib/deferred-fetch.ts', 'test/fill.test.mjs', 'fill reports a changed address when it replays the fetch', "the source's address changed while its page was read"],
   ['bin/lib/quotes.ts', 'test/quotes.test.mjs', 'the command reports a source change before recording quotes', 'changed while its quotes were checked'],
   ['bin/lib/fill.ts', 'docs/REFERENCE.md', 'the saved file note identifies a retained hash', 'kept content_hash'],
