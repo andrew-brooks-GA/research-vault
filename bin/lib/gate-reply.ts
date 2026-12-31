@@ -214,7 +214,7 @@ export function replyInstructions(round: ReplyRound, form: ReplyForm = 'fenced')
   if (round.units.some(unit => unit.verify.length)) {
     lines.push('- Give each verify line a claim of its own under its unit, whatever the unit\'s result, with "pin" set to the text after the unit\'s name.');
   }
-  if (round.extra.size && round.units.some(unit => unit.basis === 'none')) {
+  if (round.extra.size && !round.repositoryFiles && round.units.some(unit => unit.basis === 'none')) {
     lines.push(`- A unit whose line says evidence:none may be "${REVIEWED}" when every claim rests on one of these entries: ${[...round.extra].join(', ')}.`);
   }
   return lines.join('\n');

@@ -46,7 +46,9 @@ export function renderRound(file: string, round: PlannedRound, form: ReplyForm =
   for (const item of reply.units) {
     const range = evidence.units?.find(unit => unit.unit === item.unit);
     const location = range ? ` ${screenName(file)}:${range.start}-${range.end} ${screenText(range.status, DISPLAY_MAX)}` : '';
-    text += `unit ${screenName(item.unit)}${location} ${item.handle} evidence:${screenName(range?.from ?? item.basis)}\n`;
+    // The files that a draft names count for each unit, so a unit without citations rests on them and not on nothing.
+    const source = reply.repositoryFiles && item.basis === 'none' ? [...reply.extra].map(screenName).join(', ') : screenName(range?.from ?? item.basis);
+    text += `unit ${screenName(item.unit)}${location} ${item.handle} evidence:${source}\n`;
     for (const { id, claim, verdict } of item.compare ?? []) text += `open finding ${screenName(item.unit)} ${id}: [${verdict}] ${claim}\n`;
     text += item.verify.map(pin => `verify ${screenName(item.unit)} ${pin}\n`).join('');
   }

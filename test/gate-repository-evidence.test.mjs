@@ -351,7 +351,8 @@ test('a headingless repository evidence draft reaches PASS with a part reply', a
 test('a unit with evidence none can rest a claim on a repository entry', async t => {
   const fixture = setup(t, draftText('<!-- evidence:none -->\n' + evidenceLine));
   const review = await makeParts(fixture, join(fixture.parent, 'parts'), { changed: true });
-  assert.match(review.prompt, /^unit sec:alpha .* evidence:none$/m);
+  assert.match(review.prompt, /^unit sec:alpha .* evidence:repository-file-1$/m);
+  assert.doesNotMatch(review.prompt, /may be "reviewed" when every claim rests/);
   review.answer({ 'sec:alpha': { result: 'reviewed', claims: [{
     claim: 'The fixture switch is on.', verdict: 'supported',
     evidence: [{ id: 'repository-file-1', quote: 'The fixture switch is on.' }],
