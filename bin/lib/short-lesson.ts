@@ -150,6 +150,31 @@ export function shortBlocks(source: string): ShortBlock[] {
   });
 }
 
+// A term a page defines with <dfn>, the number of its step, and the whole block that defines it, cut where code begins and ends.
+export type TextPart = { text: string; code: boolean };
+export type ShortTerm = { term: string; step: number; definition: TextPart[] };
+
+const BLOCK_END = /<\/(?:p|li|div|dl|dt|dd|pre|figure|details|nav|h1)\b[\s\S]*$/i;
+const CODE = /<code\b[^>]*>([\s\S]*?)<\/code(?:[\s/][^>]*)?>/i;
+
+export function shortTerms(source: string): ShortTerm[] {
+  return shortSections(source).filter(({ kind }) => kind).flatMap(({ html }, index) => html.split(BLOCK_START).flatMap((stretch) => {
+    const block = stretch.replace(BLOCK_END, '');
+    const terms = tags(block, DFN).map(({ inner }) => textOf(inner)).filter(Boolean);
+    if (!terms.length) return [];
+    // split() puts what the group caught, the code, at the odd places.
+    const definition: TextPart[] = [];
+    for (const [place, part] of block.split(CODE).entries()) {
+      const spaced = decodedText(part).replace(/\s+/g, ' ');
+      const text = !definition.length || definition.at(-1)?.text.endsWith(' ') ? spaced.trimStart() : spaced;
+      if (text) definition.push({ text, code: (place & 1) === 1 });
+    }
+    const last = definition.at(-1);
+    if (last) last.text = last.text.trimEnd();
+    return terms.map((term) => ({ term, step: index + 1, definition }));
+  }));
+}
+
 // What a built page taught: its idea steps' headings, which each state an idea, and the terms it defines.
 export function shortTaught(source: string): { ideas: string[]; terms: string[] } {
   const sections = shortSections(source);

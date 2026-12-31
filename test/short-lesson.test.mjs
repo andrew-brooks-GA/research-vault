@@ -7,7 +7,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { REPO_ROOT, testEnv, vaultSnapshot } from './helpers.mjs';
-import { SHORT_LESSON_WORDS, SHORT_WORD_LIMITS } from '../bin/lib/short-lesson.ts';
+import { shortTerms, SHORT_LESSON_WORDS, SHORT_WORD_LIMITS } from '../bin/lib/short-lesson.ts';
 import { lintWorkspace } from '../bin/lib/teach-lint.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { courseStates, stepFromHash, storageKey, whereLabel } from '../skills/research-teach/assets/short.js';
@@ -145,11 +145,24 @@ test('words in the turn\'s collapsed answer are counted', (t) => {
 });
 
 test('a page over 450 words is refused though each step is within its limit', (t) => {
-  // The example has 369 words: open 37, ideas 42, 47 and 41. 22 + 33 + 28 + 34 more make 486.
+  // The example has 371 words: open 37, ideas 42, 47 and 43. 22 + 33 + 28 + 32 more make 486.
   const html = READING.replace('<p>On a first call', `<p>${WORDS(22)}</p><p>On a first call`).replace('<p>When a lead says', `<p>${WORDS(33)}</p><p>When a lead says`)
-    .replace('<p>One machine is never', `<p>${WORDS(28)}</p><p>One machine is never`).replace('<p>The pool is a', `<p>${WORDS(34)}</p><p>The pool is a`);
+    .replace('<p>One machine is never', `<p>${WORDS(28)}</p><p>One machine is never`).replace('<p>A <dfn>cluster', `<p>${WORDS(32)}</p><p>A <dfn>cluster`);
   const { ws } = workspace(t, html);
   assert.deepEqual(lint(ws).map(({ code, message }) => ({ code, message })), [{ code: 'SHORT_LESSON_WORDS', message: 'the page has 486 words (at most 450); cut, or split it into two lessons' }]);
+});
+
+test('shortTerms keeps the whole definition block with code and literal backticks', () => {
+  const source = '<section data-step="open"><h1>Open</h1></section>\n'
+    + '<section data-step="idea"><h1>Heading</h1><p>Before.</p><p> \n'
+    + 'A <dfn>flag</dfn> changes a command. Try <code>  git   -n </code>  or type `help` &amp; read it.  </p><p>After.</p></section>';
+  assert.deepEqual(shortTerms(source), [{
+    term: 'flag', step: 2, definition: [
+      { text: 'A flag changes a command. Try ', code: false },
+      { text: 'git -n ', code: true },
+      { text: 'or type `help` & read it.', code: false },
+    ],
+  }]);
 });
 
 test('an idea step that defines two terms is refused', (t) => {

@@ -1,6 +1,5 @@
 // The course page of a short course, short/index.html (SHORT-FORMAT.md, Files): written by teach course and teach
-// publish from MISSION.md, PATH.md and which lesson pages of short/ are published. No text of a lesson is on it: this page
-// has no check of its own.
+// publish from MISSION.md, PATH.md and the published lesson pages of short/.
 import { ledgerReader } from './gate-ledger.ts';
 import type { ReadLedger } from './gate-ledger.ts';
 import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
@@ -10,9 +9,11 @@ import { escapeHtml } from './escape.ts';
 import { writeAtomic } from './fsutil.ts';
 import { attrOf, lessonIdOf, lessonNumberOf, openingTags, readPath } from './lesson-format.ts';
 import { findSecrets } from './secrets.ts';
-import { publication, shortSubject } from './short-checks.ts';
-import type { Publication } from './short-checks.ts';
-import { hasShortCoursePage, isDockerPlace, shortSections, taskEnvironments, MISSION_FILE, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT, SHORT_STYLE } from './short-lesson.ts';
+import { publication, shortRefusal, shortSubject } from './short-checks.ts';
+import type { Publication, ShortSubject } from './short-checks.ts';
+import { screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
+import { hasShortCoursePage, isDockerPlace, overShortMax, retiredShortLinks, shortSections, shortTerms, taskEnvironments, MISSION_FILE, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT, SHORT_STYLE } from './short-lesson.ts';
+import type { ShortTerm, TextPart } from './short-lesson.ts';
 import { isRegular } from './short-reader.ts';
 import { KNOWN_TOOLS_HEADING, missionBullets, missionCriteria } from './teach.ts';
 import { errorCode } from './unknowns.ts';
@@ -26,7 +27,9 @@ const GENERATOR = 'research-vault teach course';
 type PathLine = NonNullable<ReturnType<typeof readPath>>[number];
 type CourseState = { state: 'none' | 'by hand' | 'current' | 'stale'; problem: string | null };
 type VaultPath = string | null | undefined;
-type BuiltPage = { page: string; state: Publication };
+export type CourseTerm = ShortTerm & { page: string };
+type Publishing = { file: string; content: Buffer };
+type BuiltPage = { page: string; state: Publication; terms: ShortTerm[] };
 type CourseFinding = { code: string; file: string; message: string; warning: boolean };
 
 // The lesson pages of short/ by file name: regular files named NNNN-slug.html.
@@ -58,13 +61,42 @@ function needs(workspace: string): string {
   return [...(environment === undefined ? [] : [environment]), ...tools].join(', ');
 }
 
-// The one rule for what the course page links: the `current` pages, whose present bytes are published, and `publishing`, the
-// page whose row teach publish writes next.
-function publications(workspace: string, vaultPath: VaultPath, publishing: string | undefined, ledger: ReadLedger): BuiltPage[] {
+// The additional checks for quoting a definition or copying a lesson into an export.
+export function courseRefusal(subject: ShortSubject, vaultPath: string, content: Buffer, options?: { ledger?: ReadLedger }): string | null {
+  const retired = overShortMax(content) ? [] : retiredShortLinks(content.toString('utf8'));
+  return retired.length ? retired.map(({ code, message }) => `${code}: ${screenText(message, WORKSPACE_TEXT_MAX)}`).join('; ') : shortRefusal(subject, vaultPath, content, options);
+}
+
+// Links follow publication. Terms come from the same bytes used to check publication and course eligibility.
+function publications(workspace: string, vaultPath: VaultPath, publishing: Publishing | undefined, ledger: ReadLedger): BuiltPage[] {
   return builtPages(workspace).map((page: string) => {
     const subject = shortSubject(join(workspace, SHORT_DIR, page));
-    return { page, state: !subject ? 'never' : subject.file === publishing ? 'current' : publication(subject, vaultPath, readFileSync(subject.abs), { ledger }) };
+    if (!subject) return { page, state: 'never', terms: [] };
+    if (subject.file === publishing?.file) return { page, state: 'current', terms: shortTerms(publishing.content.toString('utf8')) };
+    const content = readFileSync(subject.abs);
+    const state = publication(subject, vaultPath, content, { ledger });
+    const quoted = state === 'current' && vaultPath && courseRefusal(subject, vaultPath, content, { ledger }) === null;
+    return { page, state, terms: quoted ? shortTerms(content.toString('utf8')) : [] };
   });
+}
+
+// Lessons are in file name order. The earliest definition of each term counts.
+function termsOf(pages: readonly BuiltPage[]): CourseTerm[] {
+  const byName = new Map<string, CourseTerm>();
+  for (const { page, terms } of pages) {
+    for (const term of terms) {
+      const name = term.term.toLowerCase();
+      if (!byName.has(name)) byName.set(name, { ...term, page });
+    }
+  }
+  return [...byName].sort(([left], [right]) => (left < right ? -1 : 1)).map(([, term]) => term);
+}
+
+function termsHtml(terms: readonly CourseTerm[]): string {
+  const textHtml = ({ text, code }: TextPart): string => (code ? `<code>${escapeHtml(text)}</code>` : escapeHtml(text));
+  const rows = terms.map(({ term, page, step, definition }) =>
+    `    <dt>${escapeHtml(term)}</dt><dd>${definition.map(textHtml).join('')} <a href="${escapeHtml(page)}#${step}">Lesson ${pageNumber(page)}, step ${step}</a></dd>\n`).join('');
+  return rows && `  <h2>Terms</h2>\n  <dl class="terms">\n${rows}  </dl>\n`;
 }
 
 function entry(line: PathLine, built: BuiltPage | undefined): string {
@@ -127,7 +159,7 @@ ${need ? `  <p>What you need: ${inline(need)}.</p>\n` : ''}${isDockerPlace(taskE
   <ol class="lessons">
 ${lines.map((line: PathLine) => `    ${entry(line, byNumber.get(line.n))}`).join('\n')}
   </ol>
-</main>
+${termsHtml(termsOf(pages))}</main>
 <script type="module" src="${SHORT_SCRIPT}"></script>
 </body>
 </html>
@@ -140,7 +172,7 @@ const messageOf = (caught: unknown): string => (caught instanceof Error ? caught
 
 // The workspace's course page against its files and the publish rows of its lessons. A generated page does not answer for a
 // lesson that was never published and that it does not link: its number may still be wrong while it is being built.
-export function courseState(workspace: string, vaultPath: VaultPath, publishing?: string, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): CourseState {
+export function courseState(workspace: string, vaultPath: VaultPath, publishing?: Publishing, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): CourseState {
   if (!hasShortCoursePage(workspace)) return { state: 'none', problem: null };
   const source = readFileSync(join(workspace, COURSE_FILE), 'utf8').replaceAll('\r\n', '\n');
   const tags = [...openingTags(source)];
@@ -154,7 +186,7 @@ export function courseState(workspace: string, vaultPath: VaultPath, publishing?
 }
 
 // Writes the course page, unless one written by hand stands there. Says what it did.
-export function writeCourse(workspace: string, vaultPath: VaultPath, publishing?: string, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): 'by hand' | 'unchanged' | 'wrote' {
+export function writeCourse(workspace: string, vaultPath: VaultPath, publishing?: Publishing, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): 'by hand' | 'unchanged' | 'wrote' {
   const folder = join(workspace, SHORT_DIR);
   const file = join(workspace, COURSE_FILE);
   assertInsideWorkspaceFolder(workspace, folder, file, { regular: true });

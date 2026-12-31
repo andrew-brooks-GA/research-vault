@@ -68,3 +68,5 @@ td:first-child { font-weight:600; padding-right:1rem; }
 .lessons .state { margin-left:auto; font-size:.8rem; color:var(--dim); white-space:nowrap; }
 .lessons li.done .state { color:var(--accent); font-weight:600; }
 .lessons small { display:block; color:var(--dim); }
+.terms dt { font-weight:700; margin-top:.8rem; }
+.terms dd { margin:0; }

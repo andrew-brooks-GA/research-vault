@@ -10,9 +10,9 @@ import { attrOf, openingTags } from './lesson-format.ts';
 import { findSecrets, secretSafe } from './secrets.ts';
 import { ledgerReader } from './gate-ledger.ts';
 import type { ReadLedger } from './gate-ledger.ts';
-import { publication, shortRefusal, shortSubject } from './short-checks.ts';
-import { courseState } from './short-course.ts';
-import { hasShortCoursePage, overShortMax, retiredShortLinks, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT } from './short-lesson.ts';
+import { publication, shortSubject } from './short-checks.ts';
+import { courseRefusal, courseState } from './short-course.ts';
+import { hasShortCoursePage, overShortMax, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT } from './short-lesson.ts';
 import { screenName, screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { EXIT_FAIL } from './exit-codes.ts';
 import { citationIndex } from './citations.ts';
@@ -147,10 +147,8 @@ function readShortInputs(ws: string, vaultPath: string, paths: readonly string[]
     if (!isCourse && subject?.file !== path) { notGated.push(path); continue; }
     let content: Buffer;
     try { content = readFileSync(file); } catch { refuse(path); continue; }
-    const retired = subject && !overShortMax(content) ? retiredShortLinks(content.toString('utf8')) : [];
     // Beside a generated course page the copy holds the lessons that page links.
-    const refusal = retired.length ? retired.map(({ code, message }) => `${code}: ${screenText(message, WORKSPACE_TEXT_MAX)}`).join('; ')
-      : subject ? shortRefusal(subject, vaultPath, content, { ledger })
+    const refusal = subject ? courseRefusal(subject, vaultPath, content, { ledger })
       ?? (generated && publication(subject, vaultPath, content, { ledger }) !== 'current' ? 'its present content is not published (teach publish)' : null)
       : null;
     pages.push({ path, html: shortPageContent(content, refusal, skipUngated), refusal });

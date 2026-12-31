@@ -151,7 +151,8 @@ function checkShort(subject: ShortSubject, vaultPath: VaultRoot, now: Date) {
   const secrets = all.filter(({ code, file }: Finding) => code === 'LESSON_SECRET' && ([MISSION_FILE, 'PATH.md', REDACTED].includes(file) || file.startsWith(`${SHORT_DIR}/`)));
   const learnerReady = lstatSync(join(subject.workspace, MISSION_FILE), { throwIfNoEntry: false })?.isFile() === true
     && !all.some(({ code }) => code === 'WARN_SHORT_LEARNER');
-  return { vaultPath, content, ledger, state, warnings, secrets, ledgerWarning, checks: shortChecks(state, findings.length, learnerReady) };
+  const courseStale = all.some(({ code }) => code === 'SHORT_COURSE_STALE');
+  return { vaultPath, content, ledger, state, courseStale, warnings, secrets, ledgerWarning, checks: shortChecks(state, findings.length, learnerReady) };
 }
 
 // `teach status <short page>`: one line a check, `ok` or `open`, then teach lint's warnings on the page, the course page
@@ -196,9 +197,10 @@ function shortStatus(subject: ShortSubject, args: Args, now: Date): number {
     out(`${subject.file}\nopen learner: cannot read the mission ledger\nnext: teach learner <workspace>`);
     return EXIT_ERROR;
   }
-  const { state, warnings, checks } = result;
+  const { state, courseStale, warnings, checks } = result;
   const open = checks.find(({ holds }) => !holds);
-  const next = open?.next ?? (state.published ? 'none; the page is published, so give the person its address' : `teach publish <workspace> ${subject.file}`);
+  const next = open?.next ?? (!state.published ? `teach publish <workspace> ${subject.file}`
+    : courseStale ? 'teach course <workspace>' : 'none; the page is published, so give the person its address');
   out([subject.file, ...checks.map(({ name, holds, says }) => `${holds ? 'ok' : 'open'} ${name}: ${says}`), ...warnings.map(warningLine), `next: ${next}`].join('\n'));
   return open ? EXIT_FAIL : EXIT_OK;
 }
@@ -251,12 +253,12 @@ function publishShort(ws: string, page: string, args: Args, now: Date): string {
   if (!subject || subject.file !== page) throw new Error(`no short lesson page ${displayPath(page)}`);
   const result = checkShort(subject, shortVault(subject, args), now);
   if (!result.state) throw new Error(result.ledgerWarning.message);
-  const { vaultPath, ledger, state, checks } = result;
+  const { vaultPath, content, ledger, state, checks } = result;
   const open = checks.find(({ holds }) => !holds);
   if (open) throw new Error(`${open.name}: ${open.says} (next: ${open.next})`);
   // First, so that a course page that cannot be written leaves no publish row. When the row then cannot be written, the
   // page links a lesson whose checks held, teach lint calls it stale, and publishing again ends that.
-  const course = writeCourse(ws, vaultPath, subject.file, { ledger });
+  const course = writeCourse(ws, vaultPath, { file: subject.file, content }, { ledger });
   recordShort(subject, vaultPath, { event: 'publish', sha256: state.sha256 }, now, ledger);
   return `published ${subject.file}\n${course === 'by hand' ? `${COURSE_BY_HAND}; add the lesson to it, or move it out of ${SHORT_DIR}/ and run teach course` : `${course} ${COURSE_FILE}`}`;
 }

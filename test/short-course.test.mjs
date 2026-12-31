@@ -1,4 +1,4 @@
-import { claimsFixture } from './helpers.mjs';
+import { claimsFixture, reopenClaimsFixture } from './helpers.mjs';
 // The generated course page of a short course (bin/lib/short-course.ts): what teach course and teach publish write, what
 // they leave alone, and what teach lint and teach export say of a page that is not what the command writes.
 import { test } from 'node:test';
@@ -46,6 +46,13 @@ const PATH_MD = `# Path: Go
 `;
 const INSTALL = `  <p>To install Docker, follow <a href="https://docs.docker.com/get-docker/">Docker's own instructions</a>.</p>\n`;
 const PASTE = `  <p>To run a lesson's commands, open your computer's terminal app. For each command block, copy the whole block, paste it into that window and press Enter. The first time you run a lesson's <code>docker run</code> line, Docker may download files and print lines that the lesson does not show. Paste the next block only when this has ended without an error.</p>\n`;
+const TERMS = `  <h2>Terms</h2>
+  <dl class="terms">
+    <dt>cluster</dt><dd>A cluster is a pool of machines, and Kubernetes is the software in charge of it. The team tells it what should be running. Kubernetes decides which machine runs each box, and replaces any that stop. <a href="0001-run-a-program.html#4">Lesson 1, step 4</a></dd>
+    <dt>container</dt><dd>A container is one piece of a product, packed with everything it needs to run. <a href="0001-run-a-program.html#2">Lesson 1, step 2</a></dd>
+    <dt>node</dt><dd>A node is one computer, usually rented from a cloud provider. One node runs several containers at once. <a href="0001-run-a-program.html#3">Lesson 1, step 3</a></dd>
+  </dl>
+`;
 const WHOLE = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -116,6 +123,11 @@ function workspace(t, { mission = MISSION, path = PATH_MD, page = PAGE, course, 
 const cli = (...words) => spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', ...words], { encoding: 'utf8', env: testEnv(), timeout: 15000 });
 const CLI = { timeout: 60000 };
 const write = (ws) => writeCourse(ws, join(ws, 'research'));
+const publishRow = (ws, file) => {
+  const subject = shortSubject(join(ws, file));
+  const sha256 = createHash('sha256').update(readFileSync(subject.abs)).digest('hex');
+  recordShort(subject, join(ws, 'research'), { event: 'publish', sha256 }, new Date('2026-12-21T13:00:00Z'));
+};
 const codes = (ws) => courseFindings(ws, join(ws, 'research')).map(({ code, warning }) => ({ code, warning }));
 const edit = (file, from, to) => {
   const text = readFileSync(file, 'utf8');
@@ -124,10 +136,47 @@ const edit = (file, from, to) => {
 };
 
 test('CLI teach course writes the page from the mission, the path and the published lessons', CLI, (t) => {
-  const { ws, course } = workspace(t);
+  const { ws, course, checked } = workspace(t);
+  checked(FIRST);
   const { status, stdout } = cli('course', ws);
   assert.deepEqual([status, stdout], [0, 'wrote short/index.html\n']);
-  assert.equal(course(), WHOLE);
+  assert.equal(course(), WHOLE.replace('</main>', TERMS + '</main>'));
+});
+
+const definitionPage = (term, words) => `<section data-step="idea"><h1>An idea</h1><p>A <dfn>${term}</dfn> ${words}.</p></section>`;
+
+test('CLI teach course drops a reopened lesson’s term and keeps a current lesson’s term', CLI, (t) => {
+  const { ws, course, checked } = workspace(t, { page: definitionPage('pod', 'holds one or more containers') });
+  writeFileSync(join(ws, SECOND), definitionPage('module', 'groups source files'));
+  publishRow(ws, SECOND);
+  checked(FIRST);
+  checked(SECOND);
+  assert.equal(cli('course', ws).status, 0);
+  assert.match(course(), /<dt>pod<\/dt>/);
+  reopenClaimsFixture(teachGate, ws, join(ws, FIRST), 'sec:an-idea');
+  assert.equal(cli('course', ws).status, 0);
+  assert.doesNotMatch(course(), /<dt>pod<\/dt>/);
+  assert.match(course(), /<li><a href="0001-run-a-program\.html">/);
+  assert.match(course(), /<dt>module<\/dt><dd>A module groups source files\. <a href="0002-start-a-module\.html#1">Lesson 2, step 1<\/a><\/dd>/);
+});
+
+test('the first lesson’s definition wins when two publish the same term', (t) => {
+  const { ws, course, checked } = workspace(t, { page: definitionPage('Module', 'groups source files') });
+  writeFileSync(join(ws, SECOND), definitionPage('module', 'is the unit of distribution'));
+  publishRow(ws, SECOND);
+  checked(SECOND);
+  checked(FIRST);
+  write(ws);
+  assert.match(course(), /<dt>Module<\/dt><dd>A Module groups source files\. <a href="0001-run-a-program\.html#1">Lesson 1, step 1<\/a><\/dd>/);
+  assert.doesNotMatch(course(), /unit of distribution/);
+});
+
+test('writeCourse quotes the bytes checked for publication after a later disk edit', (t) => {
+  const { ws, course } = workspace(t, { published: false, page: definitionPage('module', 'is the unit of distribution') });
+  const content = Buffer.from(definitionPage('module', 'groups source files'));
+  assert.equal(writeCourse(ws, join(ws, 'research'), { file: FIRST, content }), 'wrote');
+  assert.match(course(), /<dt>module<\/dt><dd>A module groups source files\. <a href="0001-run-a-program\.html#1">Lesson 1, step 1<\/a><\/dd>/);
+  assert.doesNotMatch(course(), /unit of distribution/);
 });
 
 test('a course page before the first lesson lists every line as not built', (t) => {
@@ -428,8 +477,8 @@ test('CLI teach publish records nothing when the course page cannot be written',
 
 test('CLI teach export writes nothing while the generated course page is stale', CLI, (t) => {
   const { root, ws, checked } = workspace(t);
-  write(ws);
   checked(FIRST);
+  write(ws);
   edit(join(ws, 'MISSION.md'), 'Refuse bad input', 'Refuse a bad option');
   const { status, stdout } = cli('export', ws, '--out', join(root, 'out'));
   assert.equal(status, 1);
@@ -437,13 +486,36 @@ test('CLI teach export writes nothing while the generated course page is stale',
   assert.equal(existsSync(join(root, 'out')), false);
 });
 
+test('CLI teach export writes nothing when a reopened lesson makes the course page stale', CLI, (t) => {
+  const { root, ws, checked } = workspace(t);
+  checked(FIRST);
+  write(ws);
+  reopenClaimsFixture(teachGate, ws, join(ws, FIRST), 'rest');
+  const out = join(root, 'out');
+  const { status, stdout } = cli('export', ws, '--out', out, '--skip-ungated');
+  assert.equal(existsSync(out), false);
+  assert.equal(status, 1);
+  assert.match(stdout, /^course short\/index\.html: not what teach course writes now; run teach lint$/m);
+});
+
+test('CLI teach status names teach course for a checked published lesson with a stale course page', CLI, (t) => {
+  const { ws, index, checked, confirm } = workspace(t);
+  confirm();
+  checked(FIRST);
+  write(ws);
+  edit(index, '<span class="state"></span>', '<span class="state">5 min</span>');
+  const { status, stdout, stderr } = cli('status', join(ws, FIRST));
+  assert.equal(status, 0, stderr + stdout);
+  assert.equal(stdout.split('\n').at(-2), 'next: teach course <workspace>');
+});
+
 // Lesson 1 published and on the course page, lesson 2 built with its checks held and no publish row.
 function secondUnpublished(t) {
   const made = workspace(t);
   writeFileSync(join(made.ws, SECOND), PAGE);
-  write(made.ws);
   made.checked(FIRST);
   made.checked(SECOND);
+  write(made.ws);
   return made;
 }
 
@@ -503,7 +575,7 @@ test('CLI teach publish does not link another built lesson that was never publis
   checked(FIRST);
   const { status, stderr } = cli('publish', ws, FIRST);
   assert.equal(status, 0, stderr);
-  assert.equal(course(), WHOLE);
+  assert.equal(course(), WHOLE.replace('</main>', TERMS + '</main>'));
 });
 
 test('teach lint reports a course page that links a lesson with no publish row', (t) => {
@@ -537,7 +609,7 @@ const NEEDS_MODES = { ...CLI, skip: process.platform === 'win32' || process.getu
 
 test('CLI a first publish whose row cannot be recorded leaves a course page that lint reports', NEEDS_MODES, (t) => {
   const { ws, course } = rowNotRecorded(t);
-  assert.equal(course(), WHOLE);
+  assert.equal(course(), WHOLE.replace('</main>', TERMS + '</main>'));
   assert.deepEqual(codes(ws), [{ code: 'SHORT_COURSE_STALE', warning: false }]);
 });
 
@@ -561,8 +633,10 @@ test('teach lint reports no course page for an unlinked lesson with no path line
 });
 
 test('CLI teach export --skip-ungated writes the copy beside an unlinked lesson with no path line that was never published', CLI, (t) => {
-  const { root, ws, checked } = lessonWithNoLine(t);
+  const { root, ws, checked } = workspace(t);
   checked(FIRST);
+  write(ws);
+  writeFileSync(join(ws, NO_LINE), PAGE);
   const { status, stdout, stderr } = cli('export', ws, '--out', join(root, 'out'), '--skip-ungated');
   assert.equal(status, 0, stdout + stderr);
   assert.deepEqual(readdirSync(join(root, 'out', 'short')).sort(), ['0001-run-a-program.html', 'index.html']);
