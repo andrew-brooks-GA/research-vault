@@ -10,6 +10,8 @@ import type { GateSnapshot } from './gate-decision.ts';
 import { createGateEvidence, pinPrints, vaultReplayView } from './gate-evidence.ts';
 import type { EvidenceUnit, UnitEvidence } from './gate-evidence.ts';
 import { createGateFiles } from './gate-files.ts';
+import { evidenceFilePaths, readEvidenceFiles, withEvidenceFiles } from './evidence-files.ts';
+import { loadSchema } from './schema.ts';
 import type { GateFileSetup, GateOptions, GateStatus } from './gate-files.ts';
 import { contentHash, cutDraft, draftStateFor, hashUnits, withReviewHash } from './gate-format.ts';
 import { PASS } from './gate-contract.ts';
@@ -47,9 +49,13 @@ export function createGate(setup: GateSetup) {
     return relativeFile(repoRoot, resolve(repoRoot, filePath));
   }
 
-  function draftCut(content: string | Buffer, page: string | null, language: CodeLanguage | null = null): GateCut {
+  function draftCut(content: string | Buffer, page: string | null, language: CodeLanguage | null = null, vaultPath?: string): GateCut {
     const text = typeof content === 'string' ? content : content.toString('utf8');
-    return cutDraft(setup.providers, { text, page, language });
+    const cut = cutDraft(setup.providers, { text, page, language });
+    if (!page || language) return cut;
+    const named = readEvidenceFiles(text, page, vaultPath, loadSchema(PLUGIN_ROOT),
+      (root, file, config) => gatedDraftRule(root, vaultPath ?? page, config)(file));
+    return named ? withEvidenceFiles(cut, text, named) : cut;
   }
 
   function unitHashes(content: string | Buffer, lang: CodeLanguage | null = null, page: string | null = null): UnitHashes {
@@ -89,7 +95,7 @@ export function createGate(setup: GateSetup) {
     if (opts?.vaultPath && compareContainment(opts.vaultPath, page, undefined, null)) assertInsideVault(opts.vaultPath, page);
     const content = opts?.content ?? readFileSync(page);
     const code = opts?.code === undefined ? workingCodeContext(repoRoot, page, opts) : opts.code;
-    const cut = draftCut(content, page, code?.lang);
+    const cut = draftCut(content, page, code?.lang, opts?.vaultPath);
     const charge = replayBudget(opts?.chargeReplay);
     const vaultView = opts?.vaultPath === undefined ? undefined : vaultReplayView(opts.vaultPath, opts.vaultViews);
     const evidence = readUnitEvidence(content.toString('utf8'), cut, opts?.vaultPath, opts?.now ?? new Date(), code, vaultView, charge);
@@ -169,9 +175,14 @@ export function createGate(setup: GateSetup) {
     return draftStateFor(content, draftCut(content, page, codeLang(repoRoot, filePath)?.lang));
   }
 
+  function fileCauses(problems: readonly string[], approvedText: boolean) {
+    const causes = problems.length ? problems : approvedText ? ['a repository file that the draft names may have changed since its approval'] : [];
+    return causes.length ? { evidenceFiles: causes } : {};
+  }
+
   // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { snapshot: { file, sha256, damaged }, decision, replayLimited, sharedReplayLimited, superseded } = draftDecision(repoRoot, filePath, opts);
+    const { snapshot: { file, sha256, damaged, rows }, cut: { evidenceFiles }, decision, replayLimited, sharedReplayLimited, superseded } = draftDecision(repoRoot, filePath, opts);
     const { approval, verdict, freshness, verification } = decision;
     const { ts, pending, reviewerChanged, ended } = approval;
     return {
@@ -179,6 +190,7 @@ export function createGate(setup: GateSetup) {
       ...(!verdict && damaged !== undefined && { damaged }), ...(replayLimited && { replayLimited }),
       ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
       ...(!verdict && superseded.length && { superseded }),
+      ...(!verdict && evidenceFiles && fileCauses(evidenceFiles.problems, rows.some(row => row.sha256 === sha256 && passing(row.verdict)))),
       ...(sharedReplayLimited && { sharedReplayLimited: true }),
       ...(approval.verdict !== verdict && { content: approval.verdict }),
       ...(freshness.length && { unfresh: freshness }), ...(verification.length && { unverified: verification }),
@@ -204,7 +216,7 @@ export function createGate(setup: GateSetup) {
 
   function unitEvidence(file: string, vaultPath: string, now: Date) {
     const text = readFileSync(file, 'utf8');
-    return readUnitEvidence(text, draftCut(text, file), vaultPath, now);
+    return readUnitEvidence(text, draftCut(text, file, null, vaultPath), vaultPath, now);
   }
 
   const { evidenceFor, missingEvidence, unitEvidence: readUnitEvidence } = createGateEvidence({
@@ -222,8 +234,8 @@ export function createGate(setup: GateSetup) {
       }
     },
   });
-  const { codeLang, findWorkspaces, gatedFiles, gatedSelections, stagedGates, workingCodeContext } = createGateFiles({
-    pluginRoot: PLUGIN_ROOT, files, pageDeps: (text, page) => setup.dependencies.pageDeps(text, page), ledgerKey, gateStatus, missingEvidence,
+  const { codeLang, findWorkspaces, gatedDraftRule, gatedFiles, gatedSelections, stagedGates, workingCodeContext } = createGateFiles({
+    pluginRoot: PLUGIN_ROOT, files, pageDeps: (text, page) => setup.dependencies.pageDeps(text, page), evidenceFilePaths, ledgerKey, gateStatus, missingEvidence,
   });
   function recordContext(repoRoot: string, filePath: string) {
     const language = codeLang(repoRoot, filePath);

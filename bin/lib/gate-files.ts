@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, extname, isAbsolute, matchesGlob, relative, resolve, sep } from 'node:path';
 import { codeFiles, codePathsRoot, extractCodeLinks, findWorkingCodeFile, langFor, readVersions, requireContainedCodeVault } from './codelinks.ts';
 import { isInside } from './containment.ts';
+import { isMarkdownDraft } from './evidence-files.ts';
 import { expandFiles, insideFileFilter, SKIP_DIRS } from './files.ts';
 import { linkedWorktreeTop, runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
@@ -28,7 +29,7 @@ type GateConfig = {
 export type GateStatus = {
   file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
   pending: string[]; damaged?: number; replayLimited?: boolean; sharedReplayLimited?: true;
-  superseded?: SupersededBasis[];
+  superseded?: SupersededBasis[]; evidenceFiles?: readonly string[];
   content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
 };
 type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };
@@ -59,10 +60,11 @@ export type GateFileSetup = {
   };
 };
 
-export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateStatus, missingEvidence }: {
+export function createGateFiles({ pluginRoot, files, pageDeps, evidenceFilePaths, ledgerKey, gateStatus, missingEvidence }: {
   pluginRoot: string;
   files: GateFileSetup;
   pageDeps: (text: string, page: string) => string[];
+  evidenceFilePaths: (text: string, page: string) => string[];
   ledgerKey: (repoRoot: string, filePath: string) => string;
   gateStatus: (repoRoot: string, filePath: string, opts: GateOptions) => GateStatus;
   missingEvidence: (repoRoot: string, filePath: string, vaultPath: string, units: readonly string[], cache: ManifestCache, content: Buffer | undefined, now: Date, views?: VaultViews) => number;
@@ -186,11 +188,12 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
       versionTexts.set(filePath, text);
       return text;
     }
-    const deps = new Map<string, string[]>();
+    const deps = new Map<string, { page: string[]; evidence: string[] }>();
     const depsOf = (pagePath: string) => {
       const cached = deps.get(pagePath);
       if (cached !== undefined) return cached;
-      const files = pageDeps(read(pagePath)?.toString('utf8') ?? '', pagePath);
+      const text = read(pagePath)?.toString('utf8') ?? '';
+      const files = { page: pageDeps(text, pagePath), evidence: isMarkdownDraft(pagePath) && !gatedCode(pagePath) ? evidenceFilePaths(text, pagePath) : [] };
       deps.set(pagePath, files);
       return files;
     };
@@ -237,17 +240,26 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
       bindings.set(root, binding);
       return binding;
     };
+    const gatedCode = (pagePath: string) => {
+      try {
+        const { globRoot, config } = bindingOf(pagePath);
+        return matchesCodePath(globRoot, pagePath, config);
+      } catch { return false; }
+    };
     const gates = (filePath: string, content: () => Buffer) => bindingOf(filePath).gates(filePath, content);
     const own = [...staged].filter((stagedFile: string) => (dirty.has(stagedFile) || !existsSync(stagedFile) || statSync(stagedFile).isFile()) && gates(stagedFile, () => blob(stagedFile)));
-    // Only an HTML page references an image, a script or a requirements file. The pages are those git tracks, since nothing
-    // of an untracked one is committed; one that differs or is gone is read from the index, and one a sparse checkout
-    // leaves out is passed over. The globs are matched before the page is read. In this scan, an unusable binding stops
-    // the command only when a page under it references something staged, so it stops no unrelated commit.
+    // Read tracked drafts from the index when their working copy differs. Only an HTML page can depend on a
+    // script or image, and only a Markdown draft can name repository evidence. Deleted evidence still selects its draft.
     const tracked = indexEntries.map(entry => entry.path);
     const isGated = (pagePath: string) => gates(pagePath, () => read(pagePath) ?? Buffer.alloc(0));
     const mayBeGated = (pagePath: string) => { try { return isGated(pagePath); } catch { return true; } };
-    const others = tracked.filter((pagePath: string) => extname(pagePath) === '.html' && !staged.has(pagePath) && (dirty.has(pagePath) || existsSync(pagePath) && statSync(pagePath).isFile())
-      && mayBeGated(pagePath) && depsOf(pagePath).some((dependency: string) => staged.has(dependency)) && isGated(pagePath));
+    const hasStagedDependency = (pagePath: string) => {
+      const { page, evidence } = depsOf(pagePath);
+      return page.some(file => staged.has(file)) || evidence.some(file => affected.has(file));
+    };
+    const others = tracked.filter(pagePath => (extname(pagePath) === '.html' || isMarkdownDraft(pagePath))
+      && !staged.has(pagePath) && (dirty.has(pagePath) || existsSync(pagePath) && statSync(pagePath).isFile())
+      && mayBeGated(pagePath) && hasStagedDependency(pagePath) && isGated(pagePath));
     const affectedCode = (file: string) => {
       let binding;
       // A tracked file alone does not make its binding relevant to the staged changes.
@@ -264,10 +276,10 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
         if (!pages.has(file) && affectedCode(file)) pages.add(file);
       }
     }
-    const all = [...new Set([...pages].flatMap(depsOf))];
-    const inside = all.filter((dependency: string) => !/^\.\.(\/|$)/.test(relativeFile(top, dependency)));
-    // A file outside the repository cannot be staged: it differs when it exists.
-    const differ = new Set(all.filter((dependency: string) => !inside.includes(dependency) && existsSync(dependency)));
+    const all = [...new Set([...pages].flatMap(page => depsOf(page).page))];
+    const inside = all.filter(dependency => !/^\.\.(\/|$)/.test(relativeFile(top, dependency)));
+    // A script or image outside the index differs when it exists. An untracked evidence file is allowed.
+    const differ = new Set(all.filter(dependency => !inside.includes(dependency) && existsSync(dependency)));
     if (inside.length) {
       for (const dirtyDependency of paths(git(['diff', '--name-only', '-z', '--', ...inside]))) differ.add(dirtyDependency);
       for (const untrackedDependency of paths(git(['ls-files', '--others', '--full-name', '-z', '--', ...inside]))) differ.add(untrackedDependency);
@@ -278,10 +290,13 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
       const { root, cache, getVault, codeContext } = bindingOf(pagePath);
       const vault = getVault();
       const code = codeContext(pagePath);
-      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger, now, vaultViews });
+      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, evidenceFiles, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger, now, vaultViews });
       const missing = verdict || code || status.replayLimited ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now, vaultViews);
-      const differs = depsOf(pagePath).filter((dependency: string) => differ.has(dependency)).map((dependency: string) => ledgerKey(repoRoot, dependency));
-      return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict, ...(missing && { missing }), ...(differs.length && { differs }) };
+      const { page, evidence } = depsOf(pagePath);
+      const evidenceDiffers = evidence.filter(file => dirty.has(file) || (affected.has(file) && !indexPaths.has(file) && existsSync(file)));
+      const differs = [...new Set([...page.filter(file => differ.has(file)), ...evidenceDiffers])].map(file => ledgerKey(repoRoot, file));
+      return { ...status, file: relativeFile(repoRoot, pagePath), verdict: differs.length ? null : verdict,
+        ...(!evidenceDiffers.length && evidenceFiles && { evidenceFiles }), ...(missing && { missing }), ...(differs.length && { differs }) };
     });
   }
 

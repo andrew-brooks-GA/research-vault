@@ -7,7 +7,7 @@ import type { EvidenceFile, GateCut } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
 import { LEDGER_FILENAME } from './gate-ledger.ts';
 import { readReplyFile } from './gate-reply.ts';
-import { isRelativeInside, loadProjectConfig } from './projectconfig.ts';
+import { findProjectConfigPath, isRelativeInside, loadProjectConfig } from './projectconfig.ts';
 import { isPlainName, screenName } from './screen.ts';
 import { errorCode } from './unknowns.ts';
 
@@ -50,13 +50,17 @@ function pathProblem(root: string, path: string, page: string, vaultPath: string
   return placeProblem(realRoot, realFile, isDraft);
 }
 
+export function isMarkdownDraft(page: string): boolean {
+  return ['.md', '.markdown'].includes(extname(page).toLowerCase());
+}
+
 export function readEvidenceFiles(text: string, page: string, vaultPath: string | undefined, schema: Schema, isGatedDraft: IsGatedDraft): NamedFiles | undefined {
   const declarations = evidenceFileDeclarations(text);
   if (!declarations.length) return undefined;
   const files: EvidenceFile[] = [];
   const problems: string[] = [];
   const binding = loadProjectConfig(dirname(page), { schema });
-  if (!['.md', '.markdown'].includes(extname(page).toLowerCase()) || !binding || (vaultPath && mayBeInside(vaultPath, page))) {
+  if (!isMarkdownDraft(page) || !binding || (vaultPath && mayBeInside(vaultPath, page))) {
     return { files, problems: ['evidence-file: only a Markdown draft of a bound repository, outside the vault, can name a repository file'] };
   }
   const root = dirname(binding.path);
@@ -79,4 +83,34 @@ export function readEvidenceFiles(text: string, page: string, vaultPath: string 
     problems.push(`evidence-file: ${screenName(path)}: ${problem}`);
   }
   return { files, problems };
+}
+
+// Where the files lie that a draft names, for the staged check. Nothing is read or refused here.
+export function evidenceFilePaths(text: string, page: string): string[] {
+  const declarations = evidenceFileDeclarations(text);
+  const binding = declarations.length ? findProjectConfigPath(dirname(page)) : null;
+  if (!binding) return [];
+  return declarations.flatMap(item => {
+    if ('invalid' in item || !isRelativeInside(item.path)) return [];
+    const file = resolve(dirname(binding), item.path);
+    return [realLocation(file) ?? file];
+  });
+}
+
+// An unknown --extra id would put its text, perhaps a path, into the ledger.
+export function evidenceFileProblems({ cut, evidence }: { cut: GateCut; evidence: { fingerprint: (id: string) => string | null } }, extra: readonly string[] = []): string[] {
+  if (!cut.evidenceFiles) return [];
+  return [...cut.evidenceFiles.problems, ...extra.filter(id => evidence.fingerprint(id) === null)
+    .map(id => `--extra ${screenName(id)}: no entry of the vault has this id; name a repository file on an evidence-file line of the draft`)];
+}
+
+// A reviewer may rest a claim of any unit on any listed entry, so every unit's hash covers every file.
+export function withEvidenceFiles(cut: GateCut, text: string, evidenceFiles: NamedFiles): GateCut {
+  const { files, problems } = evidenceFiles;
+  const digest = contentHash(JSON.stringify([files.map(({ type, path, sha256 }) => [type, path, sha256]), problems]));
+  const units = cut.units.map(unit => ({ ...unit, hashInput: JSON.stringify(['evidence-files-1', digest, contentHash(unit.hashInput)]) }));
+  if (cut.ranges.length) return { ...cut, units, evidenceFiles };
+  // A draft without a heading is one section, so that it can be reviewed in parts.
+  return { units: units.map(unit => ({ ...unit, earlier: { hashInput: text, section: unit.id, enclosing: [], tables: 0 } })),
+    ranges: units.map(({ id }) => ({ unit: id, start: 1, end: text.split(/\r?\n/).length })), markdown: true, evidenceFiles };
 }

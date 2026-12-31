@@ -1,5 +1,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { ID_RE } from './citations.ts';
+import { evidenceFileProblems } from './evidence-files.ts';
 import { evidenceSize } from './evidence-size.ts';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT, UNRECORDED_PART_REPLIES } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
@@ -21,6 +23,7 @@ import { errorCode, isRecord, parseJson } from './unknowns.ts';
 const FINDING_ID = new RegExp(`\\b${FINDING_ID_SOURCE}\\b`, 'g');
 const HASH_DISPLAY_DIGITS = 12;
 export const REVIEW_DETAIL = /^[a-zA-Z0-9._-]{1,64}\/[a-zA-Z0-9._-]{1,64}$/;
+const WITHHELD = 'words not kept, see the reply';
 export const OPEN_COMPARISON = 'open-comparison';
 
 type Gate = Parameters<typeof prepareRound>[0] & {
@@ -231,6 +234,16 @@ function findingsOf(reply: ValidatedReply, round: PlannedRound, compare: boolean
   ];
 }
 
+// A reviewer can quote a repository file. Keep the places and entries that a finding names, for the next comparison.
+function withoutWords<Finding extends { claim: string }>(item: Finding, { review }: Prepared, { reply }: PlannedRound) {
+  const lastLine = reply.markdown ? reply.lineCount : 0;
+  const lines = [...item.claim.matchAll(/\blines? (\d+)(?:(?:,| and|-) ?(\d+))?/gi)].flatMap(([, first, second]) => [first, second])
+    .filter(line => line !== undefined && Number(line) >= 1 && Number(line) <= lastLine);
+  const ids = (item.claim.match(new RegExp(`${ID_RE.source}|repository-file-\\d+`, 'g')) ?? []).filter(id => review.cut.evidenceFiles?.files.some(file => file.id === id) || review.evidence.text(id) !== undefined);
+  const places = [...new Set(lines.map(line => `line ${line}`)), ...new Set(ids)];
+  return { ...item, claim: WITHHELD + (places.length ? `; it names ${places.join(', ')}` : ''), fix: '' };
+}
+
 function quotesOf(prepared: Prepared, round: PlannedRound, reply: ValidatedReply) {
   const texts = new Map(round.evidence.entries.map(({ id }): [string, { text: string } | { image: true }] =>
     [id, { text: prepared.review.evidence.text(id) ?? '' }]));
@@ -278,6 +291,7 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   const coverage = decision === PASS ? passingCoverage(prepared, round, covers, false) : {};
   if (coverage.problem) return refusal(prepared, coverage.problem);
   const findings = findingsOf(answer, round, header.parts !== undefined);
+  const storedFindings = prepared.review.cut.evidenceFiles ? findings.map(item => withoutWords(item, prepared, round)) : findings;
   const quotes = quotesOf(prepared, round, answer);
   const answers = new Map(answer.units.map(item => [item.unit, item]));
   const listed = new Set(round.evidence.entries.map(({ id }) => id));
@@ -309,7 +323,7 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     ...(decision !== 'provisional' && { verdict: decision }),
     ...(decision === PASS && { covers }), ...coverage,
     reviewer: round.reviewer, units: prepared.review.state.units,
-    asked: round.asked, judged, findings, kept, scripts, extra: round.extra, mode: round.mode,
+    asked: round.asked, judged, findings: storedFindings, kept, scripts, extra: round.extra, mode: round.mode,
     reviewedBy: { requested: reviewDetail(request.requested), observed: reviewDetail(request.observed), ...(host && mechanism && { host, mechanism }) },
     quotes: quotes.counts,
   };
@@ -457,6 +471,11 @@ export function createGateRecorder(gate: Gate) {
       const prepared = prepareRound(gate, root, file, vaultPath, now, { ledger: () => ledger, code: context.code() });
       if (prepared.review.replayLimited) {
         result = refusal(prepared, REPLAY_LIMIT_REASON);
+        return null;
+      }
+      const problems = evidenceFileProblems(prepared.review, request.extra);
+      if (problems.length) {
+        result = refusal(prepared, problems.join('; '));
         return null;
       }
       const attempt = 1 + roundAttempts(prepared.rows);

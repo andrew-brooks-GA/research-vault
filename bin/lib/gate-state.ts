@@ -430,7 +430,8 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
         !input.reviewerHashes.includes(row.reviewer)) reviewerChanged = true;
     const ended = installed ? endedUnits(row, id => input.excerptPrints.get(id)) : new Map<string, string[]>();
     if (row.format !== ROW_FORMAT) {
-      if (!pass || (row.format !== undefined && row.format !== 1)) continue;
+      // An old approval cannot show which repository files it saw.
+      if (!pass || input.cut.evidenceFiles || (row.format !== undefined && row.format !== 1)) continue;
       let related: ReturnType<typeof matchesByHashAndName> | undefined;
       if (previous !== hashes) {
         charge(previous.size + hashes.size);

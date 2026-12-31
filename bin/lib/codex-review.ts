@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { PACKAGE_ROOT, shellQuote } from './host-install.ts';
-import { evidenceFileDeclarations } from './citations.ts';
+import { evidenceFileProblems } from './evidence-files.ts';
 import { codexInstructions } from './codex-policy.ts';
 import { resolveVault } from './resolve.ts';
 import { FAIL_AS_SENT, PASS } from './gate-contract.ts';
@@ -102,10 +102,12 @@ export function reviewRequest(gate: Gate, { draft, vault, extra = [], model = 'g
   const root = ledgerRoot(file, vaultPath);
   if (!root) throw new Error('review draft must be in a bound project or vault');
   const code = gate.workingCodeContext(root, file);
-  if (!code && evidenceFileDeclarations(bytes.toString('utf8')).length) {
+  const prepared = prepareRound(gate, root, file, vaultPath, now, { code, content: bytes });
+  const problems = evidenceFileProblems(prepared.review, extra);
+  if (problems.length) throw new Error(problems.join('; '));
+  if (prepared.review.cut.evidenceFiles) {
     throw new Error("this draft names files of its repository; add --parts '<new folder>'");
   }
-  const prepared = prepareRound(gate, root, file, vaultPath, now, { code, content: bytes });
   if (part !== undefined && !acceptsParts(file, prepared)) throw new Error('only a Markdown draft with headings is reviewed in parts');
   const rows = prepared.review.evidence.citationRows(loadSchema(PACKAGE_ROOT, { vaultPath }));
   if (rows.some(row => row.status !== 'ok')) {

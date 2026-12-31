@@ -3,7 +3,7 @@
 import { resolve, dirname, join, relative } from 'node:path';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { evidenceFileDeclarations } from '../lib/citations.ts';
+import { evidenceFileProblems } from '../lib/evidence-files.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
@@ -46,7 +46,7 @@ const ERROR_DISPLAY_MAX = 4096;
 // `none (reviewer changed)`: the file's passing rows were given by another version of the reviewer.
 // Issue 72 item 12: a file with no verdict names each cause the gate can see: another reviewer, cited ids this vault lacks,
 // or (gate staged) a file beside it whose staged and working copies differ.
-const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'superseded' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified' | 'damaged' | 'replayLimited'>) => {
+const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ended' | 'superseded' | 'evidenceFiles' | 'missing' | 'differs' | 'content' | 'unfresh' | 'unverified' | 'damaged' | 'replayLimited'>) => {
   if (gateState.verdict) return gateState.verdict;
   const why = [
     gateState.replayLimited && REPLAY_LIMIT_REASON,
@@ -55,6 +55,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
     gateState.reviewerChanged && 'reviewer changed',
     ...(gateState.ended ?? []).map(id => `the excerpt ${screenName(id)} it rests on changed or no longer stands`),
     ...(gateState.superseded ?? []).map(supersededCause),
+    ...(gateState.evidenceFiles ?? []).map(cause => screenText(cause, ERROR_DISPLAY_MAX)),
     gateState.missing && `${gateState.missing} cited id${gateState.missing === 1 ? '' : 's'} not in this vault`,
     ...(gateState.differs ?? []).map(path => `${screenName(path)}: staged and working copies differ`),
     ...(gateState.unfresh ?? []).map(pin => `${screenText(pin.reason, ERROR_DISPLAY_MAX)} in ${screenName(pin.unit)}`),
@@ -262,7 +263,9 @@ function evidencePolicy(
   const { cwd, absoluteFile, repoRoot, vaultPath, now } = context;
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
   if (prepared.review.replayLimited) return refusal(`gate: ${REPLAY_LIMIT_REASON}; run gate next for the draft`);
-  if (!prepared.code && evidenceFileDeclarations(prepared.review.content.toString('utf8')).length) {
+  const problems = evidenceFileProblems(prepared.review, extra);
+  if (problems.length) return refusal(problems.map(problem => `gate: ${problem}`).join('\n'));
+  if (prepared.review.cut.evidenceFiles) {
     return refusal("gate: this draft names files of its repository; add --parts '<new folder>'");
   }
   const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
@@ -306,6 +309,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   const citations = repair || decision.verdict ? [] : evidence.citationRows().filter(row => row.status !== 'ok').map(row =>
     renderCheckRow({ file: relative(cwd, absoluteFile), code: Boolean(code) }, row));
   if (!repair && !decision.verdict) {
+    citations.push(...evidenceFileProblems(prepared.review, extra).map(problem => screenText(problem, ERROR_DISPLAY_MAX)));
     for (const { entry, note } of evidence.indirectSuperseded(decision.units, extra)) {
       const reason = screenText(supersededReason(entry));
       citations.push(note === undefined ? `--extra names ${screenName(entry.id)}, ${reason}`
