@@ -165,10 +165,12 @@ test('lintVault reports only the folder mismatch for an unreadable type', t => {
   assert.deepEqual(warnings, []);
 });
 
-test('lintVault ignores an unreadable topic item when checking aliases', t => {
+test('lint reports TOPIC_SHAPE for a topic map and still checks neighboring aliases', t => {
   const { vault, path } = damagedVault(t, { topics: [{ toString: 1 }, 'tdd'] });
   const { violations, warnings } = lintVault(vault, REPO_ROOT);
-  assert.deepEqual(violations, []);
+  assert.deepEqual(violations, [{
+    file: path, code: 'TOPIC_SHAPE', msg: 'a topic must be text; put quotes around a topic that holds a colon',
+  }]);
   assert.deepEqual(warnings, [
     { file: path, code: 'WARN_TOPIC_ALIAS', msg: "topic 'tdd' should be normalized to 'test-driven-development'" },
   ]);
@@ -1147,5 +1149,15 @@ test('lint warns about a token in an entry with unparseable frontmatter', t => {
   assert.deepEqual(violations, [{ file, code: 'PARSE', msg: '[redacted]' }]);
   assert.deepEqual(warnings, [{
     file, code: 'WARN_SECRET', msg: 'line 2 looks like a secret (github-token); take it out before the vault is committed or shared',
+  }]);
+});
+
+test('lint reports TOPIC_SHAPE for a nested topic list', t => {
+  const vault = rawVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const file = join(vault, 'sources', '2026-01-01-topic.md');
+  writeFileSync(file, VALID_SOURCE.replace(/^topics:.*$/m, 'topics: [[kubernetes, networking]]'));
+  assert.deepEqual(lintVault(vault, REPO_ROOT).violations.filter(row => row.code === 'TOPIC_SHAPE'), [{
+    file, code: 'TOPIC_SHAPE', msg: 'a topic must be text; put quotes around a topic that holds a colon',
   }]);
 });

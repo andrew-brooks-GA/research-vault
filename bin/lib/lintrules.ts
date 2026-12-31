@@ -278,6 +278,9 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
     // The blocklist row's fields pass screenText (S-11): the message is a line of lint's text output.
     if (blocked) warn(abs, 'WARN_SOURCE_BLOCKED', `source_url matches the blocklist: ${screenText(blocked.pattern)} (${screenText(blocked.scope)}): ${screenText(blocked.reason)}`);
 
+    if ((data.topics || []).some(topic => isRecord(topic) || isArray(topic)))
+      add(abs, 'TOPIC_SHAPE', 'a topic must be text; put quotes around a topic that holds a colon');
+
     for (const topic of (data.topics || [])) {
       const alias = ownValue(schema.taxonomy.topic_aliases, topic);
       if (alias !== undefined) warn(abs, 'WARN_TOPIC_ALIAS', `topic '${screenText(topic)}' should be normalized to '${screenText(alias)}'`);
