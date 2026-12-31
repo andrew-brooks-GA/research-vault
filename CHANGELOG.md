@@ -14,8 +14,8 @@ A draft can now name files of its own repository as evidence, short lessons expl
 ### Added
 
 - A Markdown draft of a bound repository can name a file as evidence on a line of its own: `<!-- evidence-file: source|snippet|experiment <path> -->`. The reviewer reads the file as an entry of a throwaway copy of the vault. The file never enters the vault, the ledger keeps neither its path nor the words of a finding, and an approval ends when the file changes. Such a draft is reviewed with `gate evidence --parts` or `host review codex`. An approval of a draft without such a line stays as it is.
-- `references.hosts` in the binding, a list of host names. After an edit of a vault entry that is no source, the hook names each address on a listed host that no source records. A wrong list is reported by the hook and by `doctor`, and does not stop the claims gate. If a binding needs an acknowledgement, run `research-vault trust` again after adding the list.
-- `init --refresh-docs` prints the state of each template under `meta/`: `absent`, `same` or `differs`. `--meta-add` writes the absent ones, and `--meta-overwrite <path>[,<path>]` makes the named ones equal to the plugin's.
+- `references.hosts` in the binding, a list of host names. After an edit of a vault entry that is no source, the hook names each address in its prose whose host is listed and whose page no source records. A wrong list is reported by the hook and by `doctor`, and does not stop the claims gate. If a binding needs an acknowledgement, run `research-vault trust` again after adding the list.
+- `init --refresh-docs` prints the state of each template under `meta/`: `absent`, `same` or `differs`. `--meta-add` writes the absent ones, and `--meta-overwrite <path>[,<path>]` makes the named ones equal to the plugin's. A template that is a link out of the vault or cannot be read now stops the whole command with exit 2, also without these options.
 - `teach lint` warns when code that a short lesson or its evidence names as `<path>:<first>-<last>@<commit>` has moved, changed or gone in the last commit, or cannot be compared. The warnings do not hold up a lesson.
 - A term that a short lesson defines with `<dfn>` is explained where a later step or lesson uses it: hovering, keyboard focus or a tap opens the definition, with a link to the step. The course page lists all terms. It works over `teach serve` and in an exported copy, for courses with a generated course page. No lesson file changes. For an existing course follow "Upgrading short courses to show definitions" in `docs/REFERENCE.md`.
 - The teaching interview has a branch for the author of a fixed course, who confirms the mission in place of a learner.
@@ -23,9 +23,9 @@ A draft can now name files of its own repository as evidence, short lessons expl
 
 ### Changed
 
-- `capture`, its lists and the vault interface refuse an address with a scheme one slip from `http` or `https`, `localhost` or a name with a port and no scheme, and text that is no address. Other schemes pass. `lint` reports such an address of an existing source as `URL_INVALID`.
+- `capture`, its lists and the vault interface refuse an address with a scheme one slip from `http` or `https`, `localhost`, a name with a port and a path but no scheme, and text that is no address. Other schemes pass. `lint` reports such an address of an existing source as `URL_INVALID`.
 - `lint` reports a topic that is a map or a list as `TOPIC_SHAPE`. A topic with a colon needs quotes.
-- `teach lint` reports `WORKSPACE_LINK` for a workspace file that is a link out of the workspace or cannot be resolved. `teach next`, `path`, `serve`, `export`, `course`, `learner` and `publish` name such a file, or a missing `MISSION.md`, and exit 2.
+- `teach lint` reports `WORKSPACE_LINK` for `MISSION.md`, `PATH.md`, `GLOSSARY.md`, `short/`, `learning-records/` or a record that is a link out of its place or cannot be resolved. `teach next` and `teach path` refuse such a link among the files they read, and `serve`, `export`, `course`, `learner` and `publish` one at `MISSION.md`. They and `teach lint` name a missing `MISSION.md`. These refusals exit 2.
 - A comment pattern with alternatives, such as `^#(.*)$|^%(.*)$`, gives the links of every alternative. A project with such a pattern can get files to review that the gate did not list before.
 - The edit hook prints at most 40 rows and 64 KiB of rows for a file and says how many it left out.
 - `teach serve` uses the same port for a workspace each time, so the marks of finished lessons stay. After the update the address differs from earlier ones, so marks made before can seem lost. When the port is in use, the server takes another and says so.
@@ -35,16 +35,16 @@ A draft can now name files of its own repository as evidence, short lessons expl
 ### Fixed
 
 - `lint --fix` keeps a list inside a list, and a version such as `007`. It leaves an entry as it is when its front matter would read back differently, and says so. A linked code unit whose pin names an entry with such a version can ask for one new review.
-- Commands that need an existing vault refuse a missing folder before they write or send a request: `no vault folder at <path>; research-vault init creates one`. Several of them created the folder before.
+- Commands that write to a vault, and `search`, refuse a missing folder before they write or send a request: `no vault folder at <path>; research-vault init creates one`. Several of them created the folder before.
 - The start of a session says when the binding of a project was refused, in Claude Code and in Codex. Codex is told to read the vault only when one with content is found.
 - `capture --store-body` refuses an empty text. A blank page in a list of addresses is saved as a pointer.
 - `obsidian --out` takes an absolute path inside the vault as it is and prints the full destination.
 - `export --min-authority` leaves out a source with an unknown tier.
-- `verify --succession` prints a complete capture command, with the address and the subject name.
+- `verify --succession` prints a capture command with all the options it needs, `--url` and `--subject-name` among them.
 - `check` without files says so when the binding of the project names none. The teaching interview uses the topic of the workspace when the binding has no topics.
-- `search --topic`, `teach path candidates` and the usage report go on past a topic that is no text. A term inside an HTML comment of `MISSION.md` no longer counts.
+- `search --topic`, `teach path candidates` and the usage report go on past a topic that cannot be turned into text. A term inside an HTML comment of `MISSION.md` no longer counts.
 - Two corrections of the learner's statement on one day no longer end in `id taken`: the guide numbers the statements.
-- The capture, verify and lint texts have recipes for a synthesis, an excerpt and a refresh, and say how the exit status of `lint` shows whether the manifest was rewritten.
+- The capture and verify skills have recipes for a synthesis, an excerpt and a refresh, and the lint command says how the exit status shows whether the manifest was rewritten.
 
 ## [0.32.0] - 2026-12-31
 

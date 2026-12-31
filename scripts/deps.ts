@@ -1606,6 +1606,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate-render.ts', 'bin/lib/gate-reply.ts', 'uncovered citation values are quoted material', 'uncovered:'],
   ['bin/lib/gate-render.ts', 'skills/research-claims-gate/SKILL.md', 'uncovered citation values in file prompts are quoted material', 'uncovered:'],
   ['bin/lib/citations.ts', 'skills/research-claims-gate/SKILL.md', 'repository file evidence declaration', 'evidence-file:'],
+  ['bin/lib/gate-files.ts', 'docs/REFERENCE.md', 'the staged gate ignores submodule changes', 'submodule'],
   ['bin/lib/evidence-files.ts', 'agents/claims-reviewer.md', 'a repository file entry follows the rules of its entry type'],
   ['bin/lib/evidence-files.ts', 'vault-template/meta/freshness-policy.md', 'a source copy confirms the original file was read', 'refetched-source'],
   ['bin/lib/evidence-files.ts', 'docs/REFERENCE.md', 'staged repository evidence dependencies include links on the file path'],
