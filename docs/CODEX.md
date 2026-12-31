@@ -27,7 +27,7 @@ Start Codex in the project, trust the project configuration when appropriate, an
 
 The installer owns these paths:
 
-- `.research-vault-host/codex/`: a copied package and hash-checking launcher.
+- `.research-vault-host/codex/`: a copied package and hash-checking launcher. The package has `SECURITY.md`, to which the installed skills link.
 - `.research-vault-host/codex-install.json`: ownership and content hashes.
 - `.agents/skills/`: the nine research skills and seven explicit task aliases, with teaching resources.
 - `.codex/agents/`: claims-reviewer, lesson-reader and short-reader definitions under research-vault-prefixed names.

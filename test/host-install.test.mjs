@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, symlinkSync, rmSync, statSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, captureCommandOutput, fixtureVault, parseArgs, testEnv } from './helpers.mjs';
 import { run as runGate } from '../bin/commands/gate.ts';
@@ -66,6 +66,29 @@ test('generated Codex skill and command files contain no plugin-root placeholder
   for (const [name, body] of installationFiles(realpathSync(project(t))).files) {
     if (name.startsWith('.agents/skills/')) assert.equal(body.toString().match(bypass)?.[0], undefined, name);
   }
+});
+
+test('the installed Codex skills and SECURITY.md have targets for their relative links', t => {
+  const root = realpathSync(project(t));
+  manageCodex(root, 'install');
+  const payload = '.research-vault-host/codex/package';
+  const security = join(payload, 'SECURITY.md');
+  const skills = ['.agents/skills', `${payload}/skills`].flatMap(folder =>
+    readdirSync(join(root, folder), { recursive: true })
+      .filter(name => name.endsWith('.md')).map(name => join(folder, name)));
+  const broken = [];
+  for (const name of [...skills, security]) {
+    const file = join(root, name);
+    if (!existsSync(file)) {
+      broken.push(`missing ${name}`);
+      continue;
+    }
+    for (const [, target] of readFileSync(file, 'utf8').matchAll(/\]\(([^\s)#]+)(?:#[^)]*)?\)/g)) {
+      if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(target)) continue;
+      if (!existsSync(resolve(dirname(file), target))) broken.push(`${name} -> ${target}`);
+    }
+  }
+  assert.deepEqual(broken, []);
 });
 
 // Guard the installed destinations of plugin-root paths in the source skills and commands.
@@ -548,7 +571,7 @@ for (const [passage, words] of [
     for (const folder of 'bin schema hooks agents skills/research-claims-gate workflows commands scripts vault-template .claude-plugin docs'.split(' ')) {
       mkdirSync(join(packageRoot, folder), { recursive: true });
     }
-    for (const file of ['package.json', 'docs/REFERENCE.md', 'docs/ORCHESTRATOR-INTEGRATION.md',
+    for (const file of ['package.json', 'SECURITY.md', 'docs/REFERENCE.md', 'docs/ORCHESTRATOR-INTEGRATION.md', 'docs/CODEX.md', 'docs/FINETUNING.md',
       'agents/claims-reviewer.md', 'agents/lesson-reader.md', 'agents/short-reader.md']) {
       writeFileSync(join(packageRoot, file), readFileSync(join(REPO_ROOT, file)));
     }

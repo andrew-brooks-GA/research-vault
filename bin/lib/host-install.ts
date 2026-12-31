@@ -108,6 +108,8 @@ function unprotectedSkill(text: string): string {
 
 function generatedSkill(text: string, project: string, launcher: string, model: string, effort: string, name: string) {
   const root = join(project, PAYLOAD);
+  // The generated skills and command aliases both live three folders below the project root.
+  text = text.replace(/\]\(\.\.\/(?:\.\.\/)?SECURITY\.md(?=[#)])/g, `](../../../${PAYLOAD}/SECURITY.md`);
   // The launcher is already absolute, so drop the Claude-only resolution sentence.
   text = text.replace(/(^- CLI: `[^`\n]+`\.) Use the full CLI path[^.\n]*\.(?= |$)/gm, '$1');
   // Resolve quoted paths before replacing prose references. Shell metacharacters in
@@ -142,7 +144,7 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
   const pkg = parseJson(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
   if (!isRecord(pkg) || pkg.name !== 'research-vault') throw new Error('not a research-vault package');
   const files = new Map<string, Buffer>();
-  const source = 'bin schema hooks agents skills workflows commands scripts vault-template .claude-plugin package.json docs/REFERENCE.md docs/ORCHESTRATOR-INTEGRATION.md'.split(' ').flatMap((sourceRoot: string) => sourceFiles(packageRoot, sourceRoot));
+  const source = 'bin schema hooks agents skills workflows commands scripts vault-template .claude-plugin package.json SECURITY.md docs/REFERENCE.md docs/ORCHESTRATOR-INTEGRATION.md docs/CODEX.md docs/FINETUNING.md'.split(' ').flatMap((sourceRoot: string) => sourceFiles(packageRoot, sourceRoot));
   for (const name of source) files.set(`${PAYLOAD}/${name}`, readFileSync(join(packageRoot, name)));
   const pinned = Object.fromEntries([...files].map(([name, body]: [string, Buffer]) => [name.slice(PAYLOAD.length + 1), sha(body)]));
   const root = join(project, PAYLOAD);
