@@ -299,6 +299,16 @@ test('lint emits SUPERSEDE when status is superseded without superseded_by', () 
   assert.ok(codes.includes('SUPERSEDE'), 'expected SUPERSEDE: ' + codes.join(','));
 });
 
+test('lint accepts a superseded entry with an outdated row and no replacement', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-gone', {
+    source_type: 'article', source_url: 'https://example.org/gone', status: 'superseded',
+    verifications: [{ date: '2026-01-02', by_type: 'human', by_id: '', method: 'cross-referenced', result: 'outdated', notes: '' }],
+  });
+  assert.deepEqual(lintVault(dir, REPO_ROOT).violations, []);
+});
+
 test('lint emits SUBJECT_SHAPE when subject has no name', () => {
   const dir = freshVault();
   handWrite(dir, 'sources', 'source', '2026-01-01-nameless', { source_type: 'docs', source_url: 'https://x', subject: { version: '1.0' } });

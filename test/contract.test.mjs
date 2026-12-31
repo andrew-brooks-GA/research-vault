@@ -2,11 +2,11 @@
 // consumer joins on. A change here is a breaking change in the CHANGELOG.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { buildManifest } from '../bin/lib/manifest.ts';
-import { REPO_ROOT, codeRepo, put, testEnv } from './helpers.mjs';
+import { REPO_ROOT, codeRepo, put, testEnv, tmpVault } from './helpers.mjs';
 
 const ENTRY = ['id', 'type', 'title', 'summary', 'domain', 'topics', 'source_url', 'content_hash', 'volatility', 'last_verified', 'status',
   'subject', 'series', 'stage', 'state', 'confidence', 'outcome', 'authority_tier', 'authority_basis', 'superseded_by', 'related', 'contributing_ids', 'sources'];
@@ -18,6 +18,16 @@ test('manifest: top-level keys, entry fields, edge shape and backlinks', () => {
   for (const e of m.entries) assert.deepEqual(Object.keys(e), ENTRY, e.id);
   for (const e of m.edges) assert.deepEqual(Object.keys(e), ['from', 'rel', 'to']);
   for (const [id, from] of Object.entries(m.backlinks)) assert.ok(Array.isArray(from) && from.every((f) => typeof f === 'string'), id);
+});
+
+test('manifest keeps its entry fields when a superseded entry has no replacement', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  put(vault, 'source', '2026-01-01-gone', { source_type: 'article', source_url: 'https://example.org/gone', status: 'superseded' });
+  const [entry] = buildManifest(vault).entries;
+  assert.deepEqual(Object.keys(entry), ENTRY);
+  assert.equal(entry.status, 'superseded');
+  assert.equal(entry.superseded_by, null);
 });
 
 test('check --json: top-level keys, a code row and a prose row', () => {

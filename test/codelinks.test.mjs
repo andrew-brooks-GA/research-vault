@@ -239,6 +239,12 @@ test('a matched pin uses the undefined taxonomy key when the entry has no volati
   assert.equal(row.reason, 'time');
 });
 
+test('checkCodeLinks names the reason for a superseded entry without a replacement', () => {
+  const [row] = checkCodeLinks([link(ID)], [{ id: ID, status: 'superseded', superseded_by: null }], SCHEMA, {}, NOW);
+  assert.equal(row.status, 'stale');
+  assert.equal(row.reason, 'marked outdated, no replacement named');
+});
+
 // ---- the binding ----
 // vault null: the key is absent from the file.
 const cfg = (code, vault = 'research') => parseProjectConfig(JSON.stringify(vault === null ? { code } : { vault, code }), SCHEMA);

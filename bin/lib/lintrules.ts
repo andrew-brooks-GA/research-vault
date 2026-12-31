@@ -234,7 +234,9 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
       if (!(requiredField in data) || fieldValue === undefined || fieldValue === null || fieldValue === '' || (Array.isArray(fieldValue) && fieldValue.length === 0))
         add(abs, 'MISSING_REQUIRED', `missing required field: ${requiredField}`);
     }
-    if (data.status === 'superseded' && !data.superseded_by) add(abs, 'SUPERSEDE', 'superseded without superseded_by');
+    if (data.status === 'superseded' && !data.superseded_by &&
+        !(isArray(data.verifications) && data.verifications.some(row => isRecord(row) && row.result === 'outdated')))
+      add(abs, 'SUPERSEDE', 'superseded without superseded_by');
     if (subject && !subject.name) add(abs, 'SUBJECT_SHAPE', 'subject requires name');
     // readEntry applies fieldShapeErrors by default. Report the title shape here.
     if (isArray(data.title) || isRecord(data.title))

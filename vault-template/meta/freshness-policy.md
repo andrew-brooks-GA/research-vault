@@ -49,7 +49,7 @@ An agent re-reading an entry it (or any LLM) authored, without fetching an exter
 ## 7. Mutate-vs-supersede invariant
 
 - Update in place: `changed-trivially`, typo/whitespace fixes, broken-link repair, frontmatter corrections, appending verifications. Bump `updated:`.
-- Supersede: `outdated`, or any change that alters how the entry is cited. Old entry: `status: superseded` + `superseded_by:`. New entry: new id, references old via `related:`.
+- Supersede: `outdated`, or any change that alters how the entry is cited. Old entry: `status: superseded`, and `superseded_by:` when there is a replacement. New entry: new id, references old via `related:`.
 
 If unsure, supersede. Citation integrity > convenience.
 

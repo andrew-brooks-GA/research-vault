@@ -107,15 +107,66 @@ test('listStale flags entries past their volatility window', () => {
   assert.ok(stale.some(s => s.id === '2026-01-01-a'));
 });
 
-test('outdated without --superseded-by is refused and leaves the entry lint-clean', () => {
-  const dir = freshVault();
-  assert.throws(
-    () => applyVerification(dir, { id: '2026-01-01-a', method: 'cross-referenced', result: 'outdated', now: '2026-05-27', pluginRoot: REPO_ROOT }),
-    /outdated requires --superseded-by/,
-  );
-  const { violations } = lintVault(dir, REPO_ROOT);
-  assert.equal(violations.length, 0, 'entry must remain lint-clean: ' + JSON.stringify(violations));
+const outdatedFlags = ['--id', '2026-01-01-a', '--method', 'cross-referenced', '--result', 'outdated'];
+
+test('verify outdated without a replacement marks the entry superseded', t => {
+  const dir = verifyCliFixture(t);
+  const path = join(dir, 'sources', '2026-01-01-a.md');
+  const before = readEntry(path);
+  const result = runVerifyCli(dir, outdatedFlags);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, 'verify: superseded\n');
+  const entry = readEntry(path);
+  assert.equal(entry.data.status, 'superseded');
+  assert.equal(Object.hasOwn(entry.data, 'superseded_by'), false);
+  assert.equal(entry.data.verifications.length, before.data.verifications.length + 1);
+  assert.equal(entry.data.verifications.at(-1).result, 'outdated');
+  assert.equal(entry.body, before.body);
 });
+
+test('verify outdated can add a replacement later', t => {
+  const dir = verifyCliFixture(t);
+  const first = runVerifyCli(dir, outdatedFlags);
+  assert.ifError(first.error);
+  assert.equal(first.status, 0, first.stderr);
+  const replacement = put(dir, 'source', '2026-02-01-replacement', { source_type: 'article', source_url: 'https://example.org/new' });
+  const second = runVerifyCli(dir, [...outdatedFlags, '--superseded-by', replacement]);
+  assert.ifError(second.error);
+  assert.equal(second.status, 0, second.stderr);
+  const { data } = readEntry(join(dir, 'sources', '2026-01-01-a.md'));
+  assert.equal(data.superseded_by, replacement);
+});
+
+test('verify outdated without a replacement keeps the existing replacement', t => {
+  const dir = verifyCliFixture(t);
+  const replacement = put(dir, 'source', '2026-02-01-replacement', { source_type: 'article', source_url: 'https://example.org/new' });
+  const first = runVerifyCli(dir, [...outdatedFlags, '--superseded-by', replacement]);
+  assert.ifError(first.error);
+  assert.equal(first.status, 0, first.stderr);
+  const second = runVerifyCli(dir, outdatedFlags);
+  assert.ifError(second.error);
+  assert.equal(second.status, 0, second.stderr);
+  const { data } = readEntry(join(dir, 'sources', '2026-01-01-a.md'));
+  assert.equal(data.superseded_by, replacement);
+});
+
+for (const { name, flags, message } of [
+  { name: 'an empty replacement', flags: ['--superseded-by='], message: '--superseded-by needs an entry id' },
+  { name: 'a blank replacement', flags: ['--superseded-by', ' '], message: '--superseded-by needs an entry id' },
+  { name: 'succession without a replacement', flags: ['--succession'], message: '--succession keeps an entry active and cannot go with outdated' },
+]) {
+  test(`verify outdated refuses ${name} without writing to the vault`, t => {
+    const dir = verifyCliFixture(t);
+    const before = vaultContents(dir);
+    const result = runVerifyCli(dir, [...outdatedFlags, ...flags]);
+    assert.deepEqual(vaultContents(dir), before);
+    assert.ifError(result.error);
+    assert.equal(result.status, 2, result.stderr);
+    assert.equal(result.stderr, `error: ${message}\n`);
+    assert.equal(result.stdout, '');
+  });
+}
 
 test('verify with a bogus result throws', () => {
   const dir = freshVault();

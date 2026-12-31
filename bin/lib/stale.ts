@@ -17,6 +17,10 @@ type StaleOptions = {
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+export function supersededReason({ superseded_by: replacement }: { superseded_by?: unknown }): string {
+  return replacement ? `superseded by ${String(replacement)}` : 'marked outdated, no replacement named';
+}
+
 // null = volatility unknown/absent, not assessable; false = fresh; object = stale
 // (with `reason` for an excerpt that no longer stands, always-re-check volatility or no confirming verification,
 // `ageDays` otherwise).

@@ -9,7 +9,7 @@ import { advisoryManifest } from '../lib/manifest-stamp.ts';
 import { malformedNotice } from '../lib/malformed.ts';
 import type { MalformedEntry, OnMalformed } from '../lib/malformed.ts';
 import { resolveVault } from '../lib/resolve.ts';
-import { staleness } from '../lib/stale.ts';
+import { staleness, supersededReason } from '../lib/stale.ts';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
 import { VAULT_PATH_OUTSIDE, displayPath } from '../lib/containment.ts';
 import { textValue } from '../lib/escape.ts';
@@ -159,7 +159,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (args.json) process.stdout.write(JSON.stringify(rows, null, JSON_INDENT) + '\n');
   else {
     const schema = loadSchema(PLUGIN_ROOT);
-    rows.forEach((row: ManifestRow) => process.stdout.write(`${screenText(row.id)}  [${screenText(row.type)}]  ${screenText(row.title)}  ${screenText(annotate(row, schema, new Date(now)))}${row.status === 'superseded' ? ` (superseded by ${screenText(row.superseded_by)})` : ''}\n`));
+    rows.forEach((row: ManifestRow) => process.stdout.write(`${screenText(row.id)}  [${screenText(row.type)}]  ${screenText(row.title)}  ${screenText(annotate(row, schema, new Date(now)))}${row.status === 'superseded' ? ` (${screenText(supersededReason(row))})` : ''}\n`));
   }
   return EXIT_OK;
 }

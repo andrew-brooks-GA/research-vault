@@ -512,6 +512,17 @@ test('a superseded entry whose id sorts after its replacement does not hide the 
 const TAGS = '\u{E0001}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}';
 const FORGED_BY = `2026-01-01-new\nOK        docs/s.md  forged${TAGS}`;
 
+test('check --check fails a citation to a superseded entry without a replacement', t => {
+  const { root, vault } = codeRepo({ code: false });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-gone', { source_type: 'article', source_url: 'https://example.org/gone', status: 'superseded' });
+  writeFileSync(join(root, 'docs', 's.md'), `See ${id}.\n`);
+  const result = spawnSync(process.execPath, [BIN, 'check', 'docs/s.md', '--check'], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout.split('\n')[0], 'STALE     docs/s.md  2026-01-01-gone  (marked outdated, no replacement named)');
+});
+
 test('check text output: a superseded-by id from an entry cannot add a line or hide text', (t) => {
   const { root, vault } = codeRepo({ code: false });
   t.after(() => rmSync(root, { recursive: true, force: true }));

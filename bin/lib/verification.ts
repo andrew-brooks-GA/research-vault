@@ -46,8 +46,6 @@ export function applyVerification(vaultPath: HeldVault, opts: VerificationOption
     throw new Error(`invalid result: ${opts.result}`);
   if (entry.data.excerpt_of && (opts.result !== 'outdated' || opts.succession))
     throw new Error(`${opts.id} is an excerpt and has the checks of ${entry.data.excerpt_of}; verify that entry and cut the excerpt again`);
-  if (opts.result === 'outdated' && !opts.supersededBy)
-    throw new Error('outdated requires --superseded-by <id> (supersede must name its replacement)');
   if (opts.method === 'inferred-stable') {
     const sourceType = entry.data.source_type;
     const durable = typeof sourceType === 'string' && schema.taxonomy.durable_source_types.includes(sourceType);

@@ -28,6 +28,8 @@ Use one version of the plugin for everything that reads or writes a ledger: Clau
 
 - `init --refresh-docs` writes only into a vault. The folder needs `meta/freshness-policy.md` or both `sources/` and `notes/`, and a vault manifest or taxonomy. Otherwise it exits 1 and writes nothing. Before, it could replace the `AGENTS.md` of an ordinary project.
 - The package that `host install codex` copies has `SECURITY.md` and the guides it links to, and the links in the installed skills lead there. Before, those links had no target. Run the install command again, with the model, effort and hook choice you had.
+- `verify --result outdated` no longer needs `--superseded-by`. An entry that is wrong can be marked as soon as that is known, and a replacement named later. `check`, code links and `search --include-superseded` say `marked outdated, no replacement named`. An empty `--superseded-by`, and `--succession` with `outdated` and no replacement, are refused.
+- `advise` no longer lists superseded entries as orphans.
 
 ## [0.30.0] - 2026-12-30
 

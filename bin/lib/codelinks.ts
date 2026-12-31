@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
-import { staleness } from './stale.ts';
+import { staleness, supersededReason } from './stale.ts';
 import { expandFiles } from './files.ts';
 import type { SkippedDirectoryPredicate } from './files.ts';
 import { isInside, realLocation } from './containment.ts';
@@ -353,7 +353,7 @@ export function pinProblem({ key, version }: { key: string; version: string | nu
 }
 
 // Pure: one row per link, in order. Statuses: ok, uncovered (no entry), unattached (no declaration),
-// stale with its reason: `time`, `superseded by <id>`, `<key> <pinned> -> <declared>` or
+// stale with its reason: `time`, a supersession, `<key> <pinned> -> <declared>` or
 // `no key <key> in code.versions`. A pin selects the version rule over the time rule, except for
 // a volatile entry, which is always stale.
 export function checkCodeLinks(links: readonly CodeLink[], entries: readonly CodeLinkEntry[], schema: CodeLinkSchema, versions: Readonly<Versions>, now: string | number | Date): CodeLinkRow[] {
@@ -366,7 +366,7 @@ export function checkCodeLinks(links: readonly CodeLink[], entries: readonly Cod
     row.volatility = entry.volatility;
     if (!link.symbol) return { ...row, status: 'unattached' };
     const stale = (reason: string): CodeLinkRow => ({ ...row, status: 'stale', reason });
-    if (entry.status === 'superseded') return stale(`superseded by ${entry.superseded_by}`);
+    if (entry.status === 'superseded') return stale(supersededReason(entry));
     if (entry.excerpt_problem) return stale(entry.excerpt_problem);
     if (link.key !== null) {
       const problem = pinProblem({ key: link.key, version: link.version }, versions);

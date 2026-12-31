@@ -85,9 +85,14 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   const clock = new Date();
   const answeredBy = textFlag(args, 'answered-by');
+  const result = textFlag(args, 'result');
+  const supersededBy = textFlag(args, 'superseded-by');
+  if (supersededBy !== undefined && !supersededBy.trim()) throw new Error('--superseded-by needs an entry id');
+  if (!answeredBy && result === 'outdated' && args.succession && !supersededBy)
+    throw new Error('--succession keeps an entry active and cannot go with outdated');
   const outcome = await writeToVault(vaultPath, 'verify', held => answeredBy
     ? answerQuestion(held, { id, answeredBy, answerSummary: textFlag(args, 'answer-summary'), clock })
-    : applyVerification(held, { id, method: textFlag(args, 'method'), result: textFlag(args, 'result'), byId: textFlag(args, 'by-id'), notes: textFlag(args, 'notes'), supersededBy: textFlag(args, 'superseded-by'), succession: !!args.succession, clock }),
+    : applyVerification(held, { id, method: textFlag(args, 'method'), result, byId: textFlag(args, 'by-id'), notes: textFlag(args, 'notes'), supersededBy, succession: !!args.succession, clock }),
   { now: clock });
   if (outcome.refused) return reportWriteRefusal('verify', outcome.refused);
   const verification = outcome.result;

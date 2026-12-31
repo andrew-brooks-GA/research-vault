@@ -7,7 +7,7 @@
 // Stdlib-only, no parsing dependency.
 import { compareText } from './ordering.ts';
 import { normalizeUrl } from './ids.ts';
-import { staleness } from './stale.ts';
+import { staleness, supersededReason } from './stale.ts';
 
 type Citation = { type: 'url' | 'id'; value: string };
 type CitationEntry = Parameters<typeof staleness>[0] & {
@@ -181,7 +181,7 @@ export function checkIndexedCitations(citations: readonly Citation[], { byId, by
   const day = new Date(now);
   const rowFor = (citation: Citation, entry: CitationEntry): CoveredRow => {
     const row: CoveredRow = { type: citation.type, value: citation.value, status: 'ok', id: entry.id, volatility: entry.volatility };
-    if (entry.status === 'superseded') return { ...row, status: 'stale', reason: `superseded by ${entry.superseded_by}` };
+    if (entry.status === 'superseded') return { ...row, status: 'stale', reason: supersededReason(entry) };
     if (entry.excerpt_problem) return { ...row, status: 'stale', reason: entry.excerpt_problem };
     if (staleness(entry, schema, day)) return { ...row, status: 'stale' };
     return unverified.has(entry.id) ? { ...row, unverified: true } : row;

@@ -202,6 +202,26 @@ test('search hides superseded entries unless --include-superseded (spec 09)', as
   assert.deepEqual(JSON.parse(await cli({ json: true, 'include-superseded': true })).map(e => e.id), ALL);
 });
 
+test('search hides a superseded entry without a replacement by default', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const active = put(dir, 'source', '2026-01-01-current', { source_type: 'article', source_url: 'https://example.org/current' });
+  put(dir, 'source', '2026-01-01-gone', { source_type: 'article', source_url: 'https://example.org/gone', status: 'superseded' });
+  assert.deepEqual(searchVault(dir, { type: 'source' }).map(entry => entry.id), [active]);
+});
+
+test('search --include-superseded explains a missing replacement', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'source', '2026-01-01-gone', { title: 'Old source', source_type: 'article', source_url: 'https://example.org/gone', status: 'superseded' });
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'search', '--vault', dir, '--now', '2026-01-02', '--include-superseded'], {
+    cwd: dir, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '2026-01-01-gone  [source]  Old source  (no tier, fresh) (marked outdated, no replacement named)\n');
+});
+
 test('matchRows is searchVault without the body walk and the superseded gate (spec 20 D0)', () => {
   const vault = freshVault();
   const rows = buildManifest(vault).entries.filter(e => e.status !== 'superseded');

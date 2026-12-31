@@ -30,6 +30,14 @@ test('advise returns the signal arrays', () => {
   }
 });
 
+test('advise omits a superseded entry without links from orphans', t => {
+  const dir = tmpVault();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const active = put(dir, 'source', '2026-01-01-alone', { source_type: 'article', source_url: 'https://example.org/active' });
+  put(dir, 'source', '2026-01-02-gone', { source_type: 'article', source_url: 'https://example.org/gone', status: 'superseded' });
+  assert.deepEqual(advise(dir, REPO_ROOT).orphans, [active]);
+});
+
 test('advise uses the unreadable-value terms in near-duplicate title matching', t => {
   const dir = tmpVault('rv-advise-title-');
   t.after(() => rmSync(dir, { recursive: true, force: true }));

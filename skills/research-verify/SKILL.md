@@ -15,7 +15,7 @@ List stale entries with `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" ver
 Closing a question is not a verification: `verify --id <question> --answered-by <id> [--answer-summary "<one-line answer>"]` sets `state: answered`, writes the summary (the answering entry's `summary` when the flag is omitted), appends the id to `contributing` and adds no verification row.
 
 Three distinct outcomes when something changed:
-- **Supersession** — the entry is WRONG/obsolete → `result: outdated` → mark `status: superseded`, create a corrected new entry. (`verify --id <id> --method <m> --result outdated --superseded-by <new-id>`)
+- **Supersession** — the entry is WRONG/obsolete → `result: outdated` → mark `status: superseded`, create a corrected new entry if you can. (`verify --id <id> --method <m> --result outdated`, with `--superseded-by <new-id>` once it exists)
 - **Update in place** — cosmetic source change, claims unaffected → `changed-trivially`/`confirmed`, bump `updated`.
 - **Version succession** — a newer product version shipped but this entry is still correct for ITS version → do NOT supersede; keep it `active` and capture the new version as a sibling sharing the same `series`. (`verify --id <id> --method cross-referenced --result confirmed --succession`, then `capture` the new version.)
 

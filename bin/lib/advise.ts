@@ -195,6 +195,7 @@ export function advise(vaultPath: string, pluginRoot: string, { now }: { now?: s
     stale: listStale(vaultPath, { pluginRoot, now: date, manifest: manifest }),
     staleEvidence: listStaleEvidence(manifest, schema, date),
     orphans: manifest.entries.filter(orphanCandidate => {
+      if (orphanCandidate.status === 'superseded') return false;
       const back = Object.hasOwn(manifest.backlinks, orphanCandidate.id) ? manifest.backlinks[orphanCandidate.id] : undefined;
       return !(back !== undefined && back.length) && !outgoing.has(orphanCandidate.id);
     }).map(orphan => orphan.id),
