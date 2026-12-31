@@ -63,6 +63,8 @@ test('extractCodeLinks treats a comment with an unmatched text group as empty', 
 });
 
 const LINKED_JS = `// per ${ID}@dep=1.2.3\nfunction first() {\n  return 1;\n}\n`;
+// Computed by running codeUnitHashes at de3eadc on LINKED_JS, with and without pin punctuation.
+const FIRST_UNIT_HASH = 'fb7ee73ffc9647f451ac3da127122f2f1401d061370396a1bd9d0f8f70c76316';
 const crlf = text => text.replaceAll('\n', '\r\n');
 
 test('extractCodeLinks attaches a pin in CRLF text', () => {
@@ -77,7 +79,7 @@ test("a CRLF unit range ends before the next declaration's comment", () => {
 });
 
 test('a CRLF unit keeps the literal hash of the LF unit', () => {
-  const hashes = { 'sym:first': 'fb7ee73ffc9647f451ac3da127122f2f1401d061370396a1bd9d0f8f70c76316' };
+  const hashes = { 'sym:first': FIRST_UNIT_HASH };
   assert.deepEqual(codeUnitHashes(LINKED_JS, LANGS['.js']), hashes);
   assert.deepEqual(codeUnitHashes(crlf(LINKED_JS), LANGS['.js']), hashes);
 });
@@ -158,6 +160,49 @@ test('a pin value that is not version-shaped on a comment line is inside the uni
 test('unitText keeps a pin pattern on a code line as written', () => {
   const text = `// per ${ID}@dep=1.2.3.,;:)\nfunction handler() {\n  return "${ID}@dep=1";\n}\n`;
   assert.equal(unitText(text, LANGS['.js'], 2), `// per ${ID}@dep\nfunction handler() {\n  return "${ID}@dep=1";\n}`);
+});
+
+const BODY_PIN = `${ID2}@dep=1.2.3`;
+const bodies = [
+  ['a body comment', `  // per ${BODY_PIN}\n  return 1;`],
+  ['code after a closed comment', `  /* generated */ return "${BODY_PIN} sample";`],
+  ['a code line starting with *', `  return width\n  * height("${BODY_PIN} sample");`],
+  ['a JavaScript template literal', `  return \`\n// ${BODY_PIN}\n\`;`],
+];
+for (const [place, body] of bodies) {
+  test(`changing a pin in ${place} changes the unit hash`, () => {
+    const text = `// per ${ID}\nfunction first() {\n${body}\n}\n`;
+    const before = codeUnitHashes(text, LANGS['.js']);
+    const after = codeUnitHashes(text.replace('@dep=1.2.3', '@dep=2.0.0'), LANGS['.js']);
+    assert.deepEqual(Object.keys(before), ['sym:first']);
+    assert.deepEqual(Object.keys(after), ['sym:first']);
+    assert.notEqual(after['sym:first'], before['sym:first']);
+  });
+}
+
+test('changing a pin in a Python triple-quoted string changes the unit hash', () => {
+  const text = `# per ${ID}\ndef first():\n    return """\n# ${BODY_PIN}\n"""\n`;
+  const before = codeUnitHashes(text, LANGS['.py']);
+  const after = codeUnitHashes(text.replace('@dep=1.2.3', '@dep=2.0.0'), LANGS['.py']);
+  assert.deepEqual(Object.keys(before), ['sym:first']);
+  assert.deepEqual(Object.keys(after), ['sym:first']);
+  assert.notEqual(after['sym:first'], before['sym:first']);
+});
+
+test('changing a punctuated pin above the declaration preserves the old unit hash', () => {
+  const original = LINKED_JS.replace('@dep=1.2.3', '@dep=1.2.3.');
+  const changed = original.replace('@dep=1.2.3.', '@dep=2.0.0.');
+  for (const text of [original, changed]) {
+    assert.deepEqual(codeUnitHashes(text, LANGS['.js']), { 'sym:first': FIRST_UNIT_HASH });
+  }
+});
+
+test('unitText lists bare key positions on a final line', () => {
+  const header = `// ${ID} ${ID2}@dep`;
+  const body = `  // ${ID}@other ${ID2}@dep= ${ID}@third.`;
+  const text = `\n${header}\nfunction first() {\n${body}\n  return 1;\n}\n`;
+  assert.equal(unitText(text, LANGS['.js'], 3),
+    `${header}\nfunction first() {\n${body}\n  return 1;\n}\n0:1,2:0\n`);
 });
 
 // ---- statuses ----

@@ -357,6 +357,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/gate.ts', 'test/gate-staged-versions.test.mjs', 'the nested repository regression test checks the unit reported by gate status', 'changed units: '],
   ['bin/lib/gate-state.ts', 'test/gate-staged-versions.test.mjs', 'a pin-only edit retains the verdict from the one content approval row', 'PASS'],
   ['bin/lib/codelinks.ts', 'test/gate-format.test.mjs', 'code link syntax, symbol ids, pin-stripped hash inputs and declaration ranges are pinned', 'sym:'],
+  ['bin/lib/codelinks.ts', 'test/gate-pin-status.test.mjs', 'replay tests copy unit hashes computed by the code of 0.30.0', 'sym:'],
   ['bin/lib/gate.ts', 'test/gate-format.test.mjs', 'declining the code draft preserves the Markdown section hash'],
   ['bin/lib/short-gate.ts', 'test/gate-format.test.mjs', 'short lesson hash inputs and range flags are pinned'],
   ['bin/lib/lesson-gate.ts', 'test/gate-format.test.mjs', 'long lesson unit and evidence metadata are pinned'],

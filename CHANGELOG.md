@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Reading a code pin takes time in proportion to its length. Before, a long run of punctuation inside its value could take seconds.
 - Code links are read in files with CRLF line ends, so such files are gated and `gate evidence --changed` prints their ranges. An approval of the same text with LF line ends carries over.
+- A pin's version in the body of a unit is part of the text that was approved, so a change of it asks for a new review. Before, a version that looked like a pin was left out of the hash, in code and strings too.
+- Deleting the version of a pin (`<id>@<key>`) asks for a new review. Before, that could turn a stale pin into a `PASS`.
+
+**Upgrade note.** The approval of a unit is kept when its text is unchanged, its pins stand directly above the declaration and they match the declared versions. A unit may need one new review when a pin with a version stands in its body, or below it and above a decorator or attribute, when it has a key without a version, or when it mixes CRLF and LF line ends. A CRLF file with code links may need its first review.
+
+Run `research-vault check` and move each pin that it lists as `UNATTACHED` directly above the column-0 declaration that it supports, below any decorator or attribute. The gate does not compare the version of a pin that stands elsewhere.
+
+Use one version of the plugin for everything that reads or writes a ledger: Claude Code, the Codex installation (run its install command again), CI and commit hooks. Version 0.30.0 can still give `PASS` after the version of a pin was deleted.
 
 ## [0.30.0] - 2026-12-30
 

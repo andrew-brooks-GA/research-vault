@@ -11,6 +11,12 @@ const CLI = join(REPO_ROOT, 'bin', 'research-vault.mjs');
 const FILE = 'src/a.lua';
 const ID = '2026-01-01-fx-doc';
 const TIMEOUT = 20_000;
+const PIN = `${ID}@dep=1.2.3`;
+const LEADING_PIN = LUA_A.replace(ID, PIN);
+const BODY_PIN = LUA_A.replace('  return 1', `  -- per ${PIN}\n  return 1`);
+// Computed by running codeUnitHashes at de3eadc on LEADING_PIN and BODY_PIN respectively.
+const OLD_LEADING_HASH = '90c607cb74e8bf58148f0886e0294c399325545685ad74b28e65acfe10b981eb';
+const OLD_BODY_HASH = '4ca371bc8178b91f9b82755916870c6d83a7d9c228481d00115202d17c81970b';
 
 function run(root, ...args) {
   const result = spawnSync(process.execPath, [CLI, ...args], {
@@ -65,6 +71,86 @@ function movedPin(t) {
   state.writePin('2.0.0');
   return state;
 }
+
+function legacyPin(t, source, hash) {
+  const state = fixture(t, { recorded: false });
+  const { root, ledger } = state;
+  const draft = join(root, FILE);
+  writeFileSync(draft, source);
+  record(root);
+  const row = JSON.parse(readFileSync(ledger, 'utf8'));
+  row.units['sym:f'] = hash;
+  writeFileSync(ledger, JSON.stringify(row) + '\n');
+  return { ...state, draft };
+}
+
+function assertReadOnlyStatus({ root, ledger, draft }, expected) {
+  const recorded = readFileSync(ledger);
+  const source = readFileSync(draft);
+  const result = status(root);
+  assert.deepEqual(readFileSync(ledger), recorded);
+  assert.deepEqual(readFileSync(draft), source);
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  assert.match(result.stdout, expected);
+}
+
+const CHANGED_PIN_UNIT = /^src\/a\.lua: none @ [0-9a-f]{12} \(changed units: sym:f\)\n$/;
+
+test('deleting a stale pin version above the declaration ends its old approval', t => {
+  const state = legacyPin(t, LEADING_PIN, OLD_LEADING_HASH);
+  state.declare('2.0.0');
+  writeFileSync(state.draft, LEADING_PIN.replace('=1.2.3', ''));
+  assertReadOnlyStatus(state, CHANGED_PIN_UNIT);
+});
+
+test('deleting a body pin version ends its old approval', t => {
+  const state = legacyPin(t, BODY_PIN, OLD_BODY_HASH);
+  writeFileSync(state.draft, BODY_PIN.replace('=1.2.3', ''));
+  assertReadOnlyStatus(state, CHANGED_PIN_UNIT);
+});
+
+function recordBareKey(t) {
+  const state = fixture(t, { recorded: false });
+  const draft = join(state.root, FILE);
+  const source = LEADING_PIN.replace('=1.2.3', '');
+  writeFileSync(draft, source);
+  record(state.root);
+  return { ...state, draft, source };
+}
+
+test('a bare key receives a unit approval after its own round', t => {
+  const source = LEADING_PIN.replace('=1.2.3', '');
+  const state = legacyPin(t, source, OLD_LEADING_HASH);
+  assertReadOnlyStatus(state, CHANGED_PIN_UNIT);
+  const { root, ledger } = state;
+  record(root);
+  const latest = readFileSync(ledger, 'utf8').trimEnd().split('\n').at(-1);
+  assert.deepEqual(JSON.parse(latest).covers, ['sym:f']);
+  const result = status(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^src\/a\.lua: PASS @ [0-9a-f]{12}\n$/);
+});
+
+test('adding an equals sign to an approved bare key ends its approval', t => {
+  const state = recordBareKey(t);
+  writeFileSync(state.draft, state.source.replace('@dep', '@dep='));
+  assertReadOnlyStatus(state, CHANGED_PIN_UNIT);
+});
+
+test('an unchanged pin above the declaration keeps its old approval', t => {
+  const { root } = legacyPin(t, LEADING_PIN, OLD_LEADING_HASH);
+  const result = status(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^src\/a\.lua: PASS @ [0-9a-f]{12}\n$/);
+});
+
+test('moving a pin with an old approval to the declared version asks for verification', t => {
+  const state = legacyPin(t, LEADING_PIN, OLD_LEADING_HASH);
+  state.declare('2.0.0');
+  state.writePin('2.0.0');
+  assertReadOnlyStatus(state,
+    /^src\/a\.lua: none \(content PASS; verification required: 2026-01-01-fx-doc@dep=2\.0\.0 in sym:f\) @ [0-9a-f]{12} \(changed units: sym:f\)\n$/);
+});
 
 test('a fresh recorded pin passes gate status', t => {
   const { root } = fixture(t);

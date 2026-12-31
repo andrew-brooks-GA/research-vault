@@ -9,8 +9,8 @@
 // The unit of a linked declaration runs from its leading comment block to the line before the
 // next column-0 declaration's own comment block, so a column-0 statement between two declarations
 // belongs to the unit above it, and a file header contiguous with the citing comment is part of
-// the first unit. Hashing removes the equals sign and value only from pins in comment text
-// whose trimmed value looks like a version. The gate requires a record for the new pinned version.
+// the first unit. Hashing removes the equals sign and version-shaped value from pins above the
+// declaration. The gate requires a record for the new pinned version.
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
@@ -86,10 +86,12 @@ export const LANGS: Record<string, CodeLanguage> = {
   '.c': cLike, '.h': cLike, '.cpp': cLike, '.hpp': cLike, '.cc': cLike, '.hh': cLike,
 };
 
+const pinKeyPattern = '[a-z][a-z0-9-]*';
 // Group 1 the id, group 2 a key of code.versions, group 3 the pinned version.
-export const LINK_RE: RegExp = new RegExp(`(${ID_RE.source})(?:@([a-z][a-z0-9-]*)=(\\S+))?`, 'g');
+export const LINK_RE: RegExp = new RegExp(`(${ID_RE.source})(?:@(${pinKeyPattern})=(\\S+))?`, 'g');
 const PIN_KEY_GROUP = 2;
 const PIN_VERSION_GROUP = 3;
+const BARE_KEY_RE = new RegExp(`^@${pinKeyPattern}(?!\\S)`);
 
 // A version as a binding may declare it: an optional v, up to four numeric parts, an optional short suffix.
 const VERSION_SHAPE_RE = /^v?\d{1,8}(?:\.\d{1,8}){0,3}(?:[-+._~][0-9A-Za-z.+_~-]{0,16})?$/;
@@ -102,7 +104,7 @@ function withoutTrailingPunctuation(value: string): string {
   return value.slice(0, end);
 }
 
-type CommentLink = Pick<CodeLink, 'id' | 'key' | 'version'> & { valueSpan: UnitRange | null };
+type CommentLink = Pick<CodeLink, 'id' | 'key' | 'version'> & { valueSpan: UnitRange | null; bareKey: boolean };
 
 // The links in one comment line's text, the one reading of a pin for the extractor and the hash:
 // `version` is the value without trailing sentence punctuation, `valueSpan` the offsets in the
@@ -120,6 +122,7 @@ function readCommentLinks(comment: string | undefined): CommentLink[] {
       key,
       version: rawVersion === undefined ? null : withoutTrailingPunctuation(rawVersion),
       valueSpan: key !== null && rawVersion !== undefined ? { start: end - rawVersion.length - 1, end } : null,
+      bareKey: key === null && BARE_KEY_RE.test(comment.slice(end)),
     };
   });
 }
@@ -243,15 +246,11 @@ export function unitRange(text: string, lang: CodeLanguage, declLine: number): U
   return { start, end };
 }
 
-// One line as hashed: a line the comment pattern does not match is kept as written.
-function stripCommentPinValues(line: string, commentPattern: RegExp): string {
-  const comment = commentPattern.exec(line);
-  const span = comment?.indices?.[1];
-  if (!span) return line;
-  const [commentStart] = span;
+// Omit the equals sign and the full value run, including any trailing punctuation.
+function stripCommentPinValues(line: string, commentStart: number, links: readonly CommentLink[]): string {
   let stripped = '';
   let cursor = 0;
-  for (const { version, valueSpan } of readCommentLinks(comment?.[1])) {
+  for (const { version, valueSpan } of links) {
     if (version === null || !valueSpan || !VERSION_SHAPE_RE.test(version)) continue;
     stripped += line.slice(cursor, commentStart + valueSpan.start);
     cursor = commentStart + valueSpan.end;
@@ -259,12 +258,23 @@ function stripCommentPinValues(line: string, commentPattern: RegExp): string {
   return stripped + line.slice(cursor);
 }
 
-// Join the unit's lines with \n. Omit the equals sign and full value run of a pin in comment
-// text only if its value looks like a version after trimming trailing sentence punctuation.
+// Strip pin versions above the declaration. Mark bare keys anywhere in the unit by their zero-based
+// line and link positions. The marker ends with \n, while the joined source lines never do.
 export function unitText(text: string, lang: CodeLanguage, declLine: number): string {
   const { start, end } = unitRange(text, lang, declLine);
   const commentPattern = new RegExp(lang.comment, lang.comment.hasIndices ? lang.comment.flags : lang.comment.flags + 'd');
-  return linesOf(text).slice(start - 1, end).map(line => stripCommentPinValues(line, commentPattern)).join('\n');
+  const bareKeys: string[] = [];
+  const hashed = linesOf(text).slice(start - 1, end).map((line, lineIndex) => {
+    const comment = commentPattern.exec(line);
+    const span = comment?.indices?.[1];
+    if (!span) return line;
+    const links = readCommentLinks(comment?.[1]);
+    for (const [linkIndex, { bareKey }] of links.entries()) {
+      if (bareKey) bareKeys.push(`${lineIndex}:${linkIndex}`);
+    }
+    return start + lineIndex < declLine ? stripCommentPinValues(line, span[0], links) : line;
+  }).join('\n');
+  return bareKeys.length ? `${hashed}\n${bareKeys.join(',')}\n` : hashed;
 }
 
 // One unit per distinct declaration with an attached link, `sym:<name>` (a repeated name gets `#`
