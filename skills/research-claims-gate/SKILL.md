@@ -1,6 +1,6 @@
 ---
 name: research-claims-gate
-description: Use when a draft that cites vault evidence is about to be shown, sent or taught (a short lesson, a vault synthesis, a document the project's binding gates). Checks citations, derives the evidence list from the vault, dispatches fresh research-vault:claims-reviewer agents, and records the verdict in the claims ledger (the repo's, or the vault's for an entry outside any bound repo) keyed to the draft's content hash. Not a style check and not the research itself.
+description: Use when a draft that cites vault evidence is about to be shown, sent or taught (a short lesson, a vault synthesis, a document the project's binding gates). Checks citations, derives the evidence list from the vault, dispatches fresh research-vault:claims-reviewer agents, and records the verdict in the claims ledger (the repo's, or the vault's for an entry outside any bound repo) keyed to the draft's content hash. Not a style check or the research itself.
 argument-hint: "<draft path> [snippet and experiment ids]"
 ---
 # Claims gate
@@ -11,7 +11,7 @@ The Stop hook blocks the first stop each turn for changed gated files or existin
 
 ## Paths
 
-- CLI: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"`. Use the full CLI path with the plugin directory written out in every command and give that path to every subagent, because the plugin-root variable is unset in Bash for both the controller and its subagents. Run every command below from the bound repo root (the directory holding `.research-vault.json`). For a vault entry outside any bound repo, run from the vault's parent with `--vault <path>` or `RESEARCH_VAULT_PATH` set; the ledger then lives in the vault.
+- CLI: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"`. Use the full CLI path with the plugin directory written out in every command and give that path to every subagent, because the plugin-root variable is unset in Bash. Run every command below from the bound repo root (the directory holding `.research-vault.json`). For a vault entry outside any bound repo, run from the vault's parent with `--vault <path>` or `RESEARCH_VAULT_PATH` set; the ledger then lives in the vault.
 - Vault path: the `vault` value in `.research-vault.json`, as an absolute path.
 - `GATE-LOG.md`: in the teach workspace if the draft sits under a directory holding `MISSION.md`, else at the repo root. Append-only; do not edit earlier entries.
 
@@ -22,11 +22,10 @@ Run `gate next <draft>` until `next: none`. Follow its action and unlabelled com
 0. **Citations.** Fix the rows named by `gate next`. Capture missing evidence or re-verify stale entries.
 1. **Evidence list.** Run the `gate evidence` command printed by `gate next`.
    - Cite entries in prose, in a comment on its own line under the heading (`<!-- evidence: <id> <id> -->`), or in a short step's `data-cite`. A Markdown section can take its enclosing section's evidence. Keep claims out of units with no evidence. A summary can ask for the whole draft's evidence with `<!-- evidence: all -->` on its own line outside a code fence.
-   - A bound Markdown draft outside the vault can cite a repository file on its own line, for example `<!-- evidence-file: source cases/4711/facts.md -->`. Use `source` for a document, `snippet` for code and `experiment` for a run log. The path starts at the folder of `.research-vault.json`. Give a version in a log as `experiment` and prefer a log that gives its provider, date and outcome.
-   - Read the files named by the draft before sending them to a reviewer. Use the `--parts` command from `gate next` for these drafts, with a new folder outside the repository and the vault. In Codex, review these drafts with `host review codex`. Keep customer names out of paths and decision headings. Keep quotations from these files out of `GATE-LOG.md` and captures. Delete the `--parts` folder at `next: none` or when you start afresh.
+   - A bound Markdown draft outside the vault can name a repository file on its own line, e.g. `<!-- evidence-file: source cases/4711/facts.md -->`: `source` for a document, `snippet` for code, `experiment` for a run log, path from the folder of `.research-vault.json`. Give a version in an `experiment`, preferably a log with provider, date and outcome. Read these files before a reviewer does. Use the `--parts` command of `gate next` with a new folder outside the repository and the vault, or `host review codex` in Codex. Keep customer names out of paths and decision headings, and quotations out of `GATE-LOG.md` and captures. Delete the folder at `next: none` or a restart.
    - Keep the last line, `review hash: <hash>`, for recording. Copy the `changed units:`, `unit`, `verify <unit> <id>@<key>=<version>` and `reply format:` lines as printed. Omit `gate: ` stderr diagnostics.
-   - A JSON-quoted name with ` [name screened]` needed quoting or screening, e.g. for hidden characters, runs of spaces or `, `. Get real names from `gate evidence --changed --json`.
-   - Each `image: <workspace-relative path> sha256:<hash>` names a readable png, jpg, jpeg, gif, svg or webp referenced under `lessons/`, `reference/` or `assets/`. Claims about images omitted for their names are `unsupported` until renamed plainly.
+   - A JSON-quoted name with ` [name screened]` was quoted or screened. Get real names from `gate evidence --changed --json`.
+   - Each `image: <workspace-relative path> sha256:<hash>` names an image that the page references. Claims about images omitted for their names are `unsupported` until renamed plainly.
 
    To cite an excerpt of stored source paragraphs, run `capture --excerpt <source id> --passages <file> --title <title>`. Cite the id in a comment, in prose or in `data-cite`. `--extra` refuses excerpt ids. An excerpt stands in for the source and its address unless the draft or `--extra` names the source or a derived note. Cite the whole source alongside it for absences, broader generalisations or ambiguous passages. Whole-vault rounds can pass with excerpts. A change to stored source text ends verdicts resting on that excerpt.
 
@@ -37,7 +36,7 @@ Run `gate next <draft>` until `next: none`. Follow its action and unlabelled com
    - Cite an excerpt instead of a long source cited directly. A note can bring the whole source behind its cited excerpt.
 
    Restart at step 0 after changes. Use fresh hashes and rebuild any packet. If still over, use `--parts <new folder>` outside the vault for ordinary or final Markdown reviews with headings. Oversized sections can split by rows. Packets, code and pages use whole replies. Report oversized parts or rounds.
-2. **Dispatch.** ONE subagent: Agent tool, `subagent_type: research-vault:claims-reviewer` (use the qualified name), no `model`, not a fork. Send each whole-round prompt exactly:
+2. **Dispatch.** ONE subagent: Agent tool, `subagent_type: research-vault:claims-reviewer`, no `model`, not a fork. Send each whole-round prompt exactly:
 
    ```
    Draft: <absolute draft path>
@@ -61,15 +60,6 @@ Run `gate next <draft>` until `next: none`. Follow its action and unlabelled com
 3. **Reply and findings.** Outside the repo and vault use `gate reply <transcript> --out <new file>` or `gate reply <transcript> --replies <folder>` for `part-<n>-reply.md`. Pass link targets. Save replies verbatim, including delivered replies refused for text or round code. Record before acting. Two distinct unusable replies trigger `ask-person`. Narrow claims, capture evidence, or correct drafts. Check absence against whole sources. After round two change only the sentences a finding names. Change failed units only to correct them. Whitespace, heading or table header changes count as new text. After two failures or a final round, review changes and decide standing judgments. Cite finding IDs in append-only `GATE-LOG.md` decisions.
 4. **Record.** Run `gate record <draft> --reply <file> --expect <hash>` with the last evidence hash and the same `--extra` ids. Pass `--requested <model>/<effort>` for settings the session asked for and `--observed <model>/<effort>` only when the host reports them. For a decision on the merits, use the printed `MERIT "<heading>" --expect <hash>` command with the decision’s heading. Check any `unreviewed` units before deciding. Use `MERIT "<heading>" --manual` only at the user’s request.
 
-   For parts run `gate record <draft> --replies <folder>` with the same extra ids. Use `--final` for final parts. After an unusable reply, rename it before extracting a corrected copy, or repair syntax only. Replace only unusable replies. Reuse the folder or review hash and extra ids. At `next: ask-person`, stop for a person's inspection.
+   For parts run `gate record <draft> --replies <folder>` with the same extra ids. Use `--final` for final parts. After an unusable reply, rename it before extracting a corrected copy, or repair syntax only. Replace only unusable replies. Reuse the folder or review hash and extra ids. At `next: ask-person`, stop.
 
 5. **Present.** Show the draft with the reviewer's claim table.
-
-## Anti-patterns
-
-| Mistake | Do instead |
-|---|---|
-| A fork as the reviewer | `subagent_type: research-vault:claims-reviewer`, never a fork |
-| `model` on the spawn | Omit it; the agent file pins the model |
-| Summarising the investigation in the prompt | Draft, vault and evidence lines only |
-| Editing findings or summarising a reply before `gate record --reply` | Extract it verbatim. For an unusable reply, follow step 4 |
