@@ -78,7 +78,9 @@ test('fresh Codex review declares exact evidence and preserves policy, without w
     return response(answer(opts.input));
   } });
   assert.equal(r.verdict, 'PASS'); assert.equal(r.actualModel, null);
-  assert.equal(JSON.parse(readFileSync(options.out)).configuredModel, 'gpt-6.1-sol');
+  const report = JSON.parse(readFileSync(options.out));
+  assert.equal(report.configuredModel, 'gpt-6.1-sol');
+  assert.equal(report.role, 'claims-reviewer');
   assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
 });
 
@@ -156,11 +158,15 @@ test('host review codex reports the --out path and ledger status on stderr', t =
     `Codex review report: ${options.out}; ledger unchanged`);
 });
 
-test('host review codex gives the verdict scope only for claims reviews', t => {
+test('host review codex refuses the lesson-reader role without starting Codex or writing a report', t => {
   const options = setup(t);
-  const { result } = reviewWithFakeCodex({ ...options, fakeAnswer: () => 'VERDICT: READS' }, '--role', 'lesson-reader');
-  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
-  assert.doesNotMatch(result.stderr, /^Codex verdict /m);
+  const { result, marker } = reviewWithFakeCodex({ ...options, fakeAnswer: () => 'VERDICT: READS' }, '--role', 'lesson-reader');
+  assert.ifError(result.error);
+  assert.equal(existsSync(marker), false);
+  assertNoReviewOutput(options);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'error: role must be claims-reviewer\n');
 });
 
 test('host review codex refuses unread files before a failing claim with an empty fix', t => {
@@ -179,7 +185,7 @@ test('host review codex refuses unread files before a failing claim with an empt
 
 for (const [minutes, milliseconds, flags] of [
   [3, 180_000, []],
-  [30, 1_800_000, ['--role', 'lesson-reader', '--timeout', '30']],
+  [30, 1_800_000, ['--role', 'claims-reviewer', '--timeout', '30']],
 ]) {
   test(`host review codex reports a ${minutes}-minute timeout without writing a report`, t => {
     const { root, vault, draft, out } = setup(t);
@@ -233,10 +239,10 @@ test('host review codex still refuses a stale entry behind a matching pin when -
 test("S-23: SECURITY.md's inventory says what host review codex hands to codex and that RESEARCH_VAULT_ALLOW_NETWORK does not gate it", () => {
   const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
   const inventory = security.split('\n').find(line => line.startsWith('- **Programs it runs**'));
-  const handoff = '`host review codex` writes a prompt to the `codex` CLI with the body of the role\'s agent file and the draft path, ' +
-    'adding the vault path and evidence list for claims reviews and attaching the images on the evidence list of a claims-reviewed page as files.';
+  const handoff = '`host review codex` writes a prompt to the `codex` CLI with the claims reviewer policy, the draft and vault paths and the evidence list. ' +
+    'It attaches the images on that list as files.';
   const provider = '`RESEARCH_VAULT_ALLOW_NETWORK` does not gate the review, and the CLI reads files itself ' +
-    '(the draft and, for a claims review, the vault\'s entries; its read-only sandbox does not limit it to those) ' +
+    '(the draft and the vault\'s entries; its read-only sandbox does not limit it to those) ' +
     'and may send their contents, the prompt and the attached images to its model provider.';
   assert.ok(inventory?.includes(handoff), 'the inventory must state what the plugin hands to the CLI');
   assert.ok(inventory?.includes(provider), 'the inventory must state what may reach the model provider and that the plugin network gate does not apply');
@@ -363,16 +369,19 @@ test('review limits names and advises retrying when only other entries changed',
   assertNoReviewOutput(options);
 });
 
-test('lesson reader needs no vault and refuses to replace an existing report', t => {
-  const root = tmpVault('rv-reader-'); t.after(() => rmSync(root, { recursive: true, force: true }));
-  const draft = join(root, 'README.md'), out = join(root, 'reader.json');
-  writeFileSync(draft, '# Read this\n');
-  const result = runCodexReview(teachGate, { draft, out, role: 'lesson-reader' }, { spawn: (_command, args) => {
-    assert.ok(!args.includes('--output-schema'));
-    return response('Findings\nVERDICT: REVISE');
-  } });
-  assert.equal(result.verdict, 'REVISE');
-  assert.throws(() => runCodexReview(teachGate, { draft, out, role: 'lesson-reader' }), /already exists/);
+test('claims review refuses to replace an existing report and preserves its bytes', t => {
+  const options = setup(t);
+  const bytes = Buffer.from('existing report\n');
+  writeFileSync(options.out, bytes);
+  const { result, marker } = reviewWithFakeCodex(options, '--role', 'claims-reviewer');
+  assert.ifError(result.error);
+  assert.equal(existsSync(marker), false);
+  assert.deepEqual(readFileSync(options.out), bytes);
+  assert.equal(existsSync(unusablePath(options.out)), false);
+  assert.equal(existsSync(ledgerPath(options.root)), false);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'error: review output already exists; choose a new report path\n');
 });
 
 test('relative --vault becomes absolute before the fresh session starts', t => {

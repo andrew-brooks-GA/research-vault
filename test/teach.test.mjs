@@ -8,7 +8,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv } from './helpers.mjs';
 import { runFitFixtureNode } from './fit-fixture.mjs';
-import { workspaceBrief } from '../hooks/session-start.ts';
 import { footnoteCitations, progress, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
 import { progressHtml, progressText } from '../bin/lib/teach-pages.ts';
 
@@ -931,14 +930,21 @@ test('CLI teach lint with a positional path that is missing or lacks MISSION.md 
   assert.match(ok.stdout, /LESSON_SHAPE_BLOCK_MISSING/);
 });
 
-test('session brief names stale docs and the last attempt', () => {
+test('SessionStart prints no workspace line for a course with old and short lessons', t => {
   const ws = copyFixture();
-  const now = new Date();
-  assert.equal(workspaceBrief(ws, VAULT, now, 'learn/fx'),
-    'research-teach learn/fx: 1 reference doc(s) with a stale citation; last attempt 2/3 on 0001-good');
-  assert.equal(cli(['attempt', 'add', '--lesson', '0003-review-good', '--answers', '0,2,1', ws]).status, 0);
-  assert.equal(workspaceBrief(ws, VAULT, now, 'learn/fx'),
-    'research-teach learn/fx: 1 reference doc(s) with a stale citation; last attempt 3/3 on 0003-review-good');
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  fixtureVault(join(ws, 'research'));
+  writeFileSync(join(ws, '.research-vault.json'), '{"vault":"research"}\n');
+  mkdirSync(join(ws, 'short'));
+  cpSync(join(ROOT, 'skills/research-teach/short-examples/reading.html'), join(ws, 'short/0001-reading.html'));
+  const result = spawnSync(process.execPath, [join(ROOT, 'hooks/session-start.mjs')], {
+    input: JSON.stringify({ cwd: ws }), cwd: ws, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.equal(result.stdout.trimEnd().split('\n').length, 1, result.stdout);
+  assert.match(result.stdout, /^research-vault: \d+ entries; \d+ stale; .* \(project\)\n$/);
 });
 
 test('CLI teach progress prints every attempt per lesson with first, latest and best', () => {

@@ -130,9 +130,7 @@ function generatedSkill(text: string, project: string, launcher: string, model: 
   text = text.replaceAll('${CLAUDE_PLUGIN_ROOT}', () => root);
   const cli = `node ${shellQuote(launcher)}`;
   if (name === CLAIMS_SKILL) text = codexClaimsSkill(text, cli, model, effort);
-  text = text.replace(/Agent tool, `subagent_type: research-vault:lesson-reader`, no `model`, not a fork/g,
-    'fresh Codex CLI review using `host review codex --role lesson-reader --draft <path> --out <new-report.json>`');
-  text = text.replaceAll('research-vault:claims-reviewer', 'research-vault-claims-reviewer').replaceAll('research-vault:lesson-reader', 'research-vault-lesson-reader');
+  text = text.replaceAll('research-vault:claims-reviewer', 'research-vault-claims-reviewer');
   text = text.replace('Agent tool, `subagent_type: research-vault:short-reader`, no `model`, not a fork', 'the custom agent of that name, in a fresh session')
     .replaceAll('research-vault:short-reader', 'research-vault-short-reader');
   const end = text.startsWith('---\n') ? text.indexOf('\n---\n', FRONTMATTER_OPEN_LENGTH) + FRONTMATTER_CLOSE_LENGTH : 0;
@@ -144,7 +142,7 @@ function generatedSkill(text: string, project: string, launcher: string, model: 
     ? " The old flow's quote check fetches a page again when the vault holds no text for it or the stored text lacks a quote. If they agree or no user is present, use the sequential steps in Unprotected mode."
     : '';
   const reviews = name.startsWith('skills/research-teach/')
-    ? 'For reviews, this adapter replaces the Claude dispatch instructions below: use the installed CLI host review codex --role claims-reviewer (or lesson-reader) --draft <absolute-file> --out <new-report.json>, adding --extra <ids> for evidence not cited in the draft. It starts a fresh read-only CLI session with project instructions disabled, and does not write the claims ledger. For claims review, record the report with gate record <draft> --reply <report.json> --expect <reviewHash>, using the same --extra ids. Follow gate next <draft> and pass --final to the host review when the next step calls for a final round. Never substitute author self-review, reuse a conversation, or call a failed process a PASS. The generated custom agents are also available for explicit native dispatch where supported; their instructions are not an enforced Claude tool allowlist. The CLI review sandbox likewise does not restrict which files can be read; the evidence-only scope is an instruction.\n\n'
+    ? 'For claims reviews, this adapter replaces the Claude dispatch instructions below: use the installed CLI host review codex --role claims-reviewer --draft <absolute-file> --out <new-report.json>, adding --extra <ids> for evidence not cited in the draft. It starts a fresh read-only CLI session with project instructions disabled, and does not write the claims ledger. Record the report with gate record <draft> --reply <report.json> --expect <reviewHash>, using the same --extra ids. Follow gate next <draft> and pass --final to the host review when the next step calls for a final round. Never substitute author self-review, reuse a conversation, or call a failed process a PASS. The generated claims reviewer is also available for explicit native dispatch where supported; its instructions are not an enforced Claude tool allowlist. The CLI review sandbox likewise does not restrict which files can be read; the evidence-only scope is an instruction.\n\n'
     : '';
   return (adapter +
     `${questions} AskUserQuestion below describes the Claude interface, not a required Codex tool. Before any web research, explicitly search the vault: hosted web searches may not trigger local hooks.\n\n` +
@@ -186,7 +184,7 @@ export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT,
     files.set(`.agents/skills/${task}/SKILL.md`, Buffer.from(generatedSkill(body, project, launcher, model, effort, name)));
     files.set(`.agents/skills/${task}/agents/openai.yaml`, Buffer.from('policy:\n  allow_implicit_invocation: false\n'));
   }
-  for (const role of ['claims-reviewer', 'lesson-reader', 'short-reader']) {
+  for (const role of ['claims-reviewer', 'short-reader']) {
     const policy = readFileSync(join(packageRoot, `agents/${role}.md`), 'utf8');
     const body = codexInstructions(role, policy);
     // JSON string escaping is valid for these TOML basic strings, including newlines.

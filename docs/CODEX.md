@@ -30,7 +30,7 @@ The installer owns these paths:
 - `.research-vault-host/codex/`: a copied package and hash-checking launcher. The package has `SECURITY.md`, to which the installed skills link.
 - `.research-vault-host/codex-install.json`: ownership and content hashes.
 - `.agents/skills/`: the nine research skills and seven explicit task aliases, with teaching resources.
-- `.codex/agents/`: claims-reviewer, lesson-reader and short-reader definitions under research-vault-prefixed names.
+- `.codex/agents/`: claims-reviewer and short-reader definitions under research-vault-prefixed names.
 - `.codex/hooks.json`: generated hook registration, unless `--without-hooks` is specified.
 
 The installer checks ownership before replacing destination files; tests cover existing hooks, symlink and staging collisions. If you already have a hooks file, use `--without-hooks`; retain your settings and either use the explicit checks below or review and merge the adapter commands yourself. If you merge registrations manually, remove those registrations before uninstalling; they are not installer-owned. Do not register the same hook through two installations. Use one project installation rather than combining this route with another copy of the same Codex skills/plugin.
@@ -44,31 +44,30 @@ The nine full workflow skills retain their research names. Codex-generated instr
 
 There is no automatic interception guarantee for hosted web search. Search the vault explicitly before web research. The generated instructions and session hook repeat this requirement.
 
-## Claims review and lesson reading
+## Claims review
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 
-The review commands start `codex` from `PATH`, so the Codex CLI must be installed and authenticated (for example by signing in). The generated workflows use a new Codex CLI session for every review rather than resuming or forking the author's conversation:
+The review command starts `codex` from `PATH`, so the Codex CLI must be installed and authenticated (for example by signing in). The generated workflows use a new Codex CLI session for every claims review.
 
 ```sh
 node .research-vault-host/codex/run.mjs host review codex --role claims-reviewer --draft /absolute/path/to/draft.md --out /tmp/claims-review-1.json
-node .research-vault-host/codex/run.mjs host review codex --role lesson-reader --draft lessons/0001-topic.html --out /tmp/reader-review-1.json
 ```
 
-Both roles give the Codex process three minutes by default. Use `--timeout 30` to allow 30 minutes. A timeout exits 2, leaves no report and gives the retry option on stderr. See the [host command](REFERENCE.md#host) for the allowed range.
+The runner gives the Codex process three minutes by default. Use `--timeout 30` to allow 30 minutes. A timeout exits 2, leaves no report and gives the retry option on stderr. See the [host command](REFERENCE.md#host) for the allowed range.
 
-On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr. For a claims review it also says how many units the verdict covers, for example `Codex verdict PASS for the 2 units asked. gate record decides about the draft.` For a part, the line names the part. A `PASS` there says nothing about units that wait for a decision, scripts to acknowledge or versions to verify, and a final round is never recorded as a `PASS`.
+On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr. It also says how many units the verdict covers, for example `Codex verdict PASS for the 2 units asked. gate record decides about the draft.` For a part, the line names the part. A `PASS` there says nothing about units that wait for a decision, scripts to acknowledge or versions to verify, and a final round is never recorded as a `PASS`.
 
-- **0** for `PASS` from the claims reviewer or `READS` from the lesson reader.
-- **1** for `FAIL-as-sent` or `INCOMPLETE` from the claims reviewer or `REVISE` from the lesson reader.
-- **2** for a review refusal, review failure or flag error. A thrown review error prints an `error:` line on stderr. See [Commands](REFERENCE.md#commands) for flag diagnostics. Ignore any file at `--out` after exit 2.
+- **0** for `PASS`.
+- **1** for `FAIL-as-sent` or `INCOMPLETE`.
+- **2** for a review refusal, review failure or flag error. A thrown review error prints an `error:` line on stderr. See [Commands](REFERENCE.md#commands) for flag diagnostics. Ignore any file at `--out` after exit 2. The only accepted value for `--role` is `claims-reviewer`.
 
 A claims review is lost when an entry of the vault or a listed image changes before it ends, since the reviewer may search every entry. The error names what changed: `listed evidence`, `image` or `other entry`. If only other entries changed, review again when no other session writes to the vault.
 
-For evidence not cited in the draft, add `--extra <comma-separated-entry-ids>`. The claims path checks citations and constructs the changed-unit evidence list. It refuses stale/superseded or uncovered extra evidence. The reader can review a lesson or workspace README without a vault. Choose a new `--out` path in an existing folder. For claims reviews, the path with `.unusable.txt` appended must also be new.
+For evidence not cited in the draft, add `--extra <comma-separated-entry-ids>`. The runner checks citations and constructs the changed-unit evidence list. It refuses stale/superseded or uncovered extra evidence. Choose a new `--out` path in an existing folder. The path with `.unusable.txt` appended must also be new.
 
 The default configured model is `gpt-6.1-sol` with `high` effort; use `--model` and `--effort` explicitly to choose another available configuration. The install-time options set the generated native agent definitions and generated review commands. Direct review-time options set the fresh CLI process; a manually entered review command without those options uses the CLI defaults. A process error is an error, not a fallback to another model or an author-written verdict.
 
-The runner passes flags requesting disabled project instruction loading, hooks, plugins, apps, memories and web search for its new read-only CLI session. The CLI and native Codex claims reviewers both get instructions for one JSON object without a code fence, verdict line or other text. The claims path checks the structured reply and the draft and evidence snapshots. The lesson reader checks its verdict line. Both require a completed process. Its JSON report names the mechanism, configured model/effort, policy and input hashes, verdict and response. Actual model identity is recorded as unknown because this runner does not establish it from runtime events.
+The runner passes flags requesting disabled project instruction loading, hooks, plugins, apps, memories and web search for its new read-only CLI session. The CLI and native Codex claims reviewers both get instructions for one JSON object without a code fence, verdict line or other text. The runner requires a completed process and checks the structured reply and the draft and evidence snapshots. Its JSON report names the mechanism, configured model/effort, policy and input hashes, verdict and response. Actual model identity is recorded as unknown because this runner does not establish it from runtime events.
 
 The read-only sandbox is not a file-read or tool allowlist. Evidence-only access remains a reviewer instruction; this is not the same enforcement as Claude's declared Read/Grep/Glob list. Treat generated native Codex agents as operating within the host permission configuration; the generated definitions do not establish a separate file allowlist. Stronger isolated review bundles and strict ledger provenance are separate hardening work, not guarantees of this integration.
 
@@ -93,16 +92,12 @@ Open another entry only if the permitted search finds it or an `open finding` li
 
 Paste the output of `gate evidence <draft> --changed --bare` below those lines. Leave out the review hash line and stderr diagnostics. Use the same `--extra` ids and add `--final` for a final round. Save the reviewer's last message unchanged. Record it with `gate record <draft> --reply <file> --expect <hash> --requested <model>/<effort> --host codex/native-agent`, using the hash from `gate evidence` and the same `--extra` ids. Then run `gate next`.
 
-Record lesson reader results in the teaching gate log.
-
-With Codex as the host, `gate fit` prints a refusal for missing reader replies on lessons whose rubrics have reader lines, so those lessons cannot be published or exported yet.
-
 ## Hooks and explicit checks
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 
 The Codex adapter defines handler mappings for SessionStart, PreToolUse, PostToolUse and Stop. When Stop blocks for a draft without a verdict, its message has the command `node '<launcher>' gate next '<absolute path>'`, unless the path cannot be printed as it is. It translates apply_patch headers into a deduplicated set of created, updated, moved and deleted paths. The adapter error branch defines a warning system message; run the explicit checks instead of treating a skipped hook as success. Shell commands that edit files are not parsed as patches.
 
-When hooks are unavailable or disabled, use the pinned launcher for search before web research, `lint --fix` after vault edits, `check --check <file>` for citations, `gate status <file> --check` before completing a gated draft, and `gate staged --check` before committing. For the session brief, run the installed `hooks/codex.mjs SessionStart` with a JSON event containing the current working directory. Contributors can run `node scripts/deps.mjs <edited-path>` in the source checkout for dependency advice; the adapter also offers a Dependencies event for an explicitly registered development hook.
+When hooks are unavailable or disabled, use the pinned launcher for search before web research, `lint --fix` after vault edits, `check --check <file>` for citations, `gate status <file> --check` before completing a gated draft, and `gate staged --check` before committing. For the vault summary and any claims reviewer notice, run the installed `hooks/codex.mjs SessionStart` with a JSON event containing the current working directory. Contributors can run `node scripts/deps.mjs <edited-path>` in the source checkout for dependency advice; the adapter also offers a Dependencies event for an explicitly registered development hook.
 
 ## Upgrade and uninstall
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
@@ -120,7 +115,7 @@ Status lists changed or missing owned files. Upgrade and uninstall refuse those 
 ## Validation scope
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 
-Live fixtures were run on macOS with Codex CLI 0.169.0: supported and unsupported claims returned PASS and FAIL-as-sent, the lesson reader returned REVISE for an incomplete page, and recorded SessionStart/PostToolUse/Stop events included a blocking Stop followed by its recursion guard.
+Live fixtures on macOS with Codex CLI 0.169.0 returned `PASS` for supported claims and `FAIL-as-sent` for unsupported claims. The recorded SessionStart, PostToolUse and Stop events included a blocking Stop followed by its recursion guard.
 
 On 2026-12-30 three authenticated claims reviews ran on Linux, while this version was being built, with Codex CLI 0.180.0 and the settings `gpt-6.2-sol` and `high`. They recorded `FAIL-as-sent`, `PASS` after a correction, and `PASS` against a vault of about 3,600 entries, with a report of 599,854 bytes. The live checks of this version did not cover macOS or another Codex version.
 

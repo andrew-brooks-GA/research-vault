@@ -242,7 +242,7 @@ function assertHostRefusal(root, args, stderr) {
   assert.deepEqual(before.map(name => readFileSync(join(root, name))), bytes);
 }
 
-const hostUsage = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file (--out report [--role claims-reviewer|lesson-reader] | --part <n> --replies <folder>) [--extra ids] [--final] [--timeout <minutes>]\n';
+const hostUsage = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file (--out report [--role claims-reviewer] | --part <n> --replies <folder>) [--extra ids] [--final] [--timeout <minutes>]\n';
 
 test('host nosuch codex prints usage and exits 2', t => {
   assertHostRefusal(project(t), ['nosuch', 'codex'], hostUsage);
@@ -266,6 +266,11 @@ test('host review codex without --out requires a new report path and exits 2', t
     'error: host review codex requires --draft and a new --out report path\n');
 });
 
+test('host review codex rejects lesson-reader before requiring a draft or report path', t => {
+  assertHostRefusal(reviewProject(t), ['review', 'codex', '--role', 'lesson-reader'],
+    'error: role must be claims-reviewer\n');
+});
+
 test('reviewTimeout converts 30 minutes to milliseconds', async () => {
   const { reviewTimeout } = await import('../bin/commands/host.ts');
   assert.equal(reviewTimeout('30'), 1_800_000);
@@ -274,24 +279,24 @@ test('reviewTimeout converts 30 minutes to milliseconds', async () => {
 for (const value of ['0', '1.5', '121', 'ten']) {
   test(`host review codex refuses --timeout ${value} before starting codex`, t => {
     assertHostRefusal(reviewProject(t), ['review', 'codex', '--draft', 'draft.md', '--out', 'new-report.json',
-      '--role', 'lesson-reader', '--timeout', value], 'error: --timeout takes a whole number of minutes from 1 to 120\n');
+      '--role', 'claims-reviewer', '--timeout', value], 'error: --timeout takes a whole number of minutes from 1 to 120\n');
   });
 }
 
 test('host review codex requires a value after --timeout before starting codex', t => {
   assertHostRefusal(reviewProject(t), ['review', 'codex', '--draft', 'draft.md', '--out', 'new-report.json',
-    '--role', 'lesson-reader', '--timeout'], 'research-vault host: option --timeout needs a value\n');
+    '--role', 'claims-reviewer', '--timeout'], 'research-vault host: option --timeout needs a value\n');
 });
 
 for (const [flag, value, message] of [
-  ['--role', 'unknown', 'role must be claims-reviewer or lesson-reader'],
+  ['--role', 'unknown', 'role must be claims-reviewer'],
   ['--model', 'bad model', 'invalid Codex model or effort'],
   ['--effort', 'unknown', 'invalid Codex model or effort'],
 ]) {
   test(`host review codex forwards ${flag} for validation`, t => {
     const root = reviewProject(t);
     assertHostRefusal(root, ['review', 'codex', '--draft', 'draft.md', '--out', 'report.json',
-      '--role', 'lesson-reader', flag, value], `error: ${message}\n`);
+      flag, value], `error: ${message}\n`);
   });
 }
 
@@ -423,6 +428,20 @@ test('the generated Codex short course start line runs the checked launcher', t 
   const handover = skill.split('## Open and hand over')[1] ?? '';
   const start = handover.match(/^`([^`\n]* teach serve <workspace>)`$/m)?.[1];
   assert.equal(start, `${cli} teach serve <workspace>`);
+});
+
+test('the installed short format dispatches the native short reader', t => {
+  const { skill, root } = installedSkill(t, 'research-teach', 'SHORT-FORMAT.md');
+  assert.ok(skill.includes('Dispatch ONE `research-vault-short-reader` agent (the custom agent of that name, in a fresh session) with a prompt that is exactly what `teach reader <page>` prints.'));
+  assert.doesNotMatch(skill, /lesson-reader/);
+  const agent = readFileSync(join(root, '.codex/agents/research-vault-short-reader.toml'), 'utf8');
+  assert.match(agent, /^name = "research-vault-short-reader"$/m);
+});
+
+test('Codex install leaves out the long lesson reader', t => {
+  const { files } = installationFiles(project(t));
+  assert.equal(files.has('.codex/agents/research-vault-lesson-reader.toml'), false);
+  assert.equal(files.has('.research-vault-host/codex/package/agents/lesson-reader.md'), false);
 });
 
 test('Codex install leaves out the long teaching guides and Docker baseline', t => {
@@ -744,7 +763,7 @@ function packageWithSkill(t, name, body) {
   }
   mkdirSync(join(packageRoot, dirname(name)), { recursive: true });
   for (const file of ['package.json', 'SECURITY.md', 'docs/REFERENCE.md', 'docs/ORCHESTRATOR-INTEGRATION.md', 'docs/CODEX.md', 'docs/FINETUNING.md',
-    'agents/claims-reviewer.md', 'agents/lesson-reader.md', 'agents/short-reader.md']) {
+    'agents/claims-reviewer.md', 'agents/short-reader.md']) {
     writeFileSync(join(packageRoot, file), readFileSync(join(REPO_ROOT, file)));
   }
   writeFileSync(join(packageRoot, name), body);
@@ -850,7 +869,7 @@ test('the generated Codex audit omits review dispatch reserved for teaching skil
   assert.doesNotMatch(audit, /host review codex/);
   assert.match(audit, /The session, and each agent it uses, needs web access\./);
   for (const [name, body] of generated) {
-    assert.equal(body.toString().includes('For reviews, this adapter replaces the Claude dispatch instructions below:'),
+    assert.equal(body.toString().includes('For claims reviews, this adapter replaces the Claude dispatch instructions below:'),
       name.startsWith('.agents/skills/research-teach/'), name);
   }
 });
