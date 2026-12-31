@@ -65,7 +65,8 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
   if (chunk !== null && (chunk < 1 || overlap < 0 || overlap >= chunk)) throw new Error('--chunk must be at least 1 and --overlap at least 0 and below --chunk');
   const schema = opts.freshOnly || opts.minAuthority ? loadSchema(opts.pluginRoot || PLUGIN_ROOT, { vaultPath }) : null;
   const tiers: readonly unknown[] = schema?.taxonomy.authority_tier ?? [];
-  if (opts.minAuthority && !tiers.includes(opts.minAuthority)) throw new Error(`--min-authority must be one of ${tiers.join(', ')}`);
+  const maxTierRank = opts.minAuthority ? tiers.indexOf(opts.minAuthority) : undefined;
+  if (maxTierRank === -1) throw new Error(`--min-authority must be one of ${tiers.join(', ')}`);
   const now = new Date(opts.now || isoDay(new Date()));
   let records: ExportRecord[] = [];
   const entries: { id: string; private?: boolean | undefined }[] = [];
@@ -82,7 +83,10 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
       if (schema === null) throw new Error('buildExport: expected a schema for --fresh-only');
       if (data.status === 'superseded' || staleness({ volatility: data.volatility, last_verified: last }, schema, now)) continue;
     }
-    if (opts.minAuthority && data.type === 'source' && data.authority_tier && tiers.indexOf(data.authority_tier) > tiers.indexOf(opts.minAuthority)) continue;
+    if (maxTierRank !== undefined && data.type === 'source' && data.authority_tier !== undefined) {
+      const rank = tiers.indexOf(data.authority_tier);
+      if (rank === -1 || rank > maxTierRank) continue;
+    }
     const meta = { id, type: data.type, last_verified: last, topics: data.topics || [], authority_tier: data.authority_tier ?? null, volatility: data.volatility ?? null, source_url: data.source_url ?? null };
     if (data.type === 'question') {
       if (data.state !== 'answered' || !data.answer_summary) continue;

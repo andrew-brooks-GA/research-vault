@@ -477,3 +477,22 @@ test('export warns with up to five entry ids and leaves the token in the exporte
   assert.equal(result.stderr.includes(token), false);
   assert.equal(JSON.parse(result.stdout.split('\n')[0]).output, token);
 });
+
+test('export --min-authority drops sources whose present tier is outside the taxonomy', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  for (const [name, fields] of [
+    ['misspelled', { authority_tier: 'primry' }],
+    ['empty', { authority_tier: '' }],
+    ['primary', { authority_tier: 'primary' }],
+    ['untiered', {}],
+  ]) {
+    handWrite(vault, 'sources', 'source', `2026-01-01-${name}`, {
+      source_type: 'article', source_url: `https://e.com/${name}`, ...fields,
+    });
+  }
+  const result = runExport(vault, '--scope', 'source', '--min-authority', 'primary');
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(exportedIds(result), ['2026-01-01-primary', '2026-01-01-untiered']);
+});

@@ -1756,6 +1756,8 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/secrets.ts', endpoint, 'the diagnostic explains how to handle a token-shaped value', 'take it out before the vault is committed or shared']),
   ...['test/export.test.mjs', 'test/embed.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/exportjsonl.ts', endpoint, 'the egress notice points to lint for the line number', 'research-vault lint --check names the line']),
+  ...['test/export.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['bin/lib/exportjsonl.ts', endpoint, 'export applies the taxonomy rank to sources with a present tier', '--min-authority']),
   ['bin/lib/fsutil.ts', 'test/lintwarn.test.mjs', 'the late-contributor test depends on visiting notes and sorting filenames there', 'notes'],
   ['bin/lib/capture-operation.ts', 'test/vault-links.test.mjs', 'the linked destination refusal message', 'destination is not a regular file'],
   ['bin/commands/search.ts', 'test/vault-links.test.mjs', 'the warning for an outside usage log', 'usage log was not written because it resolves outside the vault'],
