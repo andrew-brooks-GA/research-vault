@@ -382,6 +382,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/host.ts', 'docs/CODEX.md', 'the line on what a Codex claims verdict covers', 'gate record decides about the draft.'],
   ['bin/commands/host.ts', 'docs/CODEX.md', 'the options for a review in parts', '--part <n> --replies <folder>'],
   ['skills/research-verify/SKILL.md', 'bin/lib/host-install.ts', 'the installer puts the Codex agent in place of the Claude one', '--by-id claude'],
+  ['skills/research-orchestrate/SKILL.md', 'bin/lib/host-install.ts', 'a heading that bounds the part cut from the Codex copy', '### Workflow'],
+  ['skills/research-orchestrate/SKILL.md', 'bin/lib/host-install.ts', 'a heading that bounds the part cut from the Codex copy', '### Sequential steps and recovery'],
   ['bin/commands/gate.ts', 'docs/REFERENCE.md', 'the flag for the host and mechanism of a review', '--host <host>/<mechanism>'],
   ['bin/commands/host.ts', 'test/host-install.test.mjs', 'the host usage tests pin the timeout option', '--timeout <minutes>'],
   ['bin/lib/codex-review.ts', 'test/codex-review.test.mjs', 'the review tests pin the timeout retry advice', 'Allow more time with --timeout <minutes>'],

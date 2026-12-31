@@ -42,6 +42,7 @@ function generatedMarkdown(t) {
 }
 
 const CLAIMS_SKILL = 'skills/research-claims-gate/SKILL.md';
+const ORCHESTRATE_SKILL = 'skills/research-orchestrate/SKILL.md';
 
 function installedSkill(t, name, file = 'SKILL.md', options) {
   const root = realpathSync(project(t));
@@ -660,6 +661,20 @@ test('the Codex claims skill leaves prompt assembly and the report hash to the r
   assert.match(skill, /The runner builds the review prompt\. Take `reviewHash` from the report\./);
 });
 
+function packageWithSkill(t, name, body) {
+  const packageRoot = project(t);
+  for (const folder of 'bin schema hooks agents workflows commands scripts vault-template .claude-plugin docs'.split(' ')) {
+    mkdirSync(join(packageRoot, folder), { recursive: true });
+  }
+  mkdirSync(join(packageRoot, dirname(name)), { recursive: true });
+  for (const file of ['package.json', 'SECURITY.md', 'docs/REFERENCE.md', 'docs/ORCHESTRATOR-INTEGRATION.md', 'docs/CODEX.md', 'docs/FINETUNING.md',
+    'agents/claims-reviewer.md', 'agents/lesson-reader.md', 'agents/short-reader.md']) {
+    writeFileSync(join(packageRoot, file), readFileSync(join(REPO_ROOT, file)));
+  }
+  writeFileSync(join(packageRoot, name), body);
+  return packageRoot;
+}
+
 for (const [passage, words] of [
   ['packet step', '1b. **Packet'],
   ['review notifications', 'Background notifications start new turns. While review runs, report it pending and stop.'],
@@ -669,22 +684,14 @@ for (const [passage, words] of [
   ['merits decision', 'only at the user’s request.'],
 ]) {
   test(`the Codex installer refuses a claims skill missing its ${passage} passage`, t => {
-    const root = project(t), packageRoot = project(t);
-    for (const folder of 'bin schema hooks agents skills/research-claims-gate workflows commands scripts vault-template .claude-plugin docs'.split(' ')) {
-      mkdirSync(join(packageRoot, folder), { recursive: true });
-    }
-    for (const file of ['package.json', 'SECURITY.md', 'docs/REFERENCE.md', 'docs/ORCHESTRATOR-INTEGRATION.md', 'docs/CODEX.md', 'docs/FINETUNING.md',
-      'agents/claims-reviewer.md', 'agents/lesson-reader.md', 'agents/short-reader.md']) {
-      writeFileSync(join(packageRoot, file), readFileSync(join(REPO_ROOT, file)));
-    }
-    const source = join(packageRoot, CLAIMS_SKILL);
+    const root = project(t);
     const text = readFileSync(join(REPO_ROOT, CLAIMS_SKILL), 'utf8').replace(words, '');
-    writeFileSync(source, text);
+    const packageRoot = packageWithSkill(t, CLAIMS_SKILL, text);
     assert.throws(() => manageCodex(root, 'install', { packageRoot }), {
       message: `claims gate skill is missing its ${passage} passage: ${words}`,
     });
     assert.deepEqual(readdirSync(root), []);
-    assert.equal(readFileSync(source, 'utf8'), text);
+    assert.equal(readFileSync(join(packageRoot, CLAIMS_SKILL), 'utf8'), text);
   });
 }
 
@@ -744,15 +751,42 @@ test('the generated Codex lesson-reader dispatch uses the checked launcher', t =
   assert.ok(main.skill.includes(`\n- CLI: \`${main.cli}\`.`), `CLI for lesson-reader must be ${main.cli}`);
 });
 
-test('the Codex orchestrate skill names a script pinned in the installation manifest', t => {
+test('the generated Codex research skill gives only sequential steps with the pinned workflow reference', t => {
   const root = project(t);
   manageCodex(root, 'install');
   const skill = readFileSync(join(root, '.agents/skills/research-orchestrate/SKILL.md'), 'utf8');
   const name = '.agents/skills/research-orchestrate/workflow';
   const path = join(realpathSync(root), name);
-  assert.ok(skill.includes(`\`${path}\``), 'the generated skill names the installed Codex script');
+  assert.doesNotMatch(skill, /\bargs\.|\bagent\(|\bopus\b|^### Workflow$/m);
+  const steps = skill.split('\n### Sequential steps and recovery\n')[1];
+  assert.ok(steps?.includes(`1. Read [\`${path}\`](workflow). Follow its Research prompt`));
+  assert.match(steps, /2\. Make one page list\..*Merge pages with the same repaired address.*`maybeSameAs`.*Number the pages and claims.*If no page remains, stop and tell the user\./);
+  assert.match(steps, /3\. As the only writer, follow the whole Write prompt\. Start with the one-command-at-a-time rule and the lock and manifest instructions before step 1\..*"Stop with status failed" means stop and tell the user the reason\./);
   const { files } = JSON.parse(readFileSync(join(root, '.research-vault-host/codex-install.json'), 'utf8'));
   assert.equal(files[name], createHash('sha256').update(readFileSync(path)).digest('hex'));
+});
+
+for (const heading of ['### Workflow', '### Sequential steps and recovery']) {
+  test(`the Codex installer refuses a research skill missing ${heading} without writes`, t => {
+    const root = project(t);
+    const text = readFileSync(join(REPO_ROOT, ORCHESTRATE_SKILL), 'utf8').replace(`\n${heading}\n`, '\n');
+    const packageRoot = packageWithSkill(t, ORCHESTRATE_SKILL, text);
+    assert.throws(() => manageCodex(root, 'install', { packageRoot }),
+      { message: `research orchestrate skill is missing its ${heading} heading${heading === '### Workflow' ? '' : ' after ### Workflow'}` });
+    assert.deepEqual(readdirSync(root), []);
+    assert.equal(readFileSync(join(packageRoot, ORCHESTRATE_SKILL), 'utf8'), text);
+  });
+}
+
+test('the generated Codex audit omits review dispatch reserved for teaching skills', t => {
+  const generated = new Map(generatedMarkdown(t));
+  const audit = generated.get('.agents/skills/research-review/SKILL.md').toString();
+  assert.doesNotMatch(audit, /host review codex/);
+  assert.match(audit, /The session, and each agent it uses, needs web access\./);
+  for (const [name, body] of generated) {
+    assert.equal(body.toString().includes('For reviews, this adapter replaces the Claude dispatch instructions below:'),
+      name.startsWith('.agents/skills/research-teach/'), name);
+  }
 });
 
 // Issue 72 item 10: the Codex copy of the orchestrate script runs the pinned launcher, whatever args.cli names.
@@ -806,10 +840,10 @@ test('only the generated research skill and command adapter point to Unprotected
   }
 });
 
-test('every generated web research warning calls for repeating it in the final answer', t => {
+test('every generated web research warning calls for repeating it after a web request', t => {
   for (const [name, body] of generatedMarkdown(t)) {
     const adapter = body.toString().split('\n## Codex adapter\n')[1].split('\n## ')[0];
-    assert.equal(adapter.includes('Repeat the warning in the final answer.'), name !== `.agents/${CLAIMS_SKILL}`, name);
+    assert.equal(adapter.includes('If you made a web request, repeat the warning in the final answer.'), name !== `.agents/${CLAIMS_SKILL}`, name);
   }
 });
 

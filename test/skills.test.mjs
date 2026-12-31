@@ -337,7 +337,11 @@ test('the orchestrate skill\'s reference script is a Workflow script', () => {
   // The lanes are the user's choice: the script reads them from args and holds no list of its own.
   assert.ok(script.includes('const lanes = args.lanes') && !/const lanes = \[/.test(script), 'lanes come from args.lanes');
   assert.ok(script.includes('args.pagesPerLane') && script.includes('up to ${PER_LANE} of the most authoritative URLs'), 'pages a lane come from args');
-  for (const s of ['Interview the user once', '`args.lanes`', '`args.pagesPerLane`', 'Do not add a requirement the user did not state']) assert.ok(skill.includes(s), s);
+  const interview = orchestrateSection('1. Clarify, then check the vault first');
+  for (const s of ['Interview the user once', 'Do not add a requirement the user did not state']) assert.ok(interview.includes(s), s);
+  assert.doesNotMatch(interview, /\bargs\./);
+  const workflow = skill.split('\n### Workflow\n')[1].split('\n### ')[0];
+  assert.match(workflow, /`lanes` and `pagesPerLane` via `args`/);
   // Every agent names its model: one with none runs on the session's model, whatever that is.
   const agents = code.match(/(?<![.\w$])agent\(/g).length;
   assert.ok(agents >= 3);
@@ -383,9 +387,10 @@ test('the orchestrate script hands the Write step https addresses and no version
   for (const s of ['[--subject-name <subjectName>] [--subject-version <subjectVersion>]', 'Pass each of the two only when the page has that field; never make up a version.', 'A PDF may give no text to check (the one PDF probed gave none): where a paper or a report has an HTML page of its full text, read that page and give its address; give a PDF address only when there is none, and its quotes may then stay unchecked.']) assert.ok(script.includes(s), s);
   for (const s of ['A PDF source answers `no-text`', '`capture --fill <id> --content-file <file> --ack-data-egress`']) assert.ok(skill.includes(s), s);
   // The unprotected sequential steps list the same nine words.
-  const byHand = skill.slice(skill.indexOf("The script's address repair does not run here")).split('\n')[0];
+  const byHand = skill.split('\n').find(line => line.startsWith('2. Make one page list.'));
+  assert.ok(byHand);
   assert.deepEqual([...byHand.matchAll(/`([a-z]+)`/g)].map((m) => m[1]), inFill);
-  for (const s of ['give an `http://` address with no port in its `https://` form', 'pass no `--subject-version`']) assert.ok(byHand.includes(s), s);
+  for (const s of ['Give an `http://` address with no port in its `https://` form', 'pass no `--subject-version`']) assert.ok(byHand.includes(s), s);
 });
 
 // Issue 73: a raw file and its rendered page are one document at two addresses. The script marks the second page,
@@ -419,7 +424,7 @@ test('the orchestrate script marks a page that may be a second address of an ear
   for (const s of [
     'capture each `source`, a page marked `maybeSameAs` only when the quote check says it is another document or the page the mark names has no source or failed;',
     'A page marked `maybeSameAs` gets no source of its own when more than half of its quotes are found in the text of the page the mark names',
-    'The script\'s mark for one document at two addresses does not run here either: when two kept pages on different hosts have the same last path segment, less its extension, and the same subject version or none on both, and that name is not "index" or "readme"',
+    "Apply the workflow's `maybeSameAs` rule to pages at different addresses.",
   ]) assert.ok(skill.includes(s), s);
 });
 
@@ -446,7 +451,7 @@ test('source scan: the unprotected section names its installed workflow file', (
 
 // Guard the research interview and protected run instructions in the sections the session uses.
 for (const [name, pattern] of [
-  ['the source kinds interview limits the run to eight readers', /\*\*Kinds of source\*\*.*one reader for each kind, eight at most/],
+  ['the source kinds interview offers up to eight kinds', /\*\*Kinds of source\*\* \(eight at most\)/],
   ['the breadth interview offers two or four pages per lane', /\*\*Breadth\*\*.*two pages a lane, or four/],
   ['the page text interview describes storing a copy or refetching for quotes', /\*\*Page text\*\*.*--store-text.*may this run store page text.*a copy of someone else's page kept in the vault\. Without it, the protected step may fetch pages again as needed to check quotes\./],
   ['protected start derives live checking from storage and defaults to no storage', /With `--store-text yes` pass `--live-check no`\. With `--store-text no` pass `--live-check yes`\. With no user use `--store-text no --live-check yes`/],

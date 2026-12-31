@@ -49,6 +49,7 @@ Use one version of the plugin for everything that reads or writes a ledger: Clau
 - The Stop hook of a Codex installation prints a `gate next` command that runs as it is, with the installed launcher and the full path of the draft.
 - The recipes in the skills and templates pass `--by-id`, so a check or a fill that an agent makes is recorded as an agent's. Before, many were recorded as made by a person. `init --refresh-docs` does not update templates: copy `verify-entry.md` and `probe-tool.md` from the plugin's `vault-template/` to `meta/prompt-templates/` of your vault.
 - The audit and authoring skills say that the citation report sees URLs and vault ids, not bare version numbers or defaults, and that those have to be looked for by hand.
+- The Codex research skill is one sequential procedure, without instructions for Claude's workers. The generated audit no longer has the paragraph on dispatching reviews. Run the install command again to get the changed skills.
 
 **Upgrade note.** `lint`, `advise` and `check` can flag many more sources as unverified, most of them filled with `capture --fill`. On copies of two vaults, 349 sources were flagged instead of 94, and 374 instead of 9. Nothing in the vault changes. To clear a mark, compare the entry with its page and record the check, as the `research-verify` skill describes.
 

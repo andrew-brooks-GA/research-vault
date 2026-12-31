@@ -103,13 +103,16 @@ function generatedWorkflow(text: string, launcher: string) {
 }
 
 function unprotectedSkill(text: string): string {
-  // Keep the shared setup and the original workflow reference for its numbered Write steps.
-  return text.replace(/^## 2\. Run the workflow\n[\s\S]*?(?=^## Unprotected mode$)/m, '')
+  const workflow = text.search(/^### Workflow$/m);
+  if (workflow === -1) throw new Error('research orchestrate skill is missing its ### Workflow heading');
+  const sequential = text.search(/^### Sequential steps and recovery$/m);
+  if (sequential < workflow) throw new Error('research orchestrate skill is missing its ### Sequential steps and recovery heading after ### Workflow');
+  return (text.slice(0, workflow) + text.slice(sequential))
+    .replace(/^## 2\. Run the workflow\n[\s\S]*?(?=^## Unprotected mode$)/m, '')
     .replace(/^- In a protected run .*\n/m, '')
     .replace('final answer (§3).', 'final answer (Unprotected mode).')
     .replace('the protected step may fetch pages again as needed to check quotes.', 'the old flow still fetches pages again for quote checks.')
-    .replace("; when this run stored page text, its step 1b can cut the first round's evidence to a packet with this run's key", '')
-    .replace("and pass its text, adapted to the question, as the Workflow tool's script.", 'for the numbered Write steps used in sequential mode.');
+    .replace("; when this run stored page text, its step 1b can cut the first round's evidence to a packet with this run's key", '');
 }
 
 function generatedSkill(text: string, project: string, launcher: string, model: string, effort: string, name: string) {
@@ -140,10 +143,13 @@ function generatedSkill(text: string, project: string, launcher: string, model: 
   const researchSteps = name === ORCHESTRATE_SKILL || name === 'commands/research.md'
     ? " The old flow's quote check fetches a page again when the vault holds no text for it or the stored text lacks a quote. If they agree or no user is present, use the sequential steps in Unprotected mode."
     : '';
+  const reviews = name.startsWith('skills/research-teach/')
+    ? 'For reviews, this adapter replaces the Claude dispatch instructions below: use the installed CLI host review codex --role claims-reviewer (or lesson-reader) --draft <absolute-file> --out <new-report.json>, adding --extra <ids> for evidence not cited in the draft. It starts a fresh read-only CLI session with project instructions disabled, and does not write the claims ledger. For claims review, record the report with gate record <draft> --reply <report.json> --expect <reviewHash>, using the same --extra ids. Follow gate next <draft> and pass --final to the host review when the next step calls for a final round. Never substitute author self-review, reuse a conversation, or call a failed process a PASS. The generated custom agents are also available for explicit native dispatch where supported; their instructions are not an enforced Claude tool allowlist. The CLI review sandbox likewise does not restrict which files can be read; the evidence-only scope is an instruction.\n\n'
+    : '';
   return (adapter +
     `${questions} AskUserQuestion below describes the Claude interface, not a required Codex tool. Before any web research, explicitly search the vault: hosted web searches may not trigger local hooks.\n\n` +
-    `This host runs research unprotected. Show this warning before any unprotected web request and ask a user once whether to proceed.${researchSteps} Repeat the warning in the final answer. ${UNPROTECTED_RESEARCH_WARNING}\n\n` +
-    'For reviews, this adapter replaces the Claude dispatch instructions below: use the installed CLI host review codex --role claims-reviewer (or lesson-reader) --draft <absolute-file> --out <new-report.json>, adding --extra <ids> for evidence not cited in the draft. It starts a fresh read-only CLI session with project instructions disabled, and does not write the claims ledger. For claims review, record the report with gate record <draft> --reply <report.json> --expect <reviewHash>, using the same --extra ids. Follow gate next <draft> and pass --final to the host review when the next step calls for a final round. Never substitute author self-review, reuse a conversation, or call a failed process a PASS. The generated custom agents are also available for explicit native dispatch where supported; their instructions are not an enforced Claude tool allowlist. The CLI review sandbox likewise does not restrict which files can be read; the evidence-only scope is an instruction.\n\n' + text.slice(end)).replaceAll('host review codex --role', `host review codex --model ${model} --effort ${effort} --role`);
+    `This host runs research unprotected. Show this warning before any unprotected web request and ask a user once whether to proceed.${researchSteps} If you made a web request, repeat the warning in the final answer. ${UNPROTECTED_RESEARCH_WARNING}\n\n` +
+    reviews + text.slice(end)).replaceAll('host review codex --role', `host review codex --model ${model} --effort ${effort} --role`);
 }
 
 export function installationFiles(project: string, { packageRoot = PACKAGE_ROOT, withoutHooks = false, model = 'gpt-6.1-sol', effort = 'high' }: InstallationOptions = {}): Installation {
