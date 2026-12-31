@@ -8,7 +8,7 @@ import { SKIP_DIRS } from './files.ts';
 import type { SkippedDirectoryPredicate } from './files.ts';
 import type { GateEvidenceImage, GateFormatProvider, GateUnit } from './gate-contract.ts';
 import { parseBlocks, blockSpans, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, lessonShape, publishedPagePath, taskRequirementsBlock } from './lesson-format.ts';
-import { imageTarget, STATIC_DIRS } from './serve-file.ts';
+import { imageTarget } from './serve-file.ts';
 import { SHORT_DIR } from './short-lesson.ts';
 import { TASK_REQUIREMENTS_FILE } from './task-requirements.ts';
 import { isRecord, parseJson } from './unknowns.ts';
@@ -126,6 +126,9 @@ function workspaceOf(page: string) {
   return dirname(dirname(page));
 }
 
+// These folders supply bytes to the claims verdict and are independent of the serving allowlist.
+const IMAGE_DIRS: readonly string[] = ['lessons', 'reference', 'assets'];
+const SCRIPT_DIRS: readonly string[] = [...IMAGE_DIRS, 'brand'];
 // What the gate treats as an image file; any other target of an <img> (a lesson, a text file) counts as no file.
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp']);
 
@@ -135,6 +138,7 @@ const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp']);
 function imageRefs(html: string, page: string, { bytes = true, scripts = false }: { bytes?: boolean; scripts?: boolean } = {}): ImageRef[] {
   const abs = resolve(page);
   const ws = workspaceOf(abs);
+  const dirs = scripts ? SCRIPT_DIRS : IMAGE_DIRS;
   const figs = [...html.matchAll(/<figure\b[\s\S]*?<\/figure>/gi)];
   const refs: ImageRef[] = [];
   for (const tagMatch of html.matchAll(scripts ? /<script\b([^>]*)>/gi : /<img\b([^>]*)>/gi)) {
@@ -143,8 +147,8 @@ function imageRefs(html: string, page: string, { bytes = true, scripts = false }
     const src = imgAttr(attrs, 'src');
     if (src === undefined || (scripts && /^[a-z][a-z0-9+.-]*:|^\/\//i.test(src))) continue;
     const fig = figs.find((figureMatch: RegExpExecArray) => figureMatch.index < tagMatch.index && tagMatch.index < figureMatch.index + figureMatch[0].length);
-    const target = imageTarget(ws, dirname(publishedPagePath(abs)), src, { bytes: false, dirs: scripts ? STATIC_DIRS : undefined });
-    if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !STATIC_DIRS.includes(target.path.replace(/\/.*/s, '')))) continue;
+    const target = imageTarget(ws, dirname(publishedPagePath(abs)), src, { bytes: false, dirs });
+    if (scripts && (!existsSync(join(ws, 'MISSION.md')) || src.includes('\\') || !dirs.includes(target.path.replace(/\/.*/s, '')))) continue;
     const file = join(ws, target.path);
     const ok = target.ok && (scripts || IMAGE_EXTS.has(extname(target.path).toLowerCase()));
     let body = null;
@@ -196,11 +200,11 @@ function taskPath(page: string): string | null {
   return isInside(ws, file) ? file : null;
 }
 
-// The files beside a page whose bytes or absence its verdict reads, present or not: the images under the folders
-// imageTarget serves, the local scripts, and the requirements file. None for a page with no data-block (unitHashes).
+// The files beside a page whose bytes or absence its verdict reads, present or not: local images and scripts
+// in the gate's folders, and the requirements file. None for a page with no data-block (unitHashes).
 export function pageDeps(html: string, page: string) {
   if (!pageBlocks(html, page).size) return [];
-  const images = imageRefs(html, page, { bytes: false }).filter((ref: ImageRef) => IMAGE_EXTS.has(extname(ref.path).toLowerCase()) && ['lessons', 'reference', 'assets'].includes(ref.path.replace(/\/.*/s, '')));
+  const images = imageRefs(html, page, { bytes: false }).filter((ref: ImageRef) => IMAGE_EXTS.has(extname(ref.path).toLowerCase()) && IMAGE_DIRS.includes(ref.path.replace(/\/.*/s, '')));
   return [...images, ...imageRefs(html, page, { bytes: false, scripts: true })].map((ref: ImageRef) => ref.file).concat(taskPath(page) ?? []);
 }
 

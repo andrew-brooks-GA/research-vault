@@ -7,7 +7,7 @@ import { escapePathControls, isInside, isInsideWorkspaceFolder } from './contain
 import { expandFiles } from './files.ts';
 import { isFitScratchPath } from './fit-store.ts';
 import type { buildManifest } from './manifest.ts';
-import { STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
+import { PICTURE_DIRS, STATIC_DIRS, imageTarget, navHtml, serveFile, withNav } from './serve-file.ts';
 import { HTTP } from './http-status.ts';
 import { LESSON_ID_RE, attrOf, openingTags, extractCites, loadsQuizScript, README_SECTIONS, FOLLOWUP, CONNECT_LEAD, uniq } from './lesson-format.ts';
 import { WORKSPACE_GATES } from './lesson-gate.ts';
@@ -221,7 +221,7 @@ const mentions = (text: string) => text.split(/\n|(?<=[.!?])\s/).map((sentence) 
 // Issue 65: a file:// page cannot fetch a cast (Chrome refuses it on CORS), so each element carrying data-cast whose cast
 // teach serve returns gets the cast's text in data-cast-text, which quiz.js hands the player.
 const withCastText = (ws: string, pagePath: string, html: string, onCast: (path: string, text: string) => void) => html.replace(/<[a-z][a-z0-9]*\b[^>]*?\sdata-cast\s*=\s*(["'])(.*?)\1/gi, (match: string, _q: string, src: string) => {
-  const target = imageTarget(ws, dirname(join(ws, pagePath)), src);
+  const target = imageTarget(ws, dirname(join(ws, pagePath)), src, { dirs: PICTURE_DIRS });
   if (!target.ok) return match;
   if (target.body === undefined) throw new Error('withCastText: expected the cast body');
   const text = target.body.toString('utf8');

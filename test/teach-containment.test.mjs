@@ -456,10 +456,13 @@ test('image, cast and claims-gate lookups treat outside file links as absent', (
   }
   const page = join(lessons, '0001-lesson.html');
   writeFileSync(page, '<img src="../assets/linked.svg">');
-  assert.equal(imageTarget(ws, lessons, '../assets/linked.svg', { bytes: false }).ok, false);
-  assert.equal(imageTarget(ws, lessons, '../assets/linked.cast').ok, false);
+  const dirs = ['assets'];
+  assert.equal(imageTarget(ws, lessons, '../assets/linked.svg', { bytes: false, dirs }).ok, false);
+  assert.deepEqual(imageTarget(ws, lessons, '../assets/linked.cast', { dirs }), { path: 'assets/linked.cast', ok: false, body: null });
   assert.deepEqual(teachGate.referencedImages(page), []);
   assert.equal(teachGate.taskFile(page), null);
+  assert.deepEqual(readdirSync(outside), ['marker.txt']);
+  assert.equal(readFileSync(file, 'utf8'), MARKER);
 });
 
 test('the lab manifest reader refuses an outside labs folder', (t) => {

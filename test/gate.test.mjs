@@ -1035,6 +1035,22 @@ function imageRepo({ alt = 'a terminal', cap = 'Figure caption', example = false
   return { root, page, write, png: join(root, 'ws', 'assets', 'shot.png') };
 }
 
+test('an image in reference keeps its claims unit hash', (t) => {
+  const root = tmpVault('rv-reference-image-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cfg = { gates: { globs: ['site/*.html'] } };
+  for (const dir of ['assets', 'reference', 'site']) mkdirSync(join(root, dir));
+  writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
+  writeFileSync(join(root, 'assets', 'a.js'), 'void 0;\n');
+  writeFileSync(join(root, 'reference', 'shot.png'), PNG_A);
+  const page = join(root, 'site', 'page.html');
+  const html = '<section data-block="note">The plot</section><img src="../reference/shot.png"><script src="../assets/a.js"></script>';
+  writeFileSync(page, html);
+  assert.deepEqual(teachGate.gatedFiles(root, join(root, 'vault'), cfg), [page]);
+  assert.equal(teachGate.unitHashes(html, null, page)['img:../reference/shot.png'],
+    '7f343fd2db21fd2c4009edcf1f4abe1498eb6c3f764fb12bd852f31ca10ec8e2');
+});
+
 test('image bytes reopen only img; caption and alt between fact paragraphs also reopen rest', () => {
   const { root, page, write, png } = imageRepo();
   assert.deepEqual(Object.keys(teachGate.unitHashes(readFileSync(page), null, page)).sort(), ['example', 'fact:0', 'fact:1', 'img:../assets/shot.png', 'mission', 'rest']);

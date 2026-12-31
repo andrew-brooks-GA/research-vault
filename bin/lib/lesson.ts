@@ -13,7 +13,7 @@ import { isFitScratchPath } from './fit-store.ts';
 import { traverse } from './graph.ts';
 import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
-import { imageTarget, STATIC_DIRS } from './serve-file.ts';
+import { imageTarget, PICTURE_DIRS, STATIC_DIRS } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
 import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
 import { validateEntry, missionPrefs, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools, readMissionList } from './teach.ts';
@@ -510,7 +510,7 @@ function imageFindings(html: string, blocks: Blocks, ws: string, fromDir: string
     if (!at('alt')?.trim()) add('LESSON_IMG_NO_ALT', `${imagePrefix}: <img> has an empty or missing alt; describe what is visible`);
     if (!figures.some((figure: { at: number; end: number; cap: boolean }) => figure.at < imageMatch.index && imageMatch.index < figure.end && figure.cap)) add('LESSON_IMG_NO_CAPTION', `${imagePrefix}: no <figcaption> in the <figure> holding the <img>`);
     const src = at('src') ?? '';
-    const target = imageTarget(ws, fromDir, src, { bytes: false });
+    const target = imageTarget(ws, fromDir, src, { bytes: false, dirs: PICTURE_DIRS });
     let served = target.ok;
     if (served) try { accessSync(join(ws, target.path), constants.R_OK); } catch { served = false; } // teach serve answers 404 for a file it cannot read
     if (!served) add('LESSON_IMG_MISSING', `${imagePrefix}: src ${src} is no file under lessons/, reference/ or assets/ that teach serve returns`);
@@ -535,10 +535,10 @@ function castFindings(html: string, ws: string, fromDir: string, add: AddFinding
     afterReplay = close.lastIndex;
     const replayPrefix = `replay ${++replayCount}`;
     if (!closing[1]) add('LESSON_CAST_TRANSCRIPT_MISSING', `${replayPrefix}: no <pre> transcript right after the element naming ${cast}`);
-    const target = imageTarget(ws, fromDir, cast, { bytes: false });
+    const target = imageTarget(ws, fromDir, cast, { bytes: false, dirs: PICTURE_DIRS });
     if (scan && target.ok && target.path.startsWith('assets/')
       && overSecretCap(scan.files.get(target.path) ?? statSync(join(ws, target.path), { throwIfNoEntry: false })?.size)) continue;
-    const castTarget = imageTarget(ws, fromDir, cast);
+    const castTarget = imageTarget(ws, fromDir, cast, { dirs: PICTURE_DIRS });
     if (!castTarget.ok || !castTarget.path.startsWith('assets/')) { add('LESSON_CAST_MISSING', `${replayPrefix}: data-cast ${cast} is no file under assets/ that teach serve returns`); continue; }
     if (castTarget.body === undefined) throw new Error('castFindings: expected the served cast body');
     scan?.paths.add(castTarget.path);

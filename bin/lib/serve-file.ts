@@ -27,7 +27,7 @@ type ServeOptions = { titles?: Titles | undefined; sourceHref?: SourceHref | und
 type ServeResult = { status: typeof HTTP.badRequest | typeof HTTP.notFound; body?: never; type?: never } |
   { status: typeof HTTP.ok; body?: never; type?: never } |
   { status: typeof HTTP.ok; body: string | Buffer; type: string };
-type ImageOptions = { bytes?: boolean | undefined; dirs?: readonly string[] | undefined };
+type ImageOptions = { bytes?: boolean | undefined; dirs: readonly string[] };
 type ImageResult = { path: string; ok: false; body: null } | { path: string; ok: true; body: string | Buffer | undefined };
 
 // The navigation bar of a page that does not load quiz.js; renderNav in quiz.js builds the same links
@@ -47,7 +47,8 @@ export function navHtml(index: NavIndex | null = null, id: string | null = null)
 // The server-inserted bar: after <body> on an HTML page that does not load quiz.js.
 export const withNav = (html: string): string => (loadsQuizScript(html) ? html : html.replace(/<body\b[^>]*>/i, (bodyTag: string) => bodyTag + navHtml()));
 
-export const STATIC_DIRS: string[] = ['lessons', 'reference', 'assets', 'brand'];
+export const PICTURE_DIRS: readonly string[] = ['lessons', 'reference', 'assets'];
+export const STATIC_DIRS: string[] = [...PICTURE_DIRS, 'brand'];
 export const CONTENT_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8', '.json': 'application/json',
@@ -143,14 +144,18 @@ function withLessonSteps(ws: string, page: string, html: string, mode: LabMode |
 
 // The resolved file to serve for a URL path, or a status: 400 undecodable, 404 anything not allowlisted.
 // `lab` selects teach serve --labs options or the lab steps for a copy.
-export function serveFile(workspaceDir: string, urlPath: string, { titles, sourceHref, bytes = true, lab }: ServeOptions = {}): ServeResult {
+export function serveFile(workspaceDir: string, urlPath: string, options: ServeOptions = {}): ServeResult {
   let decoded: string;
   try { decoded = decodeURIComponent(urlPath); } catch { return { status: HTTP.badRequest }; }
+  return readWorkspaceFile(workspaceDir, decoded, STATIC_DIRS, options);
+}
+
+function readWorkspaceFile(workspaceDir: string, decoded: string, dirs: readonly string[], { titles, sourceHref, bytes = true, lab }: ServeOptions): ServeResult {
   if (decoded.includes('\0') || decoded.includes('\\') || decoded.split('/').some((seg: string) => seg.startsWith('.'))) return { status: HTTP.notFound };
   const target = join(workspaceDir, decoded);
   const glossary = target === join(workspaceDir, 'GLOSSARY.md');
   // Check the URL's own folder before following its links.
-  const allowed = glossary || STATIC_DIRS.some((dir: string) => {
+  const allowed = glossary || dirs.some((dir: string) => {
     const folder = join(workspaceDir, dir);
     return relative(folder, target) !== '' && isInside(folder, target, undefined, null) && isInsideWorkspaceFolder(workspaceDir, folder, target);
   });
@@ -172,15 +177,14 @@ export function serveFile(workspaceDir: string, urlPath: string, { titles, sourc
   }
 }
 
-// The file `teach serve` returns for the URL of an <img> src on a page in fromDir, and under lessons/, reference/ or assets/
-// (serveFile decodes, refuses a dot segment and a non-file): its workspace-relative path, ok, and the bytes (body null when
+// The file a page's src names under one of dirs: its workspace-relative path, ok, and the bytes (body null when
 // there is no such file; with bytes false the file is only stat-ed and body is undefined).
-export function imageTarget(ws: string, fromDir: string, src: string, { bytes = true, dirs = ['lessons', 'reference', 'assets'] }: ImageOptions = {}): ImageResult {
+export function imageTarget(ws: string, fromDir: string, src: string, { bytes = true, dirs }: ImageOptions): ImageResult {
   const path = src.replace(/[?#].*/s, '');
   if (path.includes('\\')) return { path, ok: false, body: null };
   const raw = relative(ws, src.startsWith('/') ? join(ws, path) : resolve(fromDir, path)).split(sep).join('/');
   let decoded: string;
   try { decoded = decodeURIComponent(raw); } catch { return { path: '', ok: false, body: null }; }
-  const served: ServeResult = !decoded.startsWith('..') && dirs.includes(decoded.replace(/\/.*/s, '')) ? serveFile(ws, `/${raw}`, { bytes }) : { status: HTTP.notFound };
+  const served: ServeResult = !decoded.startsWith('..') && dirs.includes(decoded.replace(/\/.*/s, '')) ? readWorkspaceFile(ws, `/${decoded}`, dirs, { bytes }) : { status: HTTP.notFound };
   return served.status === HTTP.ok ? { path: decoded, ok: true, body: served.body } : { path: decoded, ok: false, body: null };
 }
