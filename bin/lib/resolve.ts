@@ -111,7 +111,8 @@ export function checkProjectVault(vault: string, binding: string, {
   const inside = compareContainment(base, vaultPath, path, fs);
   if (inside === true) return { path: vaultPath };
 
-  let unresolved = inside === null || mayBeInside(base, vaultPath, path, null);
+  const insideByName = mayBeInside(base, vaultPath, path, null);
+  let unresolved = inside === null || insideByName;
   let alreadyChosen = false;
   for (const readChoice of choices) {
     const value = readChoice();
@@ -121,6 +122,9 @@ export function checkProjectVault(vault: string, binding: string, {
     if (same === true) return { path: vaultPath };
     if (same === null) unresolved = true;
     if (path.relative(choice, vaultPath) === '') alreadyChosen = true;
+  }
+  if (inside === false && insideByName) {
+    return { reason: 'a vault folder that leads outside its repository through a link', alreadyChosen };
   }
   return { reason: unresolved ? 'a vault that could not be resolved' : outside, alreadyChosen };
 }

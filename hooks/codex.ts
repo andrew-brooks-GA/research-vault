@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { isInside } from '../bin/lib/containment.ts';
-import { resolveVault } from '../bin/lib/resolve.ts';
+import { hasVaultContent, resolveVault } from '../bin/lib/resolve.ts';
 import { findProjectConfig } from '../bin/lib/projectconfig.ts';
 import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { MIB } from '../bin/lib/units.ts';
@@ -40,6 +40,10 @@ export function editedPaths(evt: CodexEvent): string[] {
   if (!candidates.every((candidatePath: unknown) => typeof candidatePath === 'string') || candidates.some((candidatePath: string) => candidatePath.includes('\0'))) throw new Error('invalid edited path');
   const cwd = eventCwd(evt.cwd);
   return [...new Set(candidates.map((candidatePath: string) => resolve(cwd, candidatePath)))];
+}
+
+function hasUsableVault(cwd: string): boolean {
+  try { return hasVaultContent(resolveVault({ cwd }).path); } catch { return false; }
 }
 
 export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date.now }: AdapterOptions = {}): unknown {
@@ -91,7 +95,7 @@ export function adaptCodex(event: unknown, evt: CodexEvent, { invoke, now = Date
     const additionalContext = isRecord(hookSpecificOutput) ? hookSpecificOutput.additionalContext : undefined;
     if (typeof additionalContext === 'string' && additionalContext) context.push(additionalContext);
   }
-  if (event === 'SessionStart') context.push('research-vault (Codex): search the vault explicitly before web research; hosted web search may not invoke local hooks. Read the bound vault AGENTS.md before writing.');
+  if (event === 'SessionStart' && hasUsableVault(cwd)) context.push('research-vault (Codex): search the vault explicitly before web research; hosted web search may not invoke local hooks. Read the bound vault AGENTS.md before writing.');
   return {
     ...(messages.length ? { systemMessage: messages.join('\n') } : {}),
     ...(context.length ? { hookSpecificOutput: { hookEventName: event === 'Dependencies' ? 'PostToolUse' : event, additionalContext: [...new Set(context)].join('\n') } } : {}),

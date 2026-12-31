@@ -113,6 +113,8 @@ Paste the output of `gate evidence <draft> --changed --bare` below those lines. 
 
 The Codex adapter defines handler mappings for SessionStart, PreToolUse, PostToolUse and Stop. When Stop blocks for a draft without a verdict, its message has the command `node '<launcher>' gate next '<absolute path>'`, unless the path cannot be printed as it is. It translates apply_patch headers into a deduplicated set of created, updated, moved and deleted paths. The adapter error branch defines a warning system message; run the explicit checks instead of treating a skipped hook as success. Shell commands that edit files are not parsed as patches.
 
+SessionStart passes along a refused-binding notice. It adds guidance to search the vault and read its AGENTS.md only when discovery finds a vault with content.
+
 When hooks are unavailable or disabled, use the pinned launcher for search before web research, `lint --fix` after vault edits, `check --check <file>` for citations, `gate status <file> --check` before completing a gated draft, and `gate staged --check` before committing. For the vault summary and any claims reviewer notice, run the installed `hooks/codex.mjs SessionStart` with a JSON event containing the current working directory. Contributors can run `node scripts/deps.mjs <edited-path>` in the source checkout for dependency advice; the adapter also offers a Dependencies event for an explicitly registered development hook.
 
 ## Upgrade and uninstall

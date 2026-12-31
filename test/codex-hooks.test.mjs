@@ -25,11 +25,22 @@ test('Codex adapter rejects traversal and shell-shaped patches rather than evalu
   assert.throws(() => editedPaths(evt('sh -c "touch anything"')), /unrecognized/);
 });
 
-test('Codex adapter preserves Stop decisions and merges session guidance', () => {
+test('Codex adapter preserves Stop decisions and merges session guidance for a vault with content', t => {
   assert.deepEqual(adaptCodex('Stop', {}, { invoke: () => '{"decision":"block","reason":"missing verdict"}' }), { decision: 'block', reason: 'missing verdict' });
-  const s = adaptCodex('SessionStart', {}, { invoke: () => 'research-vault: 3 entries; 1 stale; /vault (project)' });
-  assert.ok(s.hookSpecificOutput.additionalContext.startsWith('research-vault: 3 entries; 1 stale; /vault (project)\n'));
-  assert.match(s.hookSpecificOutput.additionalContext, /search the vault explicitly/);
+  const cwd = tmpVault('rv-codex-session-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const vault = join(cwd, 'research');
+  mkdirSync(vault);
+  writeFileSync(join(vault, 'AGENTS.md'), '# Vault instructions\n');
+  writeFileSync(join(cwd, '.research-vault.json'), '{"vault":"research"}');
+  const summary = `research-vault: 0 entries; 0 stale; ${vault} (project)`;
+  const result = adaptCodex('SessionStart', { cwd }, { invoke: () => summary });
+  assert.deepEqual(result, {
+    hookSpecificOutput: {
+      hookEventName: 'SessionStart',
+      additionalContext: summary + '\nresearch-vault (Codex): search the vault explicitly before web research; hosted web search may not invoke local hooks. Read the bound vault AGENTS.md before writing.',
+    },
+  });
 });
 
 test('Codex PostToolUse gives only a notice for a refused outside vault', (t) => {
@@ -103,14 +114,15 @@ for (const output of ['5', 'null', '[]']) {
   });
 }
 
-test('Codex SessionStart returns only session guidance when the handler prints 5', () => {
+test('Codex SessionStart omits guidance for an empty vault folder', t => {
+  const cwd = tmpVault('rv-codex-empty-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const vault = join(cwd, 'research');
+  mkdirSync(vault);
+  writeFileSync(join(cwd, '.research-vault.json'), '{"vault":"research"}');
   const invoke = () => '5';
-  assert.deepEqual(adaptCodex('SessionStart', {}, { invoke }), {
-    hookSpecificOutput: {
-      hookEventName: 'SessionStart',
-      additionalContext: 'research-vault (Codex): search the vault explicitly before web research; hosted web search may not invoke local hooks. Read the bound vault AGENTS.md before writing.',
-    },
-  });
+  assert.deepEqual(adaptCodex('SessionStart', { cwd }, { invoke }), {});
+  assert.deepEqual(readdirSync(vault), []);
 });
 
 test('Codex SessionStart reports invalid hook output when the handler prints null', () => {

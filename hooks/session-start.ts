@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Optional, non-load-bearing: print a one-line vault summary at session start, and, in a checkout
 // of this plugin whose claims reviewer is not the running plugin's, one line that says so (issue 72 item 13).
-// Silent when no vault exists; never blocks; always exits 0.
+// Reports a refused binding. Silent when no vault exists; never blocks; always exits 0.
 import { startTrace } from '../bin/lib/trace.ts';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -34,7 +34,13 @@ export function main(): void {
       const requestedCwd = (isRecord(event) && event.cwd) || process.cwd();
       if (typeof requestedCwd !== 'string') process.exit(EXIT_OK);
       const cwd = resolve(requestedCwd);
-      const { path: vaultPath, source } = resolveVault({ cwd });
+      let resolution;
+      try { resolution = resolveVault({ cwd }); }
+      catch {
+        process.stdout.write('research-vault: the .research-vault.json of this project was refused, so no vault is in use. Run research-vault doctor to see why\n');
+        return;
+      }
+      const { path: vaultPath, source } = resolution;
       if (hasVaultContent(vaultPath)) {
         const now = new Date();
         // Preserve listStale's UTC day cutoff while the manifest uses the full timestamp.
@@ -61,7 +67,7 @@ export function main(): void {
           } catch { /* not a checkout of this plugin */ }
         }
       }
-    } catch { /* no vault / no Node tier: stay silent */ }
+    } catch { /* an optional summary must never block the session */ }
     process.exit(EXIT_OK);
   });
 }

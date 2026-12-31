@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, existsSync, mkdtempSync, mkdirSync, writeFil
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acknowledgeBinding } from '../bin/lib/trust.ts';
-import { testEnv, put } from './helpers.mjs';
+import { testEnv, put, vaultSnapshot } from './helpers.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join, posix, sep, win32 } from 'node:path';
 import { defaultVaultPath, configPath, OUTSIDE_PROJECT_VAULT, resolveVault } from '../bin/lib/resolve.ts';
@@ -202,7 +202,10 @@ test('a relative project vault resolving outside through a directory link is ref
     t.skip(`cannot create directory link (${err.code})`);
     return;
   }
-  assertRefused(options('research'), binding, 'a vault that could not be resolved');
+  writeFileSync(join(vault, 'README.md'), '# Outside vault\n');
+  const before = vaultSnapshot(vault);
+  assertRefused(options('research'), binding, 'a vault folder that leads outside its repository through a link');
+  assert.deepEqual(vaultSnapshot(vault), before);
   assert.deepEqual(resolveVault(options('research', { env: { RESEARCH_VAULT_PATH: vault } })),
     { path: join(cwd, 'research'), source: 'project' });
 });

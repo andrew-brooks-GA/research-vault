@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, rmSync, writeFileSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
+import { cpSync, rmSync, writeFileSync, mkdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { assertVaultUntouched, outsideVaultRepo, tmpVault, put, testEnv } from './helpers.mjs';
+import { outsideVaultRepo, tmpVault, put, testEnv, vaultSnapshot } from './helpers.mjs';
 import { runInit } from '../bin/commands/init.ts';
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'session-start.mjs');
@@ -48,17 +48,45 @@ test('CLI outside a bound repo prints the summary line only', () => {
   assert.equal(r.stdout, `research-vault: 2 entries; 1 stale; ${vault} (env)\n`);
 });
 
-test('SessionStart stays silent for a refused outside vault', (t) => {
-  const fixture = outsideVaultRepo(t);
-  const { cwd } = fixture;
-  const result = spawnSync(process.execPath, [HOOK], {
-    cwd, env: testEnv(), encoding: 'utf8', input: JSON.stringify({ cwd }),
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, '');
-  assert.equal(result.stderr, '');
-  assertVaultUntouched(fixture);
-});
+const refusedBinding = 'research-vault: the .research-vault.json of this project was refused, so no vault is in use. Run research-vault doctor to see why';
+for (const [host, hookArgs] of [
+  ['Claude Code', [HOOK]],
+  ['Codex', [join(dirname(HOOK), 'codex.mjs'), 'SessionStart']],
+]) {
+  for (const refusal of ['outside vault', 'invalid JSON', 'linked binding']) {
+    test(`${host} SessionStart reports a refused ${refusal}`, t => {
+      const { cwd, binding } = outsideVaultRepo(t);
+      const root = dirname(cwd);
+      const linked = join(root, 'target.json');
+      if (refusal === 'invalid JSON') writeFileSync(binding, '{"vault":');
+      if (refusal === 'linked binding') {
+        writeFileSync(linked, '{"vault":"research"}');
+        rmSync(binding);
+        try { symlinkSync(linked, binding, 'file'); }
+        catch (err) {
+          if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'ENOSYS', 'ENOTSUP'].includes(err.code)) throw err;
+          return t.skip(`file symlink unavailable (${err.code})`);
+        }
+      }
+      const before = vaultSnapshot(root);
+      const result = spawnSync(process.execPath, hookArgs, {
+        cwd, env: testEnv(), encoding: 'utf8', input: JSON.stringify({ cwd }), timeout: 20000,
+      });
+      assert.ifError(result.error);
+      assert.deepEqual(vaultSnapshot(root), before);
+      if (refusal === 'linked binding') assert.equal(readlinkSync(binding), linked);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, '');
+      if (host === 'Codex') {
+        assert.deepEqual(JSON.parse(result.stdout), {
+          hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: refusedBinding },
+        });
+      } else {
+        assert.equal(result.stdout, refusedBinding + '\n');
+      }
+    });
+  }
+}
 
 // Issue 72 item 13: in a research-vault checkout whose claims reviewer is not the one of the running plugin, the hook says so.
 test('CLI names a checkout whose claims reviewer differs from the plugin running the session (issue 72 item 13)', () => {
