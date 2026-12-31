@@ -102,6 +102,10 @@ test('CI runs for pushes to master and for pull requests only', () => {
   assert.equal(trigger?.trimEnd(), 'on:\n  push:\n    branches: [master]\n  pull_request:');
 });
 
+test('CI does not pull the retired Docker baseline image', () => {
+  assert.ok(!ciSteps(ciJob('test')).some(step => runs(step, 'docker pull alpine:3')));
+});
+
 test('the CI test job waits for the checks job', () => {
   assert.match(ciJob('test'), /^    needs: checks[ \t]*$/m);
 });

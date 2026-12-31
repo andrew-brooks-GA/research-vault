@@ -49,10 +49,6 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
         working-directory: tooling
-      # The baseline Docker tests run only when alpine:3 is present.
-      # They never pull it themselves.
-      - run: docker pull alpine:3
-        if: runner.os == 'Linux'
       # Linux runs the suite under coverage only. macOS runs it without, and so also the test that is skipped
       # under coverage: "lint --check stays clean when entry frontmatter together exceeds the heap limit".
       - run: npm run coverage

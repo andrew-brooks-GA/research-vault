@@ -524,18 +524,20 @@ test('lessonIndex carries the PATH.md line count, each lesson line, shape and cl
   assert.match(indexHtml(FIX), /Reading what fx printed<\/a> <span class="lesson-shape">diagnose<\/span>/);
 });
 
-test('the reading page exists, links lesson.css, and explains every label of the format\'s Blocks table; indexHtml links it before the index (spec 38)', () => {
-  const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const page = readFileSync(join(ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), 'utf8');
+const READING_LABELS = [
+  'before you start', 'why this lesson', 'first look', 'the model', 'what the evidence shows',
+  'the output, read with me', 'check yourself', 'do it yourself', 'your task', 'what you saw',
+  'say it back', 'sources', 'follow up', 'reference',
+];
+
+test('the reading page links lesson.css and explains each block label; indexHtml links it before the index (spec 38)', () => {
+  const page = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), 'utf8');
   assert.match(page, /<link rel="stylesheet" href="lesson.css">/);
   assert.match(page, /<h1>How to read a lesson<\/h1>/);
-  const format = readFileSync(join(ROOT, 'skills', 'research-teach', 'LESSON-FORMAT.md'), 'utf8');
-  const table = format.split('| Block | Label |')[1].split('\n\n')[0].split('\n').slice(2);
-  const labels = table.map((row) => row.split('|')[2].trim()).filter(Boolean);
-  assert.ok(labels.length >= 14, `labels parsed: ${labels.length}`);
-  for (const label of labels) assert.ok(page.includes(`aria-label="${label}"`), label);
+  for (const label of READING_LABELS) assert.ok(page.includes(`aria-label="${label}"`), label);
   const html = indexHtml(FIX);
-  assert.ok(html.indexOf('<a href="/assets/reading.html">How to read a lesson</a>') < html.indexOf('<section data-block="index">'));
+  const readingLink = html.indexOf('<a href="/assets/reading.html">How to read a lesson</a>');
+  assert.ok(readingLink >= 0 && readingLink < html.indexOf('<section data-block="index">'));
 });
 
 test('lesson.css stacks fact above example from 1100px and gives the fact block its own colour (spec 41)', () => {
@@ -546,17 +548,14 @@ test('lesson.css stacks fact above example from 1100px and gives the fact block 
   assert.doesNotMatch(css, /\[data-block="fact"\] \{ border-left-color: var\(--c-example\)/);
 });
 
-// Spec 44 D3 and D4: the stylesheet's ::before labels match the format's Blocks table (the coupling row
-// LESSON-FORMAT.md <-> lesson.css had no check), and the reading page links back to the lesson index.
-test('lesson.css labels every block as the format\'s Blocks table says, and the reading page links back to / (spec 44)', () => {
-  const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const css = readFileSync(join(ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
-  const format = readFileSync(join(ROOT, 'skills', 'research-teach', 'LESSON-FORMAT.md'), 'utf8');
-  const table = format.split('| Block | Label |')[1].split('\n\n')[0].split('\n').slice(2);
-  const labels = table.map((row) => row.split('|')[2].trim()).filter(Boolean);
-  assert.ok(labels.length >= 14, `labels parsed: ${labels.length}`);
-  for (const label of labels) assert.ok(css.includes(`content: "${label}"`), label);
-  const page = readFileSync(join(ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), 'utf8');
+// Source-scan guard for the block labels defined by the shipped stylesheet.
+test('lesson.css uses the block labels the reading page teaches (spec 44)', () => {
+  const css = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'lesson.css'), 'utf8');
+  for (const label of READING_LABELS) assert.ok(css.includes(`content: "${label}"`), label);
+});
+
+test('the reading page links back to the course index (spec 44)', () => {
+  const page = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), 'utf8');
   assert.match(page, /<a href="\/">Back to the lessons<\/a>/);
 });
 

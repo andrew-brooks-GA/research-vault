@@ -1,8 +1,8 @@
 # The short lesson format
 
-One idea at a time, at most 450 words. SKILL.md and [PROBE-EVIDENCE.md](PROBE-EVIDENCE.md) apply, but for what a page's own blocks show, `teach replay --store` replaces the probe program and `run.sh` (`PLAN.md`'s probe part says so). For building and checking, this file replaces LONG-BUILD.md and the invariants about the reader: the checks below, then `teach publish`.
+One idea at a time, at most 450 words. SKILL.md and [PROBE-EVIDENCE.md](PROBE-EVIDENCE.md) apply, but for what a page's own blocks show, `teach replay --store` replaces the probe program and `run.sh` (`PLAN.md`'s probe part says so). A page is built and checked by the checks below, then `teach publish`.
 
-Decide the workspace's bookkeeping (path fields, file names, where a page goes) without asking the learner. Leave `PATH.md`'s `lesson:` field alone. Confirm a change of the mission or the path with the learner first (LEARNER-INTERVIEW.md); a changed Why, success line, Floor or Background also ends the recorded confirmation. `teach next` counts a page as built, checked or not, so finish the last one first.
+Decide the workspace's bookkeeping (path fields, file names, where a page goes) without asking the learner. Confirm a change of the mission or the path with the learner first (LEARNER-INTERVIEW.md); a changed Why, success line, Floor or Background also ends the recorded confirmation. `teach next` counts a page as built, checked or not, so finish the last one first.
 
 ## Files
 
@@ -12,7 +12,7 @@ Decide the workspace's bookkeeping (path fields, file names, where a page goes) 
 
 ## The learner's situation
 
-A sentence about the learner (what they have installed, run or want) needs vault evidence, and `MISSION.md` is none. Write a file under `evidence/` with the lines of the mission's Why, success lines and Background, word for word, then only what else the learner said of their situation, one full sentence to a line. Only after the learner's yes (LEARNER-INTERVIEW.md, item 8), capture it:
+A sentence about the learner (what they have installed, run or want) needs vault evidence, and `MISSION.md` is none. Write a file under `evidence/` with the lines of the mission's Why, success lines and Background, word for word, then only what else the learner said of their situation, one full sentence to a line. Only after the learner's yes (LEARNER-INTERVIEW.md, item 7), capture it:
 
 ```bash
 capture --type source --title "<the workspace's folder name>: the learner's situation, as said in the interview of <date>" --url "file://<absolute path of MISSION.md>" --content-file <the file> --store-body --ack-data-egress --topics <the workspace's topic> --domain <domain> --summary "Use for sentences in this course's lessons about the learner." --subject-name "<the workspace's folder name> learner" --subject-version <the interview's date>
@@ -74,4 +74,12 @@ After every step and every edit, run `teach status <page>` and do what `next:` s
 
 A fix keeps the word limits and the rules of this file, and makes no sentence false. What does not fit is another lesson: a new line in `PATH.md`.
 
-The person starts at the course page: `/short/index.html` on `teach serve <workspace>`.
+## Open and hand over
+
+Before the first server start, add `.teach-serve.json` to the workspace's `.gitignore` if missing. Check the state file as SKILL.md section 1 directs. Use the port from a live server's state. If there is no state file or its PID is dead (`kill -0 <pid>` fails), start `teach serve <workspace>` in the background and read the port it prints. If a server needs to start in a sandboxed session, give the learner this start line to run in their terminal with the absolute CLI path written out as in SKILL.md.
+
+`node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" teach serve <workspace>`
+
+The learner starts at `/short/index.html` at the server's printed address. Use the same server for later lessons while it is alive.
+
+For a learner without the plugin, run `teach export <workspace> --out <dir>` and hand over the folder so they can open `index.html` from disk. Choose an absent or empty destination outside the vault and the workspace's `short/` and `assets/`. Export refuses a linked destination or an unresolved separation. It refuses pages whose checks are open or whose current contents must still be published, and `--skip-ungated` leaves those pages out. It also refuses a stale generated course page, unreadable or unservable inputs, name clashes, unknown citation ids, secret findings and pages whose prose mentions `teach serve` or `Claude Code`. Read the reasons it prints and correct them before exporting again.

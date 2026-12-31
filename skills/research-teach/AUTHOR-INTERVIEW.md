@@ -15,8 +15,8 @@ Ask one item in each turn through the host's question dialog when one exists. Th
 2. What changes for a learner who has this, in your words?
 3. What must a learner be able to do at the end? Ask for things a person could watch.
 4. What is out of scope?
-5. Which options should it set? Name each option in the table in `MISSION-FORMAT.md` in plain words with its values, since the author cannot see the table. Say that a profile never sets what a learner knows, where a learner can do a task, or whether the lessons are short, and what a short course does with each option (the table's last column).
-6. Should it come with a path? If so, ask for its lessons in order, written with every term taken as new. The author gives the lesson titles in order. Write each line's `terms:`, `tool:` and `after:` values and the `Project:` lines that `PATH-FORMAT.md` asks for; plan a review only when the author asks. Say that a short course drops both kinds of line unless its learner asks for one. A lesson that teaches both terms and a tool becomes two lines.
+5. Which options should it set? Name each option in the table in `MISSION-FORMAT.md` in plain words with its values, since the author cannot see the table. Say that a profile never sets what a learner knows or where a learner can run commands.
+6. Should it come with a path? If so, ask for its lessons in order, written with every term taken as new. The author gives the lesson titles in order. Write each line's `terms:`, `tool:` and `after:` values and any `Project:` or review lines the author asks for. Say that each of those lines stays only when the learner asks for it. A lesson that teaches both terms and a tool becomes two lines.
 
 Write the answer to "who is it for" as the first sentence of `## Why`, with the reason after it.
 

@@ -42,7 +42,7 @@ const SAMPLES = [
   ['bin/lib/x.mjs', "import taxonomy from '../../schema/taxonomy.json' with { type: 'json' };", 'import', 'schema/taxonomy.json'],
   ['test/x.test.mjs', "import { build } from '../scripts/deps.ts';", 'tests', 'scripts/deps.ts'],
   ['bin/lib/x.mjs', "JSON.parse(readFileSync(join(repoRoot, 'schema', 'taxonomy.json'), 'utf8'))", 'reads', 'schema/taxonomy.json'],
-  ['test/x.test.mjs', "read('skills/research-teach/LESSON-FORMAT.md')", 'reads', 'skills/research-teach/LESSON-FORMAT.md'],
+  ['test/x.test.mjs', "read('skills/research-teach/SHORT-FORMAT.md')", 'reads', 'skills/research-teach/SHORT-FORMAT.md'],
   ['test/x.test.mjs', "readFileSync(join(ROOT, 'hooks', 'hooks.json'), 'utf8')", 'reads', 'hooks/hooks.json'],
   ['bin/commands/x.mjs', "readFileSync(join(repoRoot, 'vault-template', 'meta', 'entry-skeletons', `${type}.md`))", 'reads', 'vault-template/meta/entry-skeletons/note.md'],
   ['hooks/hooks.json', '"${CLAUDE_PLUGIN_ROOT}/hooks/pre-web.mjs"', 'registers', 'hooks/pre-web.mjs'],

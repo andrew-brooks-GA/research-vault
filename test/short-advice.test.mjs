@@ -244,11 +244,11 @@ test('a mission line that is only a part of a stored line is not held by it', (t
   assert.deepEqual(advice(course), LEARNER);
 });
 
-test('the warning on the statement prints no text of the mission', (t) => {
+test('the warning on the statement points to item 7 without printing mission text', (t) => {
   const token = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`;
   const { ws } = workspace(t, READING, { mission: changed(MISSION, 'some code', token) });
   const [found] = lintWorkspace(ws, { entries: [], schema: loadSchema(REPO_ROOT), teachSchema: loadTeachSchema(REPO_ROOT), now: '2026-01-03' }).filter(({ code }) => code === 'WARN_SHORT_LEARNER');
-  assert.match(found.message, /after the learner's yes .*capture .*missing: a line under Why/);
+  assert.match(found.message, /after the learner's yes to the mission \(item 7\), capture .*missing: a line under Why/);
   assert.ok(!found.message.includes('ghp_') && !found.message.includes('small tool'));
 });
 
@@ -574,13 +574,13 @@ test('teach learner refuses a linked mission without changing its target', { ski
   assert.equal(stdout, '');
 });
 
-test('mission confirmation waits for item 8 without quoting the mission', (t) => {
+test('mission confirmation waits for item 7 without quoting the mission', (t) => {
   const course = workspace(t, null, { mission: MISSION });
   bind(course);
   statement(course);
   const { status, stdout, stderr } = learner(course);
   assert.equal(status, 1);
-  assert.match(stdout, /open the learner confirmed this mission\nnext: .*item 8.*teach learner <workspace> --confirm/);
+  assert.match(stdout, /open the learner confirmed this mission\nnext: .*item 7.*teach learner <workspace> --confirm/);
   assert.doesNotMatch(stdout + stderr, /small tool|few options|some code|docker/);
 });
 

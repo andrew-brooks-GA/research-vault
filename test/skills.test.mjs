@@ -5,10 +5,7 @@ import { renderEvidenceSize } from '../bin/lib/evidence-size.ts';
 import { slugify } from '../bin/lib/ids.ts';
 import { UNPROTECTED_RESEARCH_WARNING } from '../bin/lib/research-warning.ts';
 import { context, extract } from '../scripts/deps.ts';
-import { testEnv } from './helpers.mjs';
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, statSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -127,7 +124,7 @@ test('research-capture skill lists every authority_basis value (spec 14 D6)', ()
 });
 
 test('teach, orchestrate and authoring skills name research-claims-gate', () => {
-  for (const s of ['research-teach/LONG-BUILD.md', 'research-orchestrate/SKILL.md', 'research-authoring/SKILL.md']) {
+  for (const s of ['research-teach/SHORT-FORMAT.md', 'research-orchestrate/SKILL.md', 'research-authoring/SKILL.md']) {
     assert.match(read(`skills/${s}`), /`research-claims-gate` skill/, s);
   }
   assert.match(read('skills/research-teach/PROBE-EVIDENCE.md'), /RERUNS\.md/);
@@ -135,30 +132,33 @@ test('teach, orchestrate and authoring skills name research-claims-gate', () => 
 });
 
 test('teach skill no longer writes the in-draft claims-gate marker', () => {
-  for (const file of ['SKILL.md', 'LONG-BUILD.md', 'PROBE-EVIDENCE.md']) assert.doesNotMatch(read(`skills/research-teach/${file}`), /<!-- claims-gate:/, file);
+  for (const file of ['SKILL.md', 'SHORT-FORMAT.md', 'PROBE-EVIDENCE.md']) assert.doesNotMatch(read(`skills/research-teach/${file}`), /<!-- claims-gate:/, file);
 });
 
-test('LESSON-FORMAT.md names every block, the quiz rules and PLAN.md', () => {
-  const f = read('skills/research-teach/LESSON-FORMAT.md');
-  for (const b of ['mission', 'fact', 'example', 'quiz', 'step', 'sources', 'followup', 'prereq', 'note', 'complete', 'predict', 'connect', 'scaffold']) {
-    assert.ok(f.includes(`\`${b}\``), `format lacks block ${b}`);
-  }
-  for (const s of [
-    'lessons/NNNN-slug.html', 'lessons/NNNN-review-slug.html', 'reference/<slug>.html', 'data-cite', 'data-quiz', 'data-lesson',
-    '"record"', 'data-introduces', 'at most three', '`model`', '<dfn>', 'PATH-FORMAT.md', 'at least 3 items', '3 non-empty options by default; 4 are allowed', 'nameable misreading', '`Not this one`', 'item 0', '1.6', 'evidence/NNNN/PLAN.md', '## Revisions', 'data-shape', 'Elements',
-    'You can ask follow-up questions in the terminal.', '../assets/lesson.css', '../assets/quiz.js', 'teach lint',
-  ]) {
-    assert.ok(f.includes(s), `format lacks ${s}`);
-  }
+test('the teaching skill routes page citations to the short format and its excerpts', () => {
+  const skill = read('skills/research-teach/SKILL.md');
+  const probe = read('skills/research-teach/PROBE-EVIDENCE.md');
+  const format = read('skills/research-teach/SHORT-FORMAT.md');
+  assert.match(skill, /document claims follow the page citation rules in \[SHORT-FORMAT\.md\]/);
+  assert.match(probe, /For a document claim, read the passage and follow \[SHORT-FORMAT\.md\].*cite its excerpt/);
+  assert.match(format, /Cite the excerpt in place of the document and of a note/);
 });
 
-// The example is the only ```html fence. Its body runs from the line after the opening fence up to,
-// not including, the closing ``` line, so it ends with the fixture's own trailing newline.
-test('the format file example is byte-identical to the good fixture', () => {
-  const f = read('skills/research-teach/LESSON-FORMAT.md');
-  const fences = [...f.matchAll(/^```html\n([\s\S]*?)^```$/gm)];
-  assert.equal(fences.length, 1, `html fences: ${fences.length}`);
-  assert.equal(fences[0][1], read('test/fixtures/teach/lessons/0001-good.html'));
+test('the short format is the teaching skill’s page and reader guide', () => {
+  const skill = read('skills/research-teach/SKILL.md');
+  const format = read('skills/research-teach/SHORT-FORMAT.md');
+  assert.doesNotMatch(skill, /\*\*Format, before the interview|course of long lessons/);
+  assert.match(format, /One reader, one round.*research-vault:short-reader/);
+  assert.doesNotMatch(format, /LONG-BUILD\.md|lesson-reader/);
+});
+
+test('the short format names the shipped reading and hands-on examples as page frames', () => {
+  const format = read('skills/research-teach/SHORT-FORMAT.md');
+  for (const file of ['reading.html', 'hands-on.html']) {
+    assert.ok(format.includes(`(short-examples/${file})`), file);
+    const example = read(`skills/research-teach/short-examples/${file}`);
+    assert.match(example, /data-step="open"[\s\S]*data-step="idea"[\s\S]*data-step="turn"[\s\S]*data-step="close"/);
+  }
 });
 
 test('LEARNING-RECORD-FORMAT.md carries the frontmatter template and kind values', () => {
@@ -174,47 +174,79 @@ test('LEARNING-RECORD-FORMAT.md carries the frontmatter template and kind values
   assert.doesNotMatch(f, /Status: superseded by LR-NNNN`? rather than/);
 });
 
-test('teach skill names teach next, PLAN.md, teach lint, the assets copy, teach serve and the open command', () => {
-  const s = read('skills/research-teach/LONG-BUILD.md');
-  assert.match(read('skills/research-teach/LEARNER-INTERVIEW.md'), /position varies/, 'the interview names the hygiene rule (spec 40)');
-  for (const [file, words] of [
-    ['SKILL.md', ['LESSON-FORMAT.md', 'attempts/', 'teach record add', 'teach record supersede', '`teach learner <workspace>` must exit 0', 'in a sandbox, do not start the server yourself', 'Do not stop a server the learner started.']],
-    ['LEARNER-INTERVIEW.md', ['AskUserQuestion', 'up to four terms per call', '`Pass` is not always last', 'have run it']],
-    ['PROBE-EVIDENCE.md', ['evidence/NNNN/PLAN.md', '## Revisions']],
-    ['LONG-BUILD.md', [
-      'LESSON-FORMAT.md', 'teach next', 'evidence/NNNN/PLAN.md', 'teach lint', 'cp -n', '.gitignore',
-      '.teach-serve.json', 'kill -0', 'teach serve', 'http://127.0.0.1:<port>/lessons/<id>.html', 'xdg-open', '`open`',
-      'teach record add', 'lessons/NNNN-review-slug.html', 'review-failed', 'fringe:', 'inner:', 'teach path candidates', 'teach path edges',
-    ]],
-  ]) for (const x of words) assert.ok(read(`skills/research-teach/${file}`).includes(x), `${file} lacks ${x}`);
-  const pf = read('skills/research-teach/PATH-FORMAT.md');
-  for (const x of ['PATH_AFTER_FORWARD', 'PATH_AFTER_CYCLE', 'fringe', 'WARN_PATH_TERM_UNPLANNED', 'teach path edges']) assert.ok(pf.includes(x), `PATH-FORMAT lacks ${x}`);
-  // Lint comes before the gate in §5.
-  const s5 = s.slice(s.indexOf('## 5.'), s.indexOf('## 6.'));
-  assert.ok(s5.indexOf('teach lint') >= 0 && s5.indexOf('teach lint') < s5.indexOf('`research-claims-gate` skill'), 'lint before gate in §5');
+test('the teaching skill keeps the record and pre-lesson checks', () => {
+  const skill = read('skills/research-teach/SKILL.md');
+  for (const text of ['teach record add', 'teach record supersede', '`teach learner <workspace>` must exit 0']) {
+    assert.ok(skill.includes(text), text);
+  }
 });
 
-test('the teach skill and MISSION-FORMAT state the hints preference (issue 79 D1)', () => {
-  const s = read('skills/research-teach/LONG-BUILD.md');
-  for (const x of ['preferences:', 'preferences-unset:', 'Hints:']) assert.ok(s.includes(x), `LONG-BUILD lacks ${x}`);
-  assert.ok(read('skills/research-teach/LEARNER-INTERVIEW.md').includes('Hints:'), 'the interview lacks Hints:');
-  const mf = read('skills/research-teach/MISSION-FORMAT.md');
-  for (const x of ['- Hints: always', 'on request', 'MISSION_PREF_INVALID']) assert.ok(mf.includes(x), `MISSION-FORMAT lacks ${x}`);
+test('the short format gives the asset copy and the lint before claims', () => {
+  const format = read('skills/research-teach/SHORT-FORMAT.md');
+  assert.match(format, /before the first lint, copy `short.css` and `short.js`/);
+  assert.match(format, /## Checks[\s\S]*?^1\. Lint\.[\s\S]*?^4\. Claims\./m);
 });
 
-test('the teach skill and LESSON-FORMAT state the checked task form: ./check and requirements.json (issue 79 D3, D4)', () => {
-  const s = read('skills/research-teach/TASK-AND-LAB.md');
-  for (const x of ['./check', 'requirements.json', './check --dry-run --hints', 'ok <id>', 'FAIL <id>: <hint>']) assert.ok(s.includes(x), `TASK-AND-LAB lacks ${x}`);
-  assert.ok(read('skills/research-teach/LONG-BUILD.md').includes('echo /check >> .gitignore'), 'LONG-BUILD ignores the wrapper');
-  const f = read('skills/research-teach/LESSON-FORMAT.md');
-  for (const x of ['./check', 'requirements.json', 'FAIL <id>', 'not reached', 'TASK_REQUIREMENTS_INVALID']) assert.ok(f.includes(x), `LESSON-FORMAT lacks ${x}`);
-  for (const old of ['prints `PASS`', 'FAIL: <requirement>']) assert.ok(!s.includes(old) && !f.includes(old), `the old checker output is still stated: ${old}`);
+test('the short format gives the server state, start and reuse instructions', () => {
+  const skill = read('skills/research-teach/SKILL.md');
+  const handover = read('skills/research-teach/SHORT-FORMAT.md').split('## Open and hand over')[1] ?? '';
+  assert.match(skill, /in a sandbox, do not start the server yourself/);
+  assert.match(skill, /Do not stop a server the learner started/);
+  assert.match(handover, /add `\.teach-serve\.json` .* `\.gitignore`/);
+  assert.match(handover, /kill -0 <pid>.*start `teach serve <workspace>` in the background/);
+  assert.match(handover, /needs to start in a sandboxed session, give the learner this start line/);
+  assert.match(handover, /\/short\/index\.html.*Use the same server for later lessons/);
 });
 
-test('the teach skill gives the answer and records it with --answered (issue 79 D7)', () => {
-  const s = read('skills/research-teach/LONG-BUILD.md');
-  for (const x of ['teach attempt add --lesson <id> --answered <ids>', 'answered:']) assert.ok(s.includes(x), `LONG-BUILD lacks ${x}`);
-  assert.ok(!s.includes('turns the attempt into a read'), 'reading the solution is no longer a read');
+test('the short format tells the author when export refuses a handover', () => {
+  const handover = read('skills/research-teach/SHORT-FORMAT.md').split('## Open and hand over')[1] ?? '';
+  for (const text of ['teach export <workspace> --out <dir>', 'linked destination', 'checks are open', '--skip-ungated',
+    'stale generated course page', 'unreadable or unservable', 'unknown citation ids', 'secret findings', 'Claude Code', 'index.html']) {
+    assert.ok(handover.includes(text), text);
+  }
+});
+
+test('the probe guide names the six plan parts and keeps revised claims with the originals', () => {
+  const guide = read('skills/research-teach/PROBE-EVIDENCE.md');
+  assert.match(guide, /evidence\/NNNN\/PLAN\.md/);
+  assert.deepEqual([...guide.matchAll(/^- \*\*([A-Z][a-z]+)\.\*\*/gm)].map(([, part]) => part),
+    ['Win', 'Fact', 'Claims', 'Probe', 'Step', 'Elements']);
+  assert.match(guide, /Keep each original claim line.*append a `## Revisions` section/);
+});
+
+test('the learner interview keeps the Docker question and confirmation as item 7', () => {
+  const interview = read('skills/research-teach/LEARNER-INTERVIEW.md');
+  assert.match(interview, /^3\. The kind of course.*\n.*Docker on this machine.*Just reading/m);
+  assert.match(interview, /^7\. .*Do you confirm this mission.*teach learner <workspace> --confirm/m);
+  assert.doesNotMatch(interview, /^8\. |Hints:|tasks first/m);
+});
+
+test('the term check keeps its rule for wrong answers without a second guide', () => {
+  const interview = read('skills/research-teach/LEARNER-INTERVIEW.md');
+  const terms = interview.match(/^4\. .*/m)?.[0] ?? '';
+  assert.match(terms, /Ask|dialog question/);
+  assert.match(terms, /up to four terms per call.*a wrong pick, a wrong sentence or `Pass` goes to `### New to me`/);
+  assert.match(terms, /Vary the correct sentence's position.*Match the wrong sentences.*length and register.*move `Pass`/);
+  assert.match(terms, /the answers given under it are re-asked/);
+  assert.doesNotMatch(terms, /LONG-BUILD/);
+  assert.match(interview, /AskUserQuestion/);
+  assert.match(interview, /have run it/);
+});
+
+test('the mission format gives reading as the only depth', () => {
+  const format = read('skills/research-teach/MISSION-FORMAT.md');
+  assert.match(format, /- Depth: reading/);
+  assert.doesNotMatch(format, /Hints:|tasks first|quizzes|three values/);
+});
+
+test('the path format plans projects on request and uses numbered short pages', () => {
+  const format = read('skills/research-teach/PATH-FORMAT.md');
+  for (const text of ['PATH_AFTER_FORWARD', 'PATH_AFTER_CYCLE', 'fringe', 'WARN_PATH_TERM_UNPLANNED', 'teach path edges']) {
+    assert.ok(format.includes(text), text);
+  }
+  assert.match(format, /Plan a `Project:` line only where the learner asks for one/);
+  assert.match(format, /A line is built when `short\/` has the page with its number/);
+  assert.doesNotMatch(format, /lesson:|data-introduces|data-teaches|depth calls/);
 });
 
 test('research-authoring has a Code section whose first sentence states the code block condition (spec 15 D5)', () => {
@@ -243,7 +275,7 @@ test('the claims-gate skill holds the packet rules and the rule for edits after 
 // gate rules sit in a block that ends well before that. Offsets are bytes, not characters.
 test('the gate rules of research-teach and research-orchestrate sit in an Invariants block within the first 12,000 bytes', () => {
   for (const [skill, names] of [
-    ['research-teach', ['SHORT-FORMAT.md', 'teach status', 'research-claims-gate', 'LONG-BUILD.md', 'Read them again after a compaction']],
+    ['research-teach', ['SHORT-FORMAT.md', 'teach status', 'research-claims-gate', 'evidence/NNNN/PLAN.md']],
     ['research-orchestrate', ['research-claims-gate', 'Close out', 'MERIT', 'Write step', 'research report', 'research cancel', 'before any unprotected web request']],
   ]) {
     const bytes = readFileSync(join(ROOT, `skills/${skill}/SKILL.md`));
@@ -558,22 +590,6 @@ const FILLED_BY_LOADER = /\$(?:\d+(?!\w)|ARGUMENTS\b)/g;
 test('no skill file holds a positional parameter the skill loader would fill', () => {
   assert.ok(skillMarkdown.includes('skills/research-teach/SKILL.md'));
   assert.deepEqual(skillMarkdown.flatMap(file => (read(file).match(FILLED_BY_LOADER) ?? []).map(found => `${file}: ${found}`)), []);
-});
-
-test('the check wrapper of the teach skill runs teach check in the workspace', { skip: process.platform === 'win32', timeout: 30000 }, t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-wrapper-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const words = ['Build', 'a', 'tool'];
-  const loaded = read('skills/research-teach/LONG-BUILD.md').replace(FILLED_BY_LOADER, found => words[Number(found.slice(1))] ?? words.join(' '));
-  const wrapper = loaded.match(/```sh\n(#![^]*?teach check[^]*?)```/)?.[1].replace('${CLAUDE_PLUGIN_ROOT}', root);
-  assert.ok(wrapper);
-  mkdirSync(join(root, 'bin'));
-  mkdirSync(join(root, 'work space'));
-  writeFileSync(join(root, 'bin/research-vault.mjs'), 'console.log(JSON.stringify([process.cwd(), ...process.argv.slice(2)]));\n');
-  writeFileSync(join(root, 'work space/check'), wrapper, { mode: 0o755 });
-  const { status, stdout, stderr } = spawnSync(join(root, 'work space/check'), ['--hints', '7'], { cwd: root, encoding: 'utf8', env: testEnv(), timeout: 20000 });
-  assert.deepEqual({ status, stderr }, { status: 0, stderr: '' });
-  assert.deepEqual(JSON.parse(stdout), [join(root, 'work space'), 'teach', 'check', '--hints', '7']);
 });
 
 // Guard the Write prompt's recovery instructions against losing the id of a saved entry.

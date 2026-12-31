@@ -418,16 +418,21 @@ test('the generated Codex claims-gate CLI definition preserves the bound repo an
   assert.ok(definition?.endsWith(claimsGateCliSuffix), definition);
 });
 
-test('the generated Codex teach check wrapper runs the checked launcher', t => {
-  const { skill, cli } = installedSkill(t, 'research-teach', 'LONG-BUILD.md');
-  const wrapper = skill.match(/^cd .* teach check "\$@"$/m)?.[0];
-  assert.equal(wrapper, `cd "$(dirname "\${0}")" && exec ${cli} teach check "$@"`);
+test('the generated Codex short course start line runs the checked launcher', t => {
+  const { skill, cli } = installedSkill(t, 'research-teach', 'SHORT-FORMAT.md');
+  const handover = skill.split('## Open and hand over')[1] ?? '';
+  const start = handover.match(/^`([^`\n]* teach serve <workspace>)`$/m)?.[1];
+  assert.equal(start, `${cli} teach serve <workspace>`);
 });
 
-test('the generated Codex teach serve start line runs the checked launcher', t => {
-  const { skill, cli } = installedSkill(t, 'research-teach', 'LONG-BUILD.md');
-  const start = skill.match(/`([^`\n]* teach serve <workspace>)`/)?.[1];
-  assert.equal(start, `${cli} teach serve <workspace>`);
+test('Codex install leaves out the long teaching guides and Docker baseline', t => {
+  const root = project(t);
+  manageCodex(root, 'install');
+  const teach = join(root, '.agents/skills/research-teach');
+  for (const file of ['LONG-BUILD.md', 'LESSON-FORMAT.md', 'TASK-AND-LAB.md', 'LAB-CONTRACT.md',
+    'README-FORMAT.md', 'BRAND-FORMAT.md', 'baseline']) {
+    assert.equal(existsSync(join(teach, file)), false, file);
+  }
 });
 
 test('Codex install is pinned, repeatable, works from nested directories, and preserves unowned files on uninstall', t => {
@@ -810,16 +815,6 @@ test('the Codex orchestrate skill points to the claims gate without its packet s
   const { skill } = installedSkill(t, 'research-orchestrate');
   assert.match(skill, /Run the `research-claims-gate` skill on the synthesis entry file/);
   assert.doesNotMatch(skill, /its step 1b/);
-});
-
-test('the generated Codex lesson-reader dispatch uses the checked launcher', t => {
-  const { skill } = installedSkill(t, 'research-teach', 'LONG-BUILD.md');
-  const dispatch = '`teach lint` must be clean first. Then the reader gate: dispatch ONE `research-vault-lesson-reader` agent (';
-  const line = skill.split('\n').find(line => line.startsWith(dispatch));
-  const command = 'host review codex --model gpt-6.1-sol --effort high --role lesson-reader --draft <path> --out <new-report.json>';
-  assert.ok(line?.startsWith(`${dispatch}fresh Codex CLI review using \`${command}\``), line);
-  const main = installedSkill(t, 'research-teach');
-  assert.ok(main.skill.includes(`\n- CLI: \`${main.cli}\`.`), `CLI for lesson-reader must be ${main.cli}`);
 });
 
 test('the generated Codex research skill gives only sequential steps with the pinned workflow reference', t => {
