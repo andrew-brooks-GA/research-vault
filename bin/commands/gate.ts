@@ -21,6 +21,7 @@ import { CORRECT_PART_REPLIES, gateInvocation, nextAction, renderNext } from '..
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
 import { planRound, prepareRound, roundAttempts } from '../lib/gate-round.ts';
+import { runGit } from '../lib/git.ts';
 import { buildPacket } from '../lib/packet.ts';
 import { acceptsParts, cutParts, partPromptName } from '../lib/gate-parts.ts';
 import { mayBeInside } from '../lib/containment.ts';
@@ -217,7 +218,15 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repo
   const parts = cutParts(prepared, round);
   if (!parts.length) return fail('no unit to review');
   const files = prepared.review.cut.evidenceFiles?.files ?? [];
-  if (files.length && mayBeInside(repoRoot, folder)) return fail('the directory must be outside the repository, since it holds a copy of its files');
+  if (files.length) {
+    let gitTop = '';
+    try {
+      gitTop = runGit(['rev-parse', '--show-toplevel'], { cwd: dirname(absoluteFile), repositoryFromPath: true }).trim();
+    } catch { /* A binding can be used outside Git. */ }
+    if (mayBeInside(repoRoot, folder) || (gitTop && mayBeInside(gitTop, folder))) {
+      return fail('the directory must be outside the repository, since it holds a copy of its files');
+    }
+  }
   const reviewVault = files.length ? join(folder, REVIEW_COPY) : vaultPath;
   const { reviewHash, extra } = round;
   const kept = [...round.kept.keys()];

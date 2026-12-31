@@ -357,6 +357,16 @@ for (const [place, message] of [
   });
 }
 
+test('gate evidence refuses a parts folder inside the Git top above the binding', async t => {
+  const fixture = setup(t);
+  fixture.git('-C', fixture.parent, 'init', '-q');
+  const before = vaultSnapshot(fixture.parent);
+  const result = await fixture.command('evidence', { parts: '../parts' });
+  assert.deepEqual(result, { status: 1, stdout: '',
+    stderr: 'gate: --parts: the directory must be outside the repository, since it holds a copy of its files\n' });
+  assert.deepEqual(vaultSnapshot(fixture.parent), before);
+});
+
 test('gate next includes a parts folder in its review command for repository evidence', async t => {
   const fixture = setup(t);
   const before = vaultSnapshot(fixture.parent);
