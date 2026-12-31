@@ -110,7 +110,7 @@ A vault id on a comment line of its own, above a column-0 declaration, cites tha
 function ns.Sleep(frame)
 ```
 
-Blank and comment lines may sit between the comment and the declaration; several ids on one line, or several comment lines above one declaration, are several links to the same symbol. A link whose next non-blank, non-comment line is not a column-0 declaration is `unattached`: reported, never dropped.
+Blank and comment lines may sit between the comment and the declaration; several ids on one line, or several comment lines above one declaration, are several links to the same symbol. Files with LF and with CRLF line ends are read alike. A link whose next non-blank, non-comment line is not a column-0 declaration is `unattached`: reported, never dropped.
 
 **Opt-in.** `init --project --vault <relative dir> --code-links '<glob>[,<glob>]'` writes the standard binding plus a `code` block, and a `code` block written by hand into an existing binding is the same opt-in. The block is accepted only on a relative `vault` inside the repo: an absolute, empty, `..` or absent vault is rejected with `code links need a project-specific vault inside the repo (a relative vault path); this binding points at <vault>` (`(none)` when the vault is empty or absent). Without the block, `check`, the gate and the hooks take today's code path and the comments are ordinary comments. Windows cmd.exe keeps single quotes, so there write `--code-links "src/**/*.js"`; a glob that starts or ends with a quote is refused by `init` and `check` with exit 2.
 

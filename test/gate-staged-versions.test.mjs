@@ -367,6 +367,50 @@ test('gate staged selects an unstaged code file by its staged versions file', TI
   assert.deepEqual(check(), [1, STALE, '']);
 });
 
+const CRLF_CODE_FILE = 'src/show.js';
+
+function repositoryWithStagedCrlf(t) {
+  const root = temporaryFolder(t, 'rv-staged-crlf-');
+  const context = checkout(root);
+  const { git, write, review, stage } = context;
+  git('init', '-q');
+  git('config', 'core.autocrlf', 'false');
+  fixtureVault(join(root, 'research'));
+  write('.research-vault.json', JSON.stringify({
+    vault: 'research',
+    code: { globs: [CRLF_CODE_FILE], versions: { dep: versionFile('dep', 'deps.txt') } },
+  }));
+  write('deps.txt', 'dep 1.2.3\n');
+  const source = '// 2026-01-01-fx-doc@dep=1.2.3\nfunction show() {\n  return 1;\n}\n';
+  write(CRLF_CODE_FILE, source);
+  review(CRLF_CODE_FILE);
+  git('add', '-f', '.');
+  git('commit', '-qm', 'Review LF code');
+  const crlf = source.replaceAll('\n', '\r\n');
+  stage(CRLF_CODE_FILE, crlf);
+  assert.equal(git('show', `:${CRLF_CODE_FILE}`), crlf);
+  return context;
+}
+
+test('gate staged lists a staged CRLF code file with its LF approval', TIME_LIMIT, (t) => {
+  const { git, check } = repositoryWithStagedCrlf(t);
+  assert.equal(git('diff', '--cached', '--name-only'), `${CRLF_CODE_FILE}\n`);
+  assert.deepEqual(check(), [0, 'src/show.js: PASS\n', '']);
+});
+
+test('gate staged selects a CRLF code file when only its versions file is staged', TIME_LIMIT, (t) => {
+  const { root, git, stage, check } = repositoryWithStagedCrlf(t);
+  git('commit', '-qm', 'Use CRLF code');
+  stage('deps.txt', 'dep 2.0.0\n');
+  assert.equal(git('diff', '--cached', '--name-only'), 'deps.txt\n');
+  const before = snapshot(root);
+  const index = git('ls-files', '--stage');
+  const result = check();
+  assert.deepEqual(snapshot(root), before);
+  assert.equal(git('ls-files', '--stage'), index);
+  assert.deepEqual(result, [1, 'src/show.js: none (content PASS; dep 1.2.3 -> 2.0.0 in sym:show)\n', '']);
+});
+
 test("in a worktree below a bound root, gate staged judges a staged linked code file with the worktree's versions file", TIME_LIMIT, (t) => {
   const { main, worktree } = repositoryWithWorktree(t);
   const file = 'src/show.lua';

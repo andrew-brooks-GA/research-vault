@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
-import { parseArgs, put, testEnv, tmpVault } from './helpers.mjs';
+import { captureCommandOutput, parseArgs, put, testEnv, tmpVault } from './helpers.mjs';
 import { run as gateRun } from '../bin/commands/gate.ts';
 import { reviewerHash } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -83,6 +83,21 @@ local function hide()
   return "dotfiles"
 end
 `;
+
+test('gate evidence --changed prints the same code range for LF and CRLF', async (t) => {
+  const source = `-- per ${CITED_SOURCE}\nlocal function show()\n  return "files"\nend\n`;
+  const { root, vault, file } = codeDraft(t, source);
+  t.mock.timers.enable({ apis: ['Date'], now: NOW });
+  const output = captureCommandOutput(t);
+  const args = parseArgs(['gate', 'evidence', file, '--changed']);
+  for (const lineEnd of ['\n', '\r\n']) {
+    writeFileSync(file, source.replaceAll('\n', lineEnd));
+    assert.equal(await gateRun({ ...args, cwd: root, vault }), 0, output.stderr);
+    assert.deepEqual(output.stdout.split('\n').filter(line => line.startsWith('unit ')),
+      ['unit sym:show src/files.lua:1-4 ok u1 evidence:whole-draft']);
+    output.stdout = '';
+  }
+});
 
 function markdownDraft(t) {
   const { root, vault } = repository(t);

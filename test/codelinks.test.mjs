@@ -12,7 +12,7 @@ import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { parseProjectConfig, compilePattern } from '../bin/lib/projectconfig.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const { LANGS, LINK_RE, langFor, codeFiles, extractCodeLinks, unitText, codeUnits, codeUnitHashes, readVersions, checkCodeLinks, worstStatus, pinProblem } = codelinks;
+const { LANGS, LINK_RE, langFor, codeFiles, extractCodeLinks, unitRange, unitText, codeUnits, codeUnitHashes, readVersions, checkCodeLinks, worstStatus, pinProblem } = codelinks;
 const LUA = LANGS['.lua'];
 const SCHEMA = { taxonomy: { volatility: { fast: { refresh_after_days: 90 }, stable: { refresh_after_days: 1095 }, volatile: { refresh_after_days: 0 } } } };
 const ID = '2026-01-01-some-entry';
@@ -60,6 +60,26 @@ test('extractCodeLinks treats a comment with an unmatched text group as empty', 
     { line: 1, id: '2026-01-01-some-entry', key: null, version: null, symbol: 'first', declLine: 3 },
     { line: 4, id: '2026-02-02-other-entry', key: 'dep', version: '7', symbol: 'second', declLine: 5 },
   ]);
+});
+
+const LINKED_JS = `// per ${ID}@dep=1.2.3\nfunction first() {\n  return 1;\n}\n`;
+const crlf = text => text.replaceAll('\n', '\r\n');
+
+test('extractCodeLinks attaches a pin in CRLF text', () => {
+  assert.deepEqual(extractCodeLinks(crlf(LINKED_JS), LANGS['.js']), [
+    { line: 1, id: ID, key: 'dep', version: '1.2.3', symbol: 'first', declLine: 2 },
+  ]);
+});
+
+test("a CRLF unit range ends before the next declaration's comment", () => {
+  const text = crlf(LINKED_JS + `\n// per ${ID2}\nfunction second() {}\n`);
+  assert.deepEqual(unitRange(text, LANGS['.js'], 2), { start: 1, end: 4 });
+});
+
+test('a CRLF unit keeps the literal hash of the LF unit', () => {
+  const hashes = { 'sym:first': 'fb7ee73ffc9647f451ac3da127122f2f1401d061370396a1bd9d0f8f70c76316' };
+  assert.deepEqual(codeUnitHashes(LINKED_JS, LANGS['.js']), hashes);
+  assert.deepEqual(codeUnitHashes(crlf(LINKED_JS), LANGS['.js']), hashes);
 });
 
 // One row per "cannot see" item of spec 15 D1: no link, or a link with no symbol.

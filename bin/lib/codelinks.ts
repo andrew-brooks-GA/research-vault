@@ -185,11 +185,12 @@ export function findWorkingCodeFile(
 const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);
 const isBlank = (line: string): boolean => line.trim() === '';
 const symbolOf = (lang: CodeLanguage, line: string): string | null => lang.decl.exec(line)?.slice(1).find(Boolean) ?? null;
+const linesOf = (text: string): string[] => text.split(/\r?\n/);
 
 // Every link in a file: { line, id, key, version, symbol, declLine }; symbol and declLine are null
 // for an unattached link (only blank and comment lines may sit between the comment and its declaration).
 export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCodeLink[] {
-  const lines = text.split('\n');
+  const lines = linesOf(text);
   const out: ExtractedCodeLink[] = [];
   lines.forEach((line: string, commentIndex: number) => {
     const links = readCommentLinks(lang.comment.exec(line)?.[1]);
@@ -229,7 +230,7 @@ function blockStart(lines: readonly string[], lang: CodeLanguage, declLine: numb
 
 // The unit's line range, trailing blank lines trimmed.
 export function unitRange(text: string, lang: CodeLanguage, declLine: number): UnitRange {
-  const lines = text.split('\n');
+  const lines = linesOf(text);
   const start = blockStart(lines, lang, declLine);
   const next = lines.findIndex((line: string, i: number) => i + 1 > declLine && symbolOf(lang, line) !== null) + 1;
   let end = next ? blockStart(lines, lang, next) - 1 : lines.length;
@@ -263,7 +264,7 @@ function stripCommentPinValues(line: string, commentPattern: RegExp): string {
 export function unitText(text: string, lang: CodeLanguage, declLine: number): string {
   const { start, end } = unitRange(text, lang, declLine);
   const commentPattern = new RegExp(lang.comment, lang.comment.hasIndices ? lang.comment.flags : lang.comment.flags + 'd');
-  return text.split('\n').slice(start - 1, end).map(line => stripCommentPinValues(line, commentPattern)).join('\n');
+  return linesOf(text).slice(start - 1, end).map(line => stripCommentPinValues(line, commentPattern)).join('\n');
 }
 
 // One unit per distinct declaration with an attached link, `sym:<name>` (a repeated name gets `#`

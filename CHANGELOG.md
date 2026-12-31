@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Claims gate
 
 - Reading a code pin takes time in proportion to its length. Before, a long run of punctuation inside its value could take seconds.
+- Code links are read in files with CRLF line ends, so such files are gated and `gate evidence --changed` prints their ranges. An approval of the same text with LF line ends carries over.
 
 ## [0.30.0] - 2026-12-30
 
