@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -321,6 +321,27 @@ test('check without a code block runs today\'s path on the same fixture', () => 
 
 // ---- globs that check nothing (R-13) ----
 const bindGlobs = (root, globs) => writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', references: { globs } }) + '\n');
+
+test('check names the missing globs before usage in a bound project', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-check-starter-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'research');
+  assert.equal(runInit({ vaultPath: vault }).created, true);
+  const binding = join(root, '.research-vault.json');
+  const contents = '{"vault":"research"}\n';
+  writeFileSync(binding, contents);
+  const names = readdirSync(root, { recursive: true }).sort();
+  const manifest = join(vault, '.vault-manifest.json');
+  const before = readFileSync(manifest);
+  const result = screenCli(root, vault, '--check');
+  assert.deepEqual(readdirSync(root, { recursive: true }).sort(), names);
+  assert.deepEqual(readFileSync(manifest), before);
+  assert.equal(readFileSync(binding, 'utf8'), contents);
+  assert.equal(result.status, 2, result.error ?? result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'check: the binding has no references.globs or code.globs; name a file\n'
+    + 'usage: research-vault check <file|glob>... [--check] [--report] [--json] [--vault <path>]\n');
+});
 
 test('a positional glob that matches no file is reported, and fails only under --check', () => {
   const { root } = codeRepo({ code: false });

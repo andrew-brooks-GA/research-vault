@@ -221,6 +221,18 @@ test('the learner interview keeps the Docker question and confirmation as item 7
   assert.doesNotMatch(interview, /^8\. |Hints:|tasks first/m);
 });
 
+test('the learner interview uses the workspace topic when the binding has no topics', () => {
+  const interview = read('skills/research-teach/LEARNER-INTERVIEW.md');
+  assert.match(interview, /If the binding has no topics, run that search for the workspace's topic/);
+  assert.match(interview, /If the binding has no topics, pass `--topic <workspace topic>` to `teach path candidates`/);
+});
+
+test('the Codex starter binding command seeds topics and reference globs', () => {
+  const setup = read('docs/CODEX.md');
+  const command = setup.split('\n').find(line => line.startsWith('node .research-vault-host/codex/run.mjs init --project'));
+  assert.match(command, /--topics \S+.*--globs '\S+'/);
+});
+
 test('the term check keeps its rule for wrong answers without a second guide', () => {
   const interview = read('skills/research-teach/LEARNER-INTERVIEW.md');
   const terms = interview.match(/^4\. .*/m)?.[0] ?? '';

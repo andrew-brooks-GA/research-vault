@@ -18,8 +18,10 @@ Use Node 24.12.0 or newer. Create the destination project first. The installer d
 
 ```sh
 node .research-vault-host/codex/run.mjs init --vault research
-node .research-vault-host/codex/run.mjs init --project --vault research
+node .research-vault-host/codex/run.mjs init --project --vault research --topics kubernetes --globs 'docs/**/*.md'
 ```
+
+Set `--topics` to the project's default topics and `--globs` to the files that `check` should read when called without a file. Both flags accept comma-separated lists.
 
 You can instead bind an existing vault. A binding naming a vault outside its folder must be acknowledged with `node <plugin>/bin/research-vault.mjs trust` (`init --project` acknowledges the binding it writes, and [Running the CLI](REFERENCE.md#running-the-cli) defines `<plugin>`), or name a vault matching your `RESEARCH_VAULT_PATH`, config pointer or OS default under the [binding rule](../SECURITY.md#repository-bindings). Installation does not choose or change a vault, edit project AGENTS.md, alter global Codex settings, or change Claude configuration. Read the resolved vault's AGENTS.md before writing entries; `host paths` prints the resolved vault directory.
 

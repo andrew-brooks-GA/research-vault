@@ -166,6 +166,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     fromBinding = true;
   }
   if (!globs.length) {
+    if (hit) process.stderr.write('check: the binding has no references.globs or code.globs; name a file\n');
     process.stderr.write('usage: research-vault check <file|glob>... [--check] [--report] [--json] [--vault <path>]\n');
     return EXIT_ERROR;
   }
