@@ -97,6 +97,6 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (outcome.refused) return reportWriteRefusal('verify', outcome.refused);
   const verification = outcome.result;
   process.stdout.write(`verify: ${verification.action}\n`);
-  if (verification.action === 'version-succeeded') process.stdout.write(`Entry kept active. Capture the new version as a sibling: research-vault capture --type source --title "..." --subject-version <new> --series <same-series>\n`);
+  if (verification.action === 'version-succeeded') process.stdout.write(`Entry kept active. Capture the new version as a sibling: research-vault capture --type source --title "<a title giving an unused id>" --url <address> --subject-name <same-name> --subject-version <new> --series <same-series>\n`);
   return EXIT_OK;
 }

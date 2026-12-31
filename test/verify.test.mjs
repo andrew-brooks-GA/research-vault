@@ -192,6 +192,14 @@ test('version succession keeps the entry active and does NOT supersede', () => {
   assert.equal(r.action, 'version-succeeded');
 });
 
+test('verify --succession prints the required sibling capture arguments', t => {
+  const vault = verifyCliFixture(t);
+  const result = runVerifyCli(vault, ['--id', '2026-01-01-a', '--succession', '--method', 'cross-referenced', '--result', 'confirmed']);
+  assert.equal(result.status, 0, result.error ?? result.stderr);
+  assert.equal(result.stdout.split('\n').find(line => line.startsWith('Entry kept active.')),
+    'Entry kept active. Capture the new version as a sibling: research-vault capture --type source --title "<a title giving an unused id>" --url <address> --subject-name <same-name> --subject-version <new> --series <same-series>');
+});
+
 test('verify refuses the capture-time `captured` method', () => {
   const dir = freshVault();
   assert.throws(

@@ -1342,6 +1342,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/init.ts', 'vault-template/GEMINI.md', 'VAULT_MARKERS names this file for non-empty detection'],
   ['vault-template/GEMINI.md', 'docs/REFERENCE.md', 'the Gemini launcher guidance describes where the template points', /See AGENTS\.md in this directory|`AGENTS\.md` via the vault's `GEMINI\.md`/],
   ['bin/commands/init.ts', 'commands/research-init.md', 'the non-clobber and --refresh-docs behaviour is described', 'refresh-docs'],
+  ['bin/commands/verify.ts', 'docs/REFERENCE.md', 'the succession hint supplies the arguments for capturing a sibling', '--title "<a title giving an unused id>" --url <address> --subject-name <same-name> --subject-version <new> --series <same-series>'],
   ...['bin/command-registry.ts', 'commands/research-init.md', 'docs/MIGRATION.md', 'docs/REFERENCE.md'].map<Coupling>(file =>
     ['bin/commands/init.ts', file, 'the refresh flags add absent templates and copy explicitly named templates', 'meta-overwrite']),
   ['bin/commands/init.ts', 'bin/lib/resolve.ts', 'init derives home from HOME||USERPROFILE, resolve from os.homedir()'],
