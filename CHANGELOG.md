@@ -20,6 +20,10 @@ Run `research-vault check` and move each pin that it lists as `UNATTACHED` direc
 
 Use one version of the plugin for everything that reads or writes a ledger: Claude Code, the Codex installation (run its install command again), CI and commit hooks. Version 0.30.0 can still give `PASS` after the version of a pin was deleted.
 
+### Vault and installation
+
+- `init --refresh-docs` writes only into a vault. The folder needs `meta/freshness-policy.md` or both `sources/` and `notes/`, and a vault manifest or taxonomy. Otherwise it exits 1 and writes nothing. Before, it could replace the `AGENTS.md` of an ordinary project.
+
 ## [0.30.0] - 2026-12-30
 
 ### Claims gate

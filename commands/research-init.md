@@ -14,4 +14,4 @@ To bind the current repo to a vault instead of scaffolding one, run `node "${CLA
 
 ## Other init modes
 
-- `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" init --refresh-docs` — regenerate an **existing** vault's `AGENTS.md` + `taxonomy.json` from the current plugin schema after an upgrade. Never touches entries, `meta/`, `.gitignore`, or the manifest; refuses a non-vault target.
+- `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" init --refresh-docs` regenerates only `AGENTS.md` and `taxonomy.json` from the current plugin schema. The target needs `meta/freshness-policy.md` or both `sources/` and `notes/`, plus `.vault-manifest.json` or a `taxonomy.json` with `artifact_type` and `verification_method`. If it fails this check, the command exits 1 without writing. Use `--vault` to name the vault's folder.

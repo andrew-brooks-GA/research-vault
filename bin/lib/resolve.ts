@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { homedir } from 'node:os';
-import nodeFs, { readFileSync, existsSync } from 'node:fs';
+import nodeFs, { readFileSync, existsSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { configPath, isBindingAcknowledged } from './trust.ts';
-import { walkEntries } from './fsutil.ts';
+import { TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from './projectconfig.ts';
 import { compareContainment, compareVaultLocations, isInside, mayBeInside, realLocation } from './containment.ts';
@@ -221,4 +221,17 @@ export function reportFallback({ path: vaultPath, source }: { path: string; sour
 const VAULT_MARKERS = ['AGENTS.md', 'taxonomy.json', 'README.md', 'CLAUDE.md', 'GEMINI.md', 'meta'];
 export function hasVaultContent(dir: string): boolean {
   return VAULT_MARKERS.some((marker: string) => existsSync(path.join(dir, marker))) || walkEntries(dir).length > 0;
+}
+
+export function isVault(folder: string): boolean {
+  const stat = (name: string) => statSync(path.join(folder, name), { throwIfNoEntry: false });
+  try {
+    const hasLayout = stat('meta/freshness-policy.md')?.isFile()
+      || (stat(TYPE_FOLDER.source)?.isDirectory() && stat(TYPE_FOLDER.note)?.isDirectory());
+    if (!hasLayout) return false;
+    if (stat('.vault-manifest.json')?.isFile()) return true;
+    if (!stat('taxonomy.json')?.isFile()) return false;
+    const taxonomy = parseJson(readFileSync(path.join(folder, 'taxonomy.json'), 'utf8'));
+    return isRecord(taxonomy) && Object.hasOwn(taxonomy, 'artifact_type') && Object.hasOwn(taxonomy, 'verification_method');
+  } catch { return false; }
 }

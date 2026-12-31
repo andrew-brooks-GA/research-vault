@@ -3,7 +3,7 @@ import { join, dirname, resolve, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
 import { generateAgentsMd } from '../lib/agentsmd.ts';
-import { checkProjectVault, resolveVault, realVaultPath, hasVaultContent } from '../lib/resolve.ts';
+import { checkProjectVault, resolveVault, realVaultPath, hasVaultContent, isVault } from '../lib/resolve.ts';
 import { publishManifest, snapshotManifest } from '../lib/manifest-stamp.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { compileVault } from '../lib/indexview.ts';
@@ -36,9 +36,9 @@ function writeVaultDocs(vaultPath: string, pluginRoot: string): void {
   const taxonomy = join(vaultPath, 'taxonomy.json');
   const content = generateAgentsMd(loadSchema(pluginRoot));
   assertInsideVault(vaultPath, docs);
+  assertInsideVault(vaultPath, taxonomy);
   writeFileSync(docs, content, 'utf8');
   // Copy the canonical taxonomy verbatim — single source of truth, no hand-maintained duplicate.
-  assertInsideVault(vaultPath, taxonomy);
   cpSync(join(pluginRoot, 'schema', 'taxonomy.json'), taxonomy);
 }
 
@@ -82,8 +82,8 @@ function scaffoldVault(vaultPath: HeldVault, pluginRoot: string, now: unknown): 
 // (AGENTS.md + taxonomy.json) after a plugin upgrade, without the destructive full re-init.
 // Never touches entries, meta/, .gitignore, or the manifest.
 export function refreshDocs({ vaultPath, pluginRoot = PLUGIN_ROOT }: { vaultPath: string; pluginRoot?: string | undefined }): RefreshResult {
-  if (!existsSync(vaultPath) || !hasVaultContent(vaultPath)) {
-    return { refreshed: false, reason: 'target is not an existing vault (nothing to refresh)', vaultPath };
+  if (!isVault(vaultPath)) {
+    return { refreshed: false, reason: `target is not an existing vault: ${vaultPath}. Name the vault's folder with --vault`, vaultPath };
   }
   writeVaultDocs(vaultPath, pluginRoot);
   return { refreshed: true, vaultPath };

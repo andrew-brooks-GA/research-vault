@@ -441,6 +441,88 @@ function snapshotVault(vault) {
   });
 }
 
+function refreshDocsCli(vault) {
+  const result = spawnSync(process.execPath, [CLI, 'init', '--refresh-docs', '--vault', vault], {
+    cwd: vault, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+for (const withManifest of [false, true]) {
+  test(`init --refresh-docs leaves a project ${withManifest ? 'with' : 'without'} a rebuilt manifest untouched`, t => {
+    const project = mkdtempSync(join(tmpdir(), 'rv-refresh-project-'));
+    t.after(() => rmSync(project, { recursive: true, force: true }));
+    writeFileSync(join(project, 'AGENTS.md'), 'Project instructions');
+    writeFileSync(join(project, 'README.md'), 'Project readme');
+    if (withManifest) {
+      const rebuild = spawnSync(process.execPath, [CLI, 'manifest', '--rebuild', '--vault', project], {
+        cwd: project, env: testEnv(), encoding: 'utf8', timeout: 20000,
+      });
+      assert.equal(rebuild.status, 0, rebuild.error ?? rebuild.stderr);
+      assert.ok(existsSync(join(project, '.vault-manifest.json')));
+    } else {
+      mkdirSync(join(project, 'sources'));
+      mkdirSync(join(project, 'notes'));
+      writeFileSync(join(project, 'taxonomy.json'), '{"artifact_type":["reference"]}');
+    }
+    const before = snapshotVault(project);
+
+    const result = refreshDocsCli(project);
+
+    assert.ok(readFileSync(join(project, 'AGENTS.md'), 'utf8') === 'Project instructions', 'AGENTS.md changed');
+    assert.deepEqual(snapshotVault(project), before);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, `target is not an existing vault: ${project}. Name the vault's folder with --vault\n`);
+  });
+}
+
+for (const [missing, other] of [
+  ['.vault-manifest.json', join('meta', 'freshness-policy.md')],
+  ['taxonomy.json', 'notes'],
+]) {
+  test(`init --refresh-docs refreshes a vault without ${missing}`, t => {
+    const vault = mkdtempSync(join(tmpdir(), 'rv-refresh-vault-'));
+    t.after(() => rmSync(vault, { recursive: true, force: true }));
+    assert.equal(runInit({ vaultPath: vault }).created, true);
+    rmSync(join(vault, missing));
+    rmSync(join(vault, other), { recursive: true });
+    writeFileSync(join(vault, 'AGENTS.md'), 'STALE');
+
+    const result = refreshDocsCli(vault);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(join(vault, 'AGENTS.md')), readFileSync(join(REPO_ROOT, 'schema', 'AGENTS.golden.md')));
+    assert.deepEqual(readFileSync(join(vault, 'taxonomy.json')), readFileSync(join(REPO_ROOT, 'schema', 'taxonomy.json')));
+    if (missing === '.vault-manifest.json') assert.equal(existsSync(join(vault, missing)), false);
+  });
+}
+
+test('refreshDocs checks taxonomy containment before writing AGENTS.md', t => {
+  const root = mkdtempSync(join(tmpdir(), 'rv-refresh-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const vault = join(root, 'vault');
+  const outside = join(root, 'outside');
+  assert.equal(runInit({ vaultPath: vault }).created, true);
+  mkdirSync(outside);
+  const target = join(outside, 'taxonomy.json');
+  writeFileSync(target, 'keep outside');
+  const taxonomy = join(vault, 'taxonomy.json');
+  rmSync(taxonomy);
+  symlinkSync(target, taxonomy, 'file');
+  writeFileSync(join(vault, 'AGENTS.md'), 'keep inside');
+  const before = snapshotVault(vault);
+  const outsideBefore = snapshotVault(outside);
+
+  assert.throws(() => refreshDocs({ vaultPath: vault }), { code: 'VAULT_PATH_OUTSIDE' });
+
+  assert.ok(readFileSync(join(vault, 'AGENTS.md'), 'utf8') === 'keep inside', 'AGENTS.md changed');
+  assert.deepEqual(snapshotVault(vault), before);
+  assert.ok(lstatSync(taxonomy).isSymbolicLink());
+  assert.deepEqual(snapshotVault(outside), outsideBefore);
+});
+
 test('init --force writes nothing while another writer holds the lock', { timeout: 15000 }, async t => {
   const vault = realpathSync(mkdtempSync(join(tmpdir(), 'rv-init-busy-')));
   t.after(() => rmSync(vault, { recursive: true, force: true }));
