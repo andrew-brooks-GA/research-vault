@@ -221,7 +221,7 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repo
   if (files.length) {
     let gitTop = '';
     try {
-      gitTop = runGit(['rev-parse', '--show-toplevel'], { cwd: dirname(absoluteFile), repositoryFromPath: true }).trim();
+      gitTop = runGit(['rev-parse', '--show-toplevel'], { cwd: dirname(absoluteFile), repositoryFromPath: true }).replace(/\r?\n$/, '');
     } catch { /* A binding can be used outside Git. */ }
     if (mayBeInside(repoRoot, folder) || (gitTop && mayBeInside(gitTop, folder))) {
       return fail('the directory must be outside the repository, since it holds a copy of its files');

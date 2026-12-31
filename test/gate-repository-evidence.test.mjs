@@ -221,6 +221,58 @@ test('gate staged selects a draft when only its evidence folder link is staged',
   assert.deepEqual(fixture.evidenceSnapshot(), before);
 });
 
+test('gate staged selects a draft when its evidence folder link is removed', async t => {
+  const fixture = linkedEvidence(t);
+  await fixture.pass();
+  fixture.git('rm', '-q', '--', 'cur');
+  const result = await fixture.command('staged', { check: true });
+  assert.deepEqual(result, { status: 1, stdout: 'draft.md: none (evidence-file: cur/facts.md: does not exist)\n', stderr: '' });
+});
+
+// cur leads to the folder through a second link, either as its whole target or as a part of it.
+for (const [description, target, behind, first, second] of [
+  ['a link behind its evidence link', 'mid', 'mid', 'first', 'second'],
+  ['a folder link inside the target of its evidence link', 'mid/inner', 'mid', 'outer-first', 'outer-second'],
+]) {
+  const changed = async (t) => {
+    const fixture = linkedEvidence(t);
+    const lead = folder => {
+      rmSync(join(fixture.root, behind), { force: true });
+      symlinkSync(folder, join(fixture.root, behind), 'dir');
+    };
+    for (const [outer, inner] of [['outer-first', '../first'], ['outer-second', '../second']]) {
+      mkdirSync(join(fixture.root, outer));
+      symlinkSync(inner, join(fixture.root, outer, 'inner'), 'dir');
+    }
+    lead(first);
+    fixture.pointTo(target);
+    fixture.git('add', '--', 'cur', 'mid', 'outer-first', 'outer-second');
+    fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Lead through a second link');
+    return { ...fixture, lead };
+  };
+
+  test(`gate staged selects a draft when only ${description} is staged`, async t => {
+    const fixture = await changed(t);
+    await fixture.pass();
+    fixture.lead(second);
+    fixture.git('add', '--', behind);
+    const result = await fixture.command('staged', { check: true });
+    assert.deepEqual(result, { status: 1, stdout: 'draft.md: none (a repository file that the draft names may have changed since its approval)\n', stderr: '' });
+  });
+
+  test(`gate staged refuses a draft when ${description} differs from the index`, async t => {
+    const fixture = await changed(t);
+    fixture.lead(second);
+    fixture.git('add', '--', behind);
+    fixture.lead(first);
+    writeFileSync(fixture.draft, readFileSync(fixture.draft, 'utf8').replace('First section.', 'An updated section.'));
+    fixture.git('add', '--', 'draft.md');
+    await fixture.pass();
+    const result = await fixture.command('staged', { check: true });
+    assert.deepEqual(result, { status: 1, stdout: `draft.md: none (${behind}: staged and working copies differ)\n`, stderr: '' });
+  });
+}
+
 test('gate staged refuses a draft when its evidence folder link differs from the index', async t => {
   const fixture = linkedEvidence(t);
   fixture.pointTo('second');

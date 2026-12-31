@@ -1,6 +1,6 @@
 // Files of the bound repository that a draft names as evidence. The reviewer reads them as entries of a
 // throwaway copy of the vault. They never enter the vault, and the ledger keeps only hashes that cover them.
-import { constants, copyFileSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, mkdirSync, readlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { evidenceFileDeclarations } from './citations.ts';
 import { compareContainment, isInside, mayBeInside, realLocation } from './containment.ts';
@@ -99,7 +99,26 @@ export function readEvidenceFiles(text: string, page: string, vaultPath: string 
   return { files, problems };
 }
 
-// Where the files lie that a draft names, for the staged check. Nothing is read or refused here.
+// Each place on the way to a path, by its real folder: its folders and links, and those that a link leads through.
+function placesTo(root: string, path: string): Set<string> {
+  const realRoot = realLocation(root) ?? root;
+  const places = new Set<string>();
+  const visit = (step: string): void => {
+    const parent = dirname(step);
+    const place = join(realLocation(parent) ?? parent, basename(step));
+    if (place === realRoot || places.has(place) || !isInside(realRoot, place, undefined, null)) return;
+    places.add(place);
+    visit(parent);
+    let target: string;
+    try { target = readlinkSync(place); } catch { return; }
+    visit(resolve(dirname(place), target));
+  };
+  visit(path);
+  return places;
+}
+
+// What a draft's evidence depends on, for the staged check. A link that is gone or leads elsewhere counts like the file.
+// Nothing is read or refused here.
 export function evidenceFilePaths(text: string, page: string): string[] {
   const declarations = evidenceFileDeclarations(text);
   const binding = declarations.length ? findProjectConfigPath(dirname(page)) : null;
@@ -108,15 +127,7 @@ export function evidenceFilePaths(text: string, page: string): string[] {
   return declarations.flatMap(item => {
     if ('invalid' in item || !isRelativeInside(item.path)) return [];
     const file = resolve(root, item.path);
-    const paths = [realLocation(file) ?? file];
-    for (let path = file; path !== root; path = dirname(path)) {
-      try {
-        if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-          paths.push(join(realLocation(dirname(path)) ?? dirname(path), basename(path)));
-        }
-      } catch { /* The evidence read reports inaccessible paths. */ }
-    }
-    return paths;
+    return [...placesTo(root, file).add(realLocation(file) ?? file)];
   });
 }
 
