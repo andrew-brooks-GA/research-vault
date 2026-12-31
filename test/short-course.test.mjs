@@ -8,7 +8,8 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
+import { fixtureVault, REPO_ROOT, testEnv, vaultSnapshot } from './helpers.mjs';
+import { createServer } from '../bin/lib/teach-server.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { recordShort, shortSubject } from '../bin/lib/short-checks.ts';
 import { courseFindings, writeCourse } from '../bin/lib/short-course.ts';
@@ -134,6 +135,20 @@ const edit = (file, from, to) => {
   assert.ok(text.includes(from), 'the edit changed nothing');
   writeFileSync(file, text.replace(from, to));
 };
+
+// Drive the HTTP request handler on one server instance without taking a TCP port.
+function courseRequests(t, ws) {
+  const server = createServer(ws, { vaultPath: join(ws, 'research') });
+  t.mock.method(server, 'address', () => ({ address: '127.0.0.1', family: 'IPv4', port: 9000 }));
+  return (url = '/short/index.html') => {
+    const result = {};
+    server.emit('request', { method: 'GET', headers: { host: '127.0.0.1:9000' }, url }, {
+      writeHead(status, headers) { Object.assign(result, { status, headers }); },
+      end(body) { result.body = body.toString('utf8'); },
+    });
+    return result;
+  };
+}
 
 test('CLI teach course writes the page from the mission, the path and the published lessons', CLI, (t) => {
   const { ws, course, checked } = workspace(t);
@@ -621,6 +636,47 @@ test('CLI publishing again after a row that could not be recorded leaves nothing
 
 // A current course page, and beside it a built lesson with no line in PATH.md that was never published.
 const NO_LINE = 'short/0009-no-line.html';
+
+test('teach serve drops a reopened lesson’s definition on the next request without writing', (t) => {
+  const { ws, checked } = workspace(t);
+  checked(FIRST);
+  write(ws);
+  writeFileSync(join(ws, NO_LINE), PAGE);
+  const request = courseRequests(t, ws);
+  const before = vaultSnapshot(ws);
+  const first = request();
+  assert.equal(first.status, 200);
+  assert.match(first.body, /<dt>cluster<\/dt>/);
+  assert.deepEqual(vaultSnapshot(ws), before);
+
+  reopenClaimsFixture(teachGate, ws, join(ws, FIRST), 'rest');
+  const reopened = vaultSnapshot(ws);
+  const next = request();
+  assert.equal(next.status, 200);
+  assert.doesNotMatch(next.body, /<dt>cluster<\/dt>/);
+  assert.deepEqual(vaultSnapshot(ws), reopened);
+});
+
+test('teach serve omits a definition after a first publication whose row could not be written', NEEDS_MODES, (t) => {
+  const { ws, course } = rowNotRecorded(t);
+  assert.match(course(), /<dt>cluster<\/dt>/);
+  const before = vaultSnapshot(ws);
+  const { status, body } = courseRequests(t, ws)();
+  assert.equal(status, 200);
+  assert.doesNotMatch(body, /<dt>cluster<\/dt>/);
+  assert.deepEqual(vaultSnapshot(ws), before);
+});
+
+test('teach serve refuses a generated course page it can no longer make', (t) => {
+  const { ws } = workspace(t);
+  write(ws);
+  edit(join(ws, 'MISSION.md'), '# Mission: ', '# ');
+  const before = vaultSnapshot(ws);
+  const { status, body } = courseRequests(t, ws)();
+  assert.deepEqual([status, body], [403, 'short/index.html is not shown: it cannot be made from MISSION.md, PATH.md and the lessons; run teach lint\n']);
+  assert.deepEqual(vaultSnapshot(ws), before);
+});
+
 function lessonWithNoLine(t) {
   const made = workspace(t);
   write(made.ws);

@@ -10,7 +10,7 @@ import { teachGate } from './teach-gate.ts';
 import { HTTP } from './http-status.ts';
 import { isLessonWorkspace } from './lesson-format.ts';
 import { CONTENT_TYPES } from './serve-file.ts';
-import { handsOnPage, overShortMax, shortRouteFindings, hasShortCoursePage, isShortPage, shortBlocks, SHORT_COURSE_PAGE, SHORT_DIR } from './short-lesson.ts';
+import { handsOnPage, overShortMax, shortRouteFindings, isShortPage, shortBlocks, SHORT_DIR } from './short-lesson.ts';
 import { readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { sha256Hex } from './hash.ts';
 import { replayRoute, replayRows, shownText } from './short-replay.ts';
@@ -203,7 +203,7 @@ export function shortRefusal(subject: ShortSubject, vaultPath: string, content: 
   return state.replay === 'PASS' || state.replay === 'not needed' ? null : 'needs a passing teach replay of its present commands and outputs';
 }
 
-// What teach serve answers for /short/<name>: the course page as it is, a lesson page's bytes when it may be shown, 403
+// What teach serve answers for a lesson page /short/<name>: its bytes when it may be shown, 403
 // with the reason when it may not, and 404 for any other name. The bytes sent are the bytes judged.
 export function serveShort(ws: string, name: string, vaultPath: string | undefined): ServedShort {
   const missing: ServedShort = { status: HTTP.notFound, body: 'not found\n' };
@@ -212,7 +212,6 @@ export function serveShort(ws: string, name: string, vaultPath: string | undefin
   // A name with a folder in it could reach another workspace's page.
   if (name !== basename(name)) return missing;
   try {
-    if (name === SHORT_COURSE_PAGE) return hasShortCoursePage(ws) ? { status: HTTP.ok, body: readFileSync(join(ws, SHORT_DIR, name)), type } : missing;
     const subject = shortSubject(join(ws, SHORT_DIR, name));
     if (!subject) return missing;
     const body = readFileSync(subject.abs);

@@ -2090,6 +2090,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/teach.ts', 'test/teach-write-containment.test.mjs', 'the state-file fixtures also show the old-workspace notice', 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them.'],
   ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'removed verbs point to the upgrade guide', 'removed with the long lesson format; see "Leaving the long lesson format" in docs/REFERENCE.md'],
   ['bin/commands/teach.ts', 'test/teach.test.mjs', 'removed verbs point to the upgrade guide', 'removed with the long lesson format; see "Leaving the long lesson format" in docs/REFERENCE.md'],
+  ...['docs/REFERENCE.md', 'test/short-course.test.mjs'].map<Coupling>((file) =>
+    ['bin/lib/short-course.ts', file, 'the response when the server cannot generate a course page', 'and the lessons; run teach lint']),
   ['bin/lib/teach-server.ts', 'test/teach-serve.test.mjs', 'the 404 body at the course root without a course page', 'no course page; run teach course <workspace>'],
   ['bin/lib/teach-server.ts', 'docs/REFERENCE.md', 'the 404 body at the course root without a course page', 'no course page; run teach course <workspace>'],
   ['bin/lib/teach-export.ts', 'test/short-course.test.mjs', 'the tests read the line that stops an export for the course page', 'not what teach course writes now'],

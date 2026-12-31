@@ -6,6 +6,8 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertInsideWorkspaceFolder, displayPath, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
+import { HTTP } from './http-status.ts';
+import { CONTENT_TYPES } from './serve-file.ts';
 import { writeAtomic } from './fsutil.ts';
 import { attrOf, lessonIdOf, lessonNumberOf, openingTags, readPath } from './lesson-format.ts';
 import { findSecrets } from './secrets.ts';
@@ -170,19 +172,41 @@ ${termsHtml(termsOf(pages))}</main>
 
 const messageOf = (caught: unknown): string => (caught instanceof Error ? caught.message : String(caught));
 
-// The workspace's course page against its files and the publish rows of its lessons. A generated page does not answer for a
-// lesson that was never published and that it does not link: its number may still be wrong while it is being built.
-export function courseState(workspace: string, vaultPath: VaultPath, publishing?: Publishing, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): CourseState {
-  if (!hasShortCoursePage(workspace)) return { state: 'none', problem: null };
-  const source = readFileSync(join(workspace, COURSE_FILE), 'utf8').replaceAll('\r\n', '\n');
-  const tags = [...openingTags(source)];
+function readCourse(workspace: string) {
+  if (!hasShortCoursePage(workspace)) return null;
+  const source = readFileSync(join(workspace, COURSE_FILE));
+  const tags = [...openingTags(source.toString('utf8'))];
   const generated = tags.some(({ name, attrs, complete }) => complete && name === 'meta' && attrOf(attrs, 'name') === 'generator' && attrOf(attrs, 'content') === GENERATOR);
-  const linked = new Set(tags.filter(({ name }) => name === 'a').map(({ attrs }) => attrOf(attrs, 'href')));
+  return { source, tags, generated };
+}
+
+// A generated page does not answer for a lesson it does not link and that was never published.
+function courseNow(workspace: string, vaultPath: VaultPath, course: NonNullable<ReturnType<typeof readCourse>>, publishing: Publishing | undefined, ledger: ReadLedger) {
+  const linked = new Set(course.tags.filter(({ name }) => name === 'a').map(({ attrs }) => attrOf(attrs, 'href')));
   try {
     const pages = publications(workspace, vaultPath, publishing, ledger);
-    const html = courseHtml(workspace, generated ? pages.filter(({ page, state }) => state !== 'never' || linked.has(page)) : pages);
-    return { state: !generated ? 'by hand' : html === source ? 'current' : 'stale', problem: null };
-  } catch (caught) { return { state: generated ? 'stale' : 'by hand', problem: messageOf(caught) }; }
+    const selected = course.generated ? pages.filter(({ page, state }) => state !== 'never' || linked.has(page)) : pages;
+    return { html: courseHtml(workspace, selected), problem: null };
+  } catch (caught) { return { html: null, problem: messageOf(caught) }; }
+}
+
+// The workspace's course page against its files and the publish rows of its lessons.
+export function courseState(workspace: string, vaultPath: VaultPath, publishing?: Publishing, { ledger = ledgerReader() }: { ledger?: ReadLedger } = {}): CourseState {
+  const course = readCourse(workspace);
+  if (!course) return { state: 'none', problem: null };
+  const { html, problem } = courseNow(workspace, vaultPath, course, publishing, ledger);
+  const state = !course.generated ? 'by hand' : html === course.source.toString('utf8').replaceAll('\r\n', '\n') ? 'current' : 'stale';
+  return { state, problem };
+}
+
+// What teach serve sends for a course page, without writing it. Null when there is no course page.
+export function serveCourse(workspace: string, vaultPath: VaultPath): { status: number; body: Buffer | string; type?: string } | null {
+  const course = readCourse(workspace);
+  if (!course) return null;
+  const body = course.generated ? courseNow(workspace, vaultPath, course, undefined, ledgerReader()).html : course.source;
+  return body === null
+    ? { status: HTTP.forbidden, body: `${COURSE_FILE} is not shown: it cannot be made from ${MISSION_FILE}, ${PATH_FILE} and the lessons; run teach lint\n` }
+    : { status: HTTP.ok, body, type: CONTENT_TYPES['.html'] ?? '' };
 }
 
 // Writes the course page, unless one written by hand stands there. Says what it did.
