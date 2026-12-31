@@ -220,7 +220,7 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
       }
     }
     if (data.type === 'source' && data.source_url && addressProblem(data.source_url) !== null)
-      add(abs, 'URL_INVALID', `source_url is not a valid URL: ${screenText(data.source_url)}`);
+      add(abs, 'URL_INVALID', `source_url is not a valid URL: ${screenText(secretSafe(data.source_url))}`);
     // A tool-output source is ground truth only for the tool version that produced it;
     // without subject.version it cannot participate in version-pinned reconciliation
     // (tool-probe verification, version succession). Hard violation, unlike the advisory

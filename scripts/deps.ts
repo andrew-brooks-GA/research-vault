@@ -1746,6 +1746,7 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/lintrules.ts', endpoint, 'lint names an invalid address by its code', 'URL_INVALID']),
   ...['test/capture.test.mjs', 'test/batch.test.mjs', 'test/vault-interface.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/addresses.ts', endpoint, 'capture relays the reason for refusing an address', 'did you mean https?']),
+  ['bin/lib/lintrules.ts', 'SECURITY.md', 'invalid addresses are checked for token shapes before display truncation'],
   ['bin/lib/lintrules.ts', 'docs/ORCHESTRATOR-INTEGRATION.md', 'WARN_SYNTHESIS_* codes and the 1500-word limit', 'WARN_SYNTHESIS_'],
   ['bin/lib/lintrules.ts', 'bin/lib/agentsmd.ts', 'WARN_MISSING_SUMMARY and WARN_SOURCE_UNVERIFIED are named in the generated AGENTS.md', 'WARN_SOURCE_UNVERIFIED'],
   ['bin/lib/lintrules.ts', 'SECURITY.md', 'the warning code for a skipped entry link', 'WARN_ENTRY_LINK_SKIPPED'],

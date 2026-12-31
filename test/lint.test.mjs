@@ -1121,6 +1121,17 @@ test('lint reports URL_INVALID for a near-miss HTTP scheme', t => {
   ]);
 });
 
+test('lint redacts an invalid address with a token across the display limit', t => {
+  const vault = rawVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const file = join(vault, 'sources', '2026-01-01-secret.md');
+  const address = `htps://e.com/${'p'.repeat(270)}/ghp_${'x'.repeat(60)}`;
+  writeFileSync(file, VALID_SOURCE.replace('https://e.com/r', address));
+  assert.deepEqual(lintVault(vault, REPO_ROOT).violations.filter(row => row.code === 'URL_INVALID'), [
+    { code: 'URL_INVALID', file, msg: 'source_url is not a valid URL: [redacted]' },
+  ]);
+});
+
 test('lint --json warns about a token and redacts the lint finding that would quote it', t => {
   const vault = rawVault();
   t.after(() => rmSync(vault, { recursive: true, force: true }));

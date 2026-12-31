@@ -221,7 +221,7 @@ Known limits:
 
 ## Vault secret warnings
 
-`lint` reports `WARN_SECRET` with a line number and token kind, even when it cannot parse the entry. Lint diagnostics, including those relayed by the post-edit hook, redact messages that contain a recognized token shape. Single-entry capture warns on stderr after saving. Invalid-address diagnostics redact an address containing a recognized token shape.
+`lint` reports `WARN_SECRET` with a line number and token kind, even when it cannot parse the entry. Lint diagnostics, including those relayed by the post-edit hook, redact messages that contain a recognized token shape. Single-entry capture warns on stderr after saving. Invalid-address diagnostics check the full address for recognized token shapes before shortening it for display.
 
 `embed` before its first request and `export` on stderr name up to five entries whose input or output looks like a secret. The warnings leave command exit codes unchanged. Exported text and text sent for embedding can still contain the token.
 
