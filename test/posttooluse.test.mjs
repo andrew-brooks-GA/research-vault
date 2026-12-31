@@ -504,14 +504,76 @@ test('PostToolUse prints the quoted lint value without its zero-width character'
   assert.equal(stdout, `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":${JSON.stringify(`research-vault: ENUM_STATUS  ${entry}: unknown status: mistyped`)}}}\n`);
 });
 
-test('PostToolUse flushes large vault findings as one complete JSON response', (t) => {
+const CLAIMS_CLOSING = 'The claims gate requires the draft to pass its citation or code-link check.';
+const leftOut = count => `research-vault: ${count} more left out; correct these and save the file again to see them`;
+
+function hookLines(root, vault, path, args = []) {
+  const stdout = runPostToolUse(root, vault, editEvent(root, path), args);
+  return JSON.parse(stdout).hookSpecificOutput.additionalContext.split('\n');
+}
+
+test('PostToolUse keeps the first 40 vault findings in order and reports the omitted rows', t => {
   const { root, vault, entry } = boundVault(t);
-  const related = Array.from({ length: 1400 }, (_, i) => `2026-01-01-missing-${i}`);
+  const related = Array.from({ length: 60 }, (_, i) => `2026-01-01-missing-${i}`);
   writeFileSync(entry, readFileSync(entry, 'utf8').replace('related: []', `related: [${related.join(', ')}]`));
-  const stdout = runPostToolUse(root, vault, editEvent(root, entry));
-  const { additionalContext } = JSON.parse(stdout).hookSpecificOutput;
-  assert.equal(additionalContext.split('\n').at(-1), `research-vault: DANGLING_REF  ${entry}: related -> missing id 2026-01-01-missing-1399`);
+  assert.deepEqual(hookLines(root, vault, entry), [
+    ...related.slice(0, 40).map(id => `research-vault: DANGLING_REF  ${entry}: related -> missing id ${id}`),
+    leftOut(20),
+  ]);
 });
+
+test('PostToolUse keeps the first 40 document findings and the claims-gate sentence', t => {
+  const { root, vault } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'docs', 'a.md');
+  const urls = Array.from({ length: 60 }, (_, i) => `https://e.com/missing-${i}`);
+  writeFileSync(file, urls.join('\n'));
+  assert.deepEqual(hookLines(root, vault, file), [
+    ...urls.slice(0, 40).map(url => `research-vault: UNCOVERED ${url} in docs/a.md`),
+    leftOut(20), CLAIMS_CLOSING,
+  ]);
+});
+
+test('PostToolUse measures the document limit in UTF-8 bytes of JSON strings', t => {
+  const { root, vault } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'docs', 'a.md');
+  const urls = Array.from({ length: 60 }, (_, i) => `https://e.com/${String(i).padStart(2, '0')}/${'😀\\'.repeat(300)}end`);
+  writeFileSync(file, urls.join('\n'));
+  const lines = hookLines(root, vault, file);
+  const findings = lines.slice(0, -2);
+  // The backslashes push the 36th row over the byte limit.
+  assert.equal(findings.length, 35);
+  assert.equal(findings[0], `research-vault: UNCOVERED ${urls[0]} in docs/a.md`);
+  assert.equal(findings.at(-1), `research-vault: UNCOVERED ${urls[34]} in docs/a.md`);
+  assert.deepEqual(lines.slice(-2), [leftOut(25), CLAIMS_CLOSING]);
+});
+
+for (const branch of ['vault', 'document']) {
+  test(`PostToolUse waits for the ${branch} context write to finish`, t => {
+    const { root, vault } = repo();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const slowWrite = `
+      const write = process.stdout.write.bind(process.stdout);
+      process.stdout.write = (chunk, callback) => {
+        setTimeout(() => write(chunk, callback), 20);
+        return false;
+      };
+    `;
+    const args = ['--import', `data:text/javascript,${encodeURIComponent(slowWrite)}`];
+    if (branch === 'vault') {
+      const file = join(vault, 'sources', '2026-07-10-fresh.md');
+      writeFileSync(file, readFileSync(file, 'utf8').replace('status: active', 'status: mistyped'));
+      assert.deepEqual(hookLines(root, vault, file, args), [
+        `research-vault: ENUM_STATUS  ${file}: unknown status: mistyped`,
+      ]);
+    } else {
+      const file = join(root, 'docs', 'a.md');
+      writeFileSync(file, 'See https://e.com/missing.\n');
+      assert.deepEqual(hookLines(root, vault, file, args), ['research-vault: UNCOVERED https://e.com/missing in docs/a.md', CLAIMS_CLOSING]);
+    }
+  });
+}
 
 for (const [name, input] of [['null', 'null'], ['a number', '42'], ['a list', '[]']]) {
   test(`PostToolUse exits successfully without output for ${name}`, (t) => {

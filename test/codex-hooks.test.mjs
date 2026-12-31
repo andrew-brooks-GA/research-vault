@@ -190,3 +190,30 @@ test('the Codex adapter shares one waiting time among the files of an edit', t =
   } finally { process.env = previous; }
   assert.deepEqual(waits, [5000, 2000, 0, 0, 0]);
 });
+
+test('Codex PostToolUse presents bounded findings for each file of a two-file edit', t => {
+  const cwd = realpathSync(tmpVault('rv-codex-bounded-edit-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, 'research'));
+  mkdirSync(join(cwd, 'docs'));
+  writeFileSync(join(cwd, '.research-vault.json'), JSON.stringify({ vault: 'research', references: { globs: ['docs/*.md'] } }));
+  const files = ['docs/first.md', 'docs/second.md'];
+  const contexts = files.map(file => {
+    const urls = Array.from({ length: 60 }, (_, i) => `https://e.com/${file}/${i}`);
+    writeFileSync(join(cwd, file), urls.join('\n'));
+    return [
+      ...urls.slice(0, 40).map(url => `research-vault: UNCOVERED ${url} in ${file}`),
+      'research-vault: 20 more left out; correct these and save the file again to see them',
+      'The claims gate requires the draft to pass its citation or code-link check.',
+    ].join('\n');
+  });
+  const command = ['*** Begin Patch', ...files.flatMap(file => [`*** Update File: ${file}`, '@@', '-old', '+new']), '*** End Patch'].join('\n');
+  const hook = fileURLToPath(new URL('../hooks/codex.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [hook, 'PostToolUse'], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 20000,
+    input: JSON.stringify({ cwd, tool_name: 'apply_patch', tool_input: { command } }),
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: contexts.join('\n') } });
+});

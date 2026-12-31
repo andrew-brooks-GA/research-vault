@@ -38,6 +38,21 @@ type CitationConfig = {
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long citation values and versions in the hook's text.
 const OUTPUT_TEXT_MAX = 4096;
+const OUTPUT_ROWS_MAX = 40;
+const OUTPUT_BYTES_MAX = 65_536;
+
+function limitedContext(lines: readonly string[]): string {
+  let bytes = 0;
+  const kept: string[] = [];
+  for (const line of lines) {
+    bytes += Buffer.byteLength(JSON.stringify(line));
+    if (kept.length === OUTPUT_ROWS_MAX || bytes > OUTPUT_BYTES_MAX) break;
+    kept.push(line);
+  }
+  const left = lines.length - kept.length;
+  if (left > 0) kept.push(`research-vault: ${left} more left out; correct these and save the file again to see them`);
+  return kept.join('\n');
+}
 
 export function citationWarnings(editedPath: string, repoRoot: string, vaultPath: string, cfg: CitationConfig, now: string, usageNow: Date): string {
   const file = resolve(editedPath);
@@ -92,7 +107,7 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
       }
     } catch { /* never change the hook's answer */ }
   }
-  return lines.length ? [...lines, 'The claims gate requires the draft to pass its citation or code-link check.'].join('\n') : '';
+  return lines.length ? `${limitedContext(lines)}\nThe claims gate requires the draft to pass its citation or code-link check.` : '';
 }
 
 function checkedGlobs(globs: unknown): string[] | undefined {
@@ -142,7 +157,7 @@ async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: D
       }
     }
   }
-  return lines.join('\n');
+  return limitedContext(lines);
 }
 
 // Entry point for this hook, called by the guard below when started directly and by the launcher after conversion.
@@ -176,12 +191,8 @@ export function main(): void {
       }
       if (ctx) {
         const output = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: ctx } }) + '\n';
-        // A large set of findings can exceed the capacity of the stdout pipe.
-        if (inVault) {
-          process.stdout.write(output, () => process.exit(EXIT_OK));
-          return;
-        }
-        process.stdout.write(output);
+        // The context can exceed the capacity of the stdout pipe.
+        await new Promise<void>(done => { process.stdout.write(output, () => done()); });
       }
     } catch { /* never block edits */ }
     process.exit(EXIT_OK);

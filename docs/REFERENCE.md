@@ -295,6 +295,10 @@ For an entry with `captured_via: mcp:<name>`, `refresh`, `capture --fill` and `v
 
 **Times and counts.** Set `RESEARCH_VAULT_TRACE=1` to print elapsed milliseconds and call counts on standard error for the phases that ran: `load`, `command`, `entry-read` and `git`. The total starts at process launch, and phases can overlap. Entry-read attempts include failures. The read totals count each read that returned text and its UTF-8 bytes, including repeat reads. With `RESEARCH_VAULT_TRACE_LOG=<absolute path>`, each traced hook attempts to append one JSON line with a timestamp, hook name, total milliseconds, read count and byte count. Trace lines contain no query, entry ID, title or path.
 
+### Post-edit output
+
+The hook keeps the first 40 rows per edited file, stopping earlier if the total for those rows as UTF-8 JSON strings would exceed 65,536 bytes. It then adds `research-vault: <n> more left out; correct these and save the file again to see them` when rows were omitted. The claims-gate sentence for a document and the outer JSON are additional.
+
 ### Stored source text
 
 `capture --store-body` requires nonblank text. Supply it with `--content-file <file>` or `--content`, or capture the source as a pointer and then run `capture --fill <id> --ack-data-egress`. A JSON capture plan item with `storeBody` also requires text. A URL list can still capture a page whose extracted text is blank as a pointer alongside pages whose text is stored.
