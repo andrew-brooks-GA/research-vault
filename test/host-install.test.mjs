@@ -638,12 +638,64 @@ for (const [settings, options, model, effort] of [
     ];
     assert.ok(skill.includes(`\n\`\`\`sh\n${commands.map(command => `${cli} ${command}`).join('\n')}\n\`\`\`\n`));
     assert.ok(skill.includes(`\n- CLI: \`${cli}\`. Run every command below from the bound repo root`));
-    for (const command of ['gate status <draft> --check', 'gate staged --check', 'gate evidence <draft> --changed --bare',
-      `gate record <draft> --reply <file> --expect <hash> --requested ${model}/${effort}`]) {
+    for (const command of ['gate status <draft> --check', 'gate staged --check', 'gate evidence <draft> --changed --bare']) {
       assert.ok(skill.includes(`\`${command}\``), command);
     }
   });
 }
+
+test('the generated Codex claims skill creates a fresh parts folder outside the project and vault', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /### Reviews in parts, when `gate next` prints `--parts`\n\n1\. Run that command with a new folder outside the repository and the vault\./);
+});
+
+test('the generated Codex claims skill runs at most four fresh part reviews with the chosen settings', t => {
+  const { skill, cli } = installedSkill(t, 'research-claims-gate', 'SKILL.md', { model: 'gpt-6-astra', effort: 'xhigh' });
+  const command = `${cli} host review codex --model gpt-6-astra --effort xhigh --draft <draft> --part <n> --replies <folder> --timeout 30`;
+  assert.ok(skill.includes(`Review each part it lists, four at once at most. Use \`${command}\` with the same \`--vault\`, \`--extra\` and \`--final\`. Leave the draft and the vault alone.`));
+  assert.doesNotMatch(skill, /leave it out, shorten the evidence and allow more time/);
+});
+
+test('the generated Codex claims skill retries a part without a saved reply before recording', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /^3\. After exit 2 without a saved `part-<n>-reply\.md`, fix the cause and review that part again\./m);
+});
+
+test('the generated Codex claims skill records all parts with the fresh CLI host and then checks the next action', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate', 'SKILL.md', { model: 'gpt-6-astra', effort: 'xhigh' });
+  assert.match(skill, /Run the record command printed by `gate evidence --parts`, with `--requested gpt-6-astra\/xhigh --host codex\/fresh-cli-read-only`, then `gate next`\./);
+});
+
+test('the generated Codex claims skill replaces only unusable parts and stops at ask-person', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /If `gate next` prints `--replies`, the folder waits\. Rename only the unusable files, review those parts again, and record the folder again\. At `ask-person`, stop\./);
+});
+
+test('the generated Codex claims skill starts again when the parts folder no longer matches the round', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /If the draft or its evidence changed, or the folder is not of the present round, run `gate next` and start again at 1 if it prints `--parts`\./);
+});
+
+test('the generated Codex claims skill explains when unusable submissions require a person', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /Two consecutive distinct unusable submissions for the current draft trigger `ask-person`\./);
+  assert.doesNotMatch(skill, /Run `gate next <draft>` until `next: none`/);
+});
+
+test('the generated Codex claims skill sequences commands one at a time for a whole round', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /For a whole round, run one command at a time/);
+});
+
+test('the generated Codex claims skill uses the unusable report suffix for whole rounds', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /For a whole round, the runner saves a nonblank unusable reply as `<out>\.unusable\.txt`/);
+});
+
+test('the generated Codex claims skill records the native fallback with its own host flag', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate', 'SKILL.md', { model: 'gpt-6-astra', effort: 'xhigh' });
+  assert.ok(skill.includes('`gate record <draft> --reply <file> --expect <hash> --requested gpt-6-astra/xhigh --host codex/native-agent`'));
+});
 
 test('the whole Codex claims skill omits Claude dispatch and transcript instructions', t => {
   const { skill } = installedSkill(t, 'research-claims-gate');

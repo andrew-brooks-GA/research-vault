@@ -381,6 +381,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/host.ts', 'docs/REFERENCE.md', 'host usage and command help name the timeout option', '--timeout <minutes>'],
   ['bin/commands/host.ts', 'docs/CODEX.md', 'the line on what a Codex claims verdict covers', 'gate record decides about the draft.'],
   ['bin/commands/host.ts', 'docs/CODEX.md', 'the options for a review in parts', '--part <n> --replies <folder>'],
+  ['bin/commands/host.ts', 'bin/lib/codex-claims-skill.ts', 'the installed skill gives the options for a review in parts', '--part <n> --replies <folder>'],
+  ['bin/lib/codex-review.ts', 'bin/lib/codex-claims-skill.ts', 'the installed skill declares the mechanism of a review by the CLI', 'fresh-cli-read-only'],
   ['skills/research-verify/SKILL.md', 'bin/lib/host-install.ts', 'the installer puts the Codex agent in place of the Claude one', '--by-id claude'],
   ['skills/research-orchestrate/SKILL.md', 'bin/lib/host-install.ts', 'a heading that bounds the part cut from the Codex copy', '### Workflow'],
   ['skills/research-orchestrate/SKILL.md', 'bin/lib/host-install.ts', 'a heading that bounds the part cut from the Codex copy', '### Sequential steps and recovery'],
