@@ -948,3 +948,23 @@ test('embed refuses an array-like response vector with the invalid-vector line a
     status: 1, refusal: 'embed refused: embedding endpoint returned an invalid vector\n', indexWritten: false,
   });
 });
+
+test('embed warns before its first simulated request and names at most five eligible entries', async t => {
+  const vault = tmpVault();
+  const cwd = boundRepo(vault);
+  t.after(() => {
+    rmSync(vault, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  embeddingEnv(t);
+  const token = 'ghp_' + 'x'.repeat(36);
+  for (const suffix of ['a', 'b', 'c', 'd', 'e', 'f']) {
+    put(vault, 'note', `2026-01-01-token-${suffix}`, {}, token);
+  }
+  const result = await recordEmbeddingRun(embedRun, { cwd, vault });
+  assert.equal(result.status, 0, result.stderr);
+  const [first] = result.calls;
+  assert.equal(first.stderr.split('\n')[0], 'embed: 6 entries look as if a secret stands in it: 2026-01-01-token-a, 2026-01-01-token-b, 2026-01-01-token-c, 2026-01-01-token-d, 2026-01-01-token-e and 1 more; research-vault lint --check names the line');
+  assert.equal((result.stdout + result.stderr).includes(token), false);
+  assert.equal(JSON.parse(first.init.body).input.includes(token), true);
+});

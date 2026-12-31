@@ -1,4 +1,5 @@
 import { addressProblem } from './addresses.ts';
+import { secretSafe, secretWarning } from './secrets.ts';
 import { traceEntry, tracePhase } from './trace.ts';
 import { readFileSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
@@ -149,9 +150,9 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
   const violations: Finding[] = [];
   // A message can contain a string sliced from the entry. Copy the message so the
   // finding doesn't keep the source text alive.
-  const add = (file: string, code: string, msg: string) => violations.push({ file, code, msg: structuredClone(msg) });
+  const add = (file: string, code: string, msg: string) => violations.push({ file, code, msg: structuredClone(secretSafe(msg)) });
   const warnings: (Finding | SynthesisCheck)[] = [];
-  const warn = (file: string, code: string, msg: string) => warnings.push({ file, code, msg: structuredClone(msg) });
+  const warn = (file: string, code: string, msg: string) => warnings.push({ file, code, msg: structuredClone(secretSafe(msg)) });
   const files = walkEntries(vaultPath, {
     onSkippedLink: (file: string) => warn(file, 'WARN_ENTRY_LINK_SKIPPED', 'skipped entry link: its target is outside the vault or cannot be resolved'),
   });
@@ -169,6 +170,8 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
       return;
     }
     const { raw, firstRead, parsed } = source;
+    const secret = secretWarning(raw);
+    if (secret !== null) warn(abs, 'WARN_SECRET', secret);
     if (raw.charCodeAt(0) === UTF16_BOM) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
     const header = 'entry' in parsed && isMcpCapture(parsed.entry.data.captured_via) ? raw.slice(0, raw.length - parsed.entry.body.length) : raw;
     if (/\r/.test(header)) add(abs, 'ENCODING_CRLF', 'file has CRLF line endings');

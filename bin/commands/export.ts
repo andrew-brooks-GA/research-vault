@@ -1,6 +1,6 @@
 import { realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { buildExport, privateExportCount, toJsonl } from '../lib/exportjsonl.ts';
+import { buildExport, privateExportCount, secretExportNotice, toJsonl } from '../lib/exportjsonl.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { displayPath, mayBeInside } from '../lib/containment.ts';
 import { csvList, textFlag } from '../lib/args.ts';
@@ -21,6 +21,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
       scope: scope ? csvList(scope) : null,
       includeBodies: !!args['include-bodies'],
       includePrivate: args['include-private'] === true,
+      onSecrets: ids => process.stderr.write(secretExportNotice('export', ids)),
       onPrivateSkipped: count => { skipped = count; },
       ackDataEgress: !!args['ack-data-egress'],
       chunk: textFlag(args, 'chunk'), overlap: textFlag(args, 'overlap'), freshOnly: !!args['fresh-only'],

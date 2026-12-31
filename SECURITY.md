@@ -217,6 +217,12 @@ Known limits:
 
 - **Capture plans name local files.** A JSON plan's `contentFile` field names a local file that `capture --batch` reads, hashes and may store in the vault, and it can name any file you can read. A plan is trusted input: run only plans you wrote or reviewed.
 
+## Vault secret warnings
+
+`lint` reports `WARN_SECRET` with a line number and token kind, even when it cannot parse the entry. Lint diagnostics, including those relayed by the post-edit hook, redact messages that contain a recognized token shape. Single-entry capture warns on stderr after saving. Invalid-address diagnostics redact an address containing a recognized token shape.
+
+`embed` before its first request and `export` on stderr name up to five entries whose input or output looks like a secret. The warnings leave command exit codes unchanged. Exported text and text sent for embedding can still contain the token.
+
 ## Embedding endpoint (`embed`, `search --semantic`)
 
 Optional, for a vault whose repo binding sets `"embedding": { "url": "...", "model": "...", "chunk": 800, "overlap": 100 }`. The plugin takes `RESEARCH_VAULT_EMBED_URL` from the environment as the user's own choice.

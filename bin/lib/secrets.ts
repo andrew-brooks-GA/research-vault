@@ -34,3 +34,9 @@ export const REDACTED = '[redacted]';
 export function secretSafe(text: string): string {
   return findSecrets(text, { first: true }).length ? REDACTED : text;
 }
+
+// Report the first token shape in the text without quoting it.
+export function secretWarning(text: string): string | null {
+  const [hit] = findSecrets(text, { first: true }).sort((left, right) => left.index - right.index);
+  return hit === undefined ? null : `line ${lineOf(text, hit.index)} looks like a secret (${hit.kind}); take it out before the vault is committed or shared`;
+}

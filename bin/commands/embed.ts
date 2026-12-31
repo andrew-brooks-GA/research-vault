@@ -1,7 +1,7 @@
 import { join, dirname } from 'node:path';
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { assertVaultFolder, resolveVault } from '../lib/resolve.ts';
-import { buildExport, privateExportCount } from '../lib/exportjsonl.ts';
+import { buildExport, privateExportCount, secretExportNotice } from '../lib/exportjsonl.ts';
 import { TYPE_FOLDER, writeAtomic } from '../lib/fsutil.ts';
 import { EMBEDDING_REQUEST_FAILED, INDEX, embeddingGate, embedTexts, invalidVectorError } from '../lib/embed.ts';
 import { EMBEDDING_CHUNK_DEFAULT_CHARS, EMBEDDING_OVERLAP_DEFAULT_CHARS } from '../lib/projectconfig.ts';
@@ -26,6 +26,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const windows = buildExport(vaultPath, {
     scope: Object.keys(TYPE_FOLDER), activeOnly: true, includeBodies: true, ackDataEgress: true,
     includePrivate: args['include-private'] === true,
+    onSecrets: ids => process.stderr.write(secretExportNotice('embed', ids)),
     onPrivateSkipped: count => process.stderr.write(privateExportCount('embed', count)),
     chunk: cfg.chunk ?? EMBEDDING_CHUNK_DEFAULT_CHARS, overlap: cfg.overlap ?? EMBEDDING_OVERLAP_DEFAULT_CHARS, now: isoDay(now),
   });

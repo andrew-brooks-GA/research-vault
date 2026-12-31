@@ -1438,3 +1438,38 @@ for (const [label, address] of [
     assert.equal(readEntry(path).data.source_url, address);
   });
 }
+
+test('capture --json warns about a stored token on stderr and succeeds', t => {
+  const vault = freshVault();
+  t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+  const token = 'ghp_' + 'x'.repeat(36);
+  const result = spawnSync(process.execPath, [CLI, 'capture', '--vault', vault, '--json',
+    '--type', 'source', '--title', 'Example token', '--url', 'https://example.org/token',
+    '--content', token, '--store-body', '--ack-data-egress'],
+  { cwd: dirname(vault), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { state, id, path } = JSON.parse(result.stdout);
+  assert.equal(state, 'created');
+  const lines = readFileSync(path, 'utf8').split('\n');
+  assert.equal(lines.includes(token), true);
+  assert.equal(result.stderr, `capture: ${id}: line ${lines.indexOf(token) + 1} looks like a secret (github-token); take it out before the vault is committed or shared\n`);
+  assert.equal((result.stdout + result.stderr).includes(token), false);
+});
+
+test('capture --json redacts a token in an invalid address without writing', t => {
+  const vault = freshVault();
+  t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+  const token = 'ghp_' + 'x'.repeat(36);
+  const before = snapshotTree(vault);
+  const result = spawnSync(process.execPath, [CLI, 'capture', '--vault', vault, '--json',
+    '--type', 'source', '--title', 'Rejected token address', '--url', `htps://example.org/${token}`],
+  { cwd: dirname(vault), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.deepEqual(snapshotTree(vault), before);
+  assert.equal(result.status, 2, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    state: 'failed', error: 'invalid address [redacted]: its scheme is "htps"; did you mean https?',
+  });
+  assert.equal((result.stdout + result.stderr).includes(token), false);
+});

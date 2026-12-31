@@ -1118,3 +1118,34 @@ test('lint reports URL_INVALID for a near-miss HTTP scheme', t => {
     { code: 'URL_INVALID', file, msg: 'source_url is not a valid URL: htps://e.com/r' },
   ]);
 });
+
+test('lint --json warns about a token and redacts the lint finding that would quote it', t => {
+  const vault = rawVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const token = 'ghp_' + 'x'.repeat(36);
+  const file = join(vault, 'sources', '2026-01-01-secret.md');
+  writeFileSync(file, VALID_SOURCE.replace(/^stage:.*$/m, 'stage: ' + token));
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'lint', '--json', '--vault', vault], {
+    env: testEnv(), cwd: vault, encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 1, result.stderr);
+  const { violations, warnings } = JSON.parse(result.stdout);
+  assert.deepEqual(violations.find(row => row.code === 'STAGE_FOLDER'), { file, code: 'STAGE_FOLDER', msg: '[redacted]' });
+  assert.match(warnings.find(row => row.code === 'WARN_SECRET')?.msg ?? '',
+    /^line \d+ looks like a secret \(github-token\); take it out before the vault is committed or shared$/);
+  assert.equal((result.stdout + result.stderr).includes(token), false);
+});
+
+test('lint warns about a token in an entry with unparseable frontmatter', t => {
+  const vault = rawVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const token = 'ghp_' + 'x'.repeat(36);
+  const file = join(vault, 'sources', '2026-01-01-unparseable.md');
+  writeFileSync(file, `---\ninvalid ${token}\n---\n`);
+  const { violations, warnings } = lintVault(vault, REPO_ROOT);
+  assert.deepEqual(violations, [{ file, code: 'PARSE', msg: '[redacted]' }]);
+  assert.deepEqual(warnings, [{
+    file, code: 'WARN_SECRET', msg: 'line 2 looks like a secret (github-token); take it out before the vault is committed or shared',
+  }]);
+});

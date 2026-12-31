@@ -460,3 +460,20 @@ test('export --ack-data-egress without --include-bodies writes the same bytes as
   assert.ok(!plain.stdout.includes('# 2026-01-01-n'));
   assert.ok(bodies.stdout.includes('# 2026-01-01-n'), 'with both flags the note body is exported');
 });
+
+test('export warns with up to five entry ids and leaves the token in the exported text', t => {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const token = 'ghp_' + 'x'.repeat(36);
+  for (const suffix of ['a', 'b', 'c', 'd', 'e', 'f']) {
+    handWrite(vault, 'questions', 'question', `2026-01-01-token-${suffix}`, {
+      question: 'What does an example token look like?', state: 'answered', answer_summary: token,
+    });
+  }
+  const result = runExport(vault);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr.split('\n')[0], 'export: 6 entries look as if a secret stands in it: 2026-01-01-token-a, 2026-01-01-token-b, 2026-01-01-token-c, 2026-01-01-token-d, 2026-01-01-token-e and 1 more; research-vault lint --check names the line');
+  assert.equal(result.stderr.includes(token), false);
+  assert.equal(JSON.parse(result.stdout.split('\n')[0]).output, token);
+});

@@ -9,6 +9,7 @@ import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
+import { secretSafe, secretWarning } from '../lib/secrets.ts';
 import { captureDefaults, captureEntry, dedupState, ID_TAKEN, isPublicationCollision, manifestRepair, prepareEntry, writePreparedEntry } from '../lib/capture-entry.ts';
 import type { SavedCapture } from '../lib/capture-entry.ts';
 import { commandLockWait, removeWriterLock, reportWriteRefusal, writeToVault } from '../lib/writer-lock.ts';
@@ -280,6 +281,10 @@ function printSaved(args: Args, saved: { id: string; path: string } & SavedCaptu
     if (details) process.stdout.write(`lines ${details.lines.join(', ')} of ${details.parent}: ${details.cutBytes} of ${details.storedBytes} bytes\n`);
   }
   if (error) process.stderr.write(`error: ${displayDiagnostic(error)}\n`);
+  let secret;
+  try { secret = secretWarning(readFileSync(path, 'utf8')); }
+  catch { /* The saved entry can be moved before its advisory is read. */ }
+  if (secret) process.stderr.write(`capture: ${screenText(secretSafe(id))}: ${secret}\n`);
   return state === 'created' ? EXIT_OK : EXIT_FAIL;
 }
 

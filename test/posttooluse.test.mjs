@@ -907,3 +907,20 @@ test('PostToolUse reports a citation missing from the stored manifest', t => {
   const context = out ? JSON.parse(out).hookSpecificOutput.additionalContext : '';
   assert.ok(context.split('\n').includes(`research-vault: UNCOVERED ${id} in d.md`), context);
 });
+
+test('PostToolUse warns about a token and redacts the lint finding that would quote it', t => {
+  const { root, vault } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const token = 'ghp_' + 'x'.repeat(36);
+  const id = put(vault, 'source', '2026-01-01-secret', { stage: token, source_type: 'article', source_url: 'https://example.org/secret' });
+  const file_path = join(vault, 'sources', id + '.md');
+  const result = spawnSync(process.execPath, [HOOK], {
+    cwd: root, env: testEnv(), input: JSON.stringify({ cwd: root, tool_input: { file_path } }), encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const context = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+  assert.match(context, /^research-vault: STAGE_FOLDER +.*: \[redacted\]$/m);
+  assert.match(context, /^research-vault: warning WARN_SECRET +.*: line \d+ looks like a secret \(github-token\); take it out before the vault is committed or shared$/m);
+  assert.equal((result.stdout + result.stderr).includes(token), false);
+});

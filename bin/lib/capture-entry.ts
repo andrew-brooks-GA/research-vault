@@ -1,6 +1,7 @@
 // Entry preparation and skeleton loading shared by legacy capture and capture-operation.ts.
 import { join, dirname } from 'node:path';
 import { addressProblem } from './addresses.ts';
+import { secretSafe } from './secrets.ts';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, existsSync, lstatSync, mkdirSync, statSync } from 'node:fs';
 import { loadSchema, fieldOrder } from './schema.ts';
@@ -158,7 +159,7 @@ export const INVALID_ADDRESS = 'INVALID_ADDRESS';
 
 export function invalidCaptureAddress(address: string): string | null {
   const problem = addressProblem(address);
-  return problem === null ? null : `invalid address ${screenText(address)}: ${problem}`;
+  return problem === null ? null : `invalid address ${screenText(secretSafe(address))}: ${problem}`;
 }
 
 export function takenEntryFolder(vaultPath: string, id: EntryId, hasEntryName = entryNameExists): string | undefined {

@@ -1,3 +1,5 @@
+import { screenText } from './screen.ts';
+import { secretSafe, secretWarning } from './secrets.ts';
 import { compareText } from './ordering.ts';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +18,7 @@ type ExportOptions = {
   includePrivate?: boolean;
   activeOnly?: boolean;
   onPrivateSkipped?: (count: number) => void;
+  onSecrets?: (ids: readonly string[]) => void;
   ackDataEgress?: boolean;
   chunk?: string | number | null | undefined;
   overlap?: string | number | null | undefined;
@@ -96,6 +99,10 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
     if (records.length !== before) opts.onPrivateSkipped?.(before - records.length);
   }
   records.sort((left: ExportRecord, right: ExportRecord) => compareText(left.meta.id, right.meta.id));
+  if (opts.onSecrets) {
+    const secrets = records.filter(({ input, output }) => secretWarning(`${textValue(input)}\n${output}`) !== null).map(({ meta }) => meta.id);
+    if (secrets.length) opts.onSecrets(secrets);
+  }
   if (chunk === null) return records;
   return records.flatMap((record: ExportRecord) => {
     const ws = windows(record.output, chunk, overlap);
@@ -105,6 +112,12 @@ export function buildExport(vaultPath: string, opts: ExportOptions = {}): Export
 
 export function privateExportCount(command: string, count: number): string {
   return `${command}: skipped ${count} private ${count === 1 ? 'entry' : 'entries'}\n`;
+}
+
+const NAMED_ENTRIES_MAX = 5;
+export function secretExportNotice(command: string, ids: readonly string[]): string {
+  const more = ids.length - NAMED_ENTRIES_MAX;
+  return `${command}: ${ids.length === 1 ? 'an entry looks' : `${ids.length} entries look`} as if a secret stands in it: ${ids.slice(0, NAMED_ENTRIES_MAX).map(id => screenText(secretSafe(id))).join(', ')}${more > 0 ? ` and ${more} more` : ''}; research-vault lint --check names the line\n`;
 }
 
 export function toJsonl(records: readonly unknown[]): string { return records.map((record: unknown) => JSON.stringify(record)).join('\n') + (records.length ? '\n' : ''); }
