@@ -102,6 +102,22 @@ test('a generated verification recipe records Codex as the agent', t => {
   assert.deepEqual({ type, actor }, { type: 'agent', actor: 'codex' });
 });
 
+// Guard the manual version checks and the report flags that show healthy citations.
+test('source scan: research review and authoring cover version pins beyond the report', () => {
+  const review = readFileSync(join(REPO_ROOT, 'skills/research-review/SKILL.md'), 'utf8');
+  assert.match(review, /The report classifies recognized URLs and vault ids\. Look for bare versions and defaults yourself, and compare a cited version with its entry\. No citation rows is no coverage\./);
+  assert.match(review, /^- \*\*Bare versions:\*\*/m);
+  assert.match(review, /^- \*\*Defaults:\*\*/m);
+
+  const authoring = readFileSync(join(REPO_ROOT, 'skills/research-authoring/SKILL.md'), 'utf8');
+  assert.match(authoring, /Put the entry's id beside a version in prose and compare the version with the entry's `subject\.version`\./);
+  const sections = authoring.split(/^## /m);
+  for (const heading of ['3. Verify after authoring', 'Code']) {
+    const section = sections.find(section => section.startsWith(`${heading}\n`));
+    assert.match(section ?? '', /check --report --check <file>`/);
+  }
+});
+
 const ctx = context();
 
 test('generated Codex skills contain no bare research-vault invocations', t => {

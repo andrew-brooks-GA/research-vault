@@ -13,11 +13,13 @@ A retroactive audit, not a write of new prose. It answers: *for this document, w
 Every external-fact claim you classify or capture — a version, a release date, an API behavior, a "current best" — must be **verified by fetching the authoritative source** (web fetch / cross-reference), with the URL and date recorded as a `refetched-source` or `cross-referenced` verification. **Model recall is not verification**, and for version currency it is actively wrong: training lags reality, so a remembered "latest version" is stale by construction. A claim you cannot fetch is an open `question` or `unverified-offline` — **never** a reported defect and never a "backed" entry. An audit run without web access cannot assess currency at all; say so rather than guessing. Run the audit's subagents *with* web access. A `source` without an independent check with result `confirmed` or `changed-trivially` trips `WARN_SOURCE_UNVERIFIED`.
 
 ## 1. Start mechanical
-Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --report "<glob>"` first. That matrix already classifies every citation and version pin as `ok` / `stale` / `uncovered` for free. Do not redo by hand what the report gives you; the semantic pass below is only for what the report cannot see.
+Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --report "<glob>"` first. The report classifies recognized URLs and vault ids. Look for bare versions and defaults yourself, and compare a cited version with its entry. No citation rows is no coverage.
 
 ## 2. Sweep each document for claims and assumptions
-Read the document and extract its **load-bearing** statements — the ones a recommendation, build step, or design choice depends on. Two kinds the report misses:
-- **Uncited claims:** a factual assertion with no link or pin ("dynamic rendering is a required device feature", "this API defaults to X"). Real, checkable, invisible to `check`.
+Read the document and extract its **load-bearing** statements — the ones a recommendation, build step, or design choice depends on. Look for these in the semantic pass:
+- **Bare versions:** version numbers with no citation to the entry that establishes them.
+- **Defaults:** claims about what a tool or API does by default ("this API defaults to X").
+- **Uncited claims:** a factual assertion with no link or pin ("dynamic rendering is a required device feature"). Real, checkable, invisible to `check`.
 - **Assumptions:** something the document relies on without stating ("the reader already knows RAII", "OpenGL DSA is the right baseline", "this library is still maintained"). Often the riskiest content, because nothing marks it.
 
 Ignore incidental colour (a decorative link, an aside). Audit what the document *leans on*.

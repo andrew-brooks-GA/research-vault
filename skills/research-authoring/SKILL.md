@@ -17,6 +17,7 @@ A **citation** is any external URL or factual pin — a version number, an API d
 ## 1. Consult before a citation lands
 1. Search the vault first: `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" search --topic <tech> --domain <d>`. If an entry already covers the fact, cite it instead of re-researching.
 2. If it exists, check freshness (its `volatility` window vs. `last_verified`, per the vault's `AGENTS.md`). Stale → verify before relying on it; offline → prefix `unverified-offline`.
+3. Put the entry's id beside a version in prose and compare the version with the entry's `subject.version`.
 
 ## 2. Capture what the vault is missing
 If nothing covers the fact, capture it before (or as) you write the sentence. Never let the document be the only record.
@@ -29,7 +30,7 @@ Capture fills `domain`/`topics` from the `.research-vault.json` `defaults` when 
 **Verify what you capture — do not assert from memory.** A version, date, or API claim must be confirmed by fetching the authoritative source (its docs/releases page), not recalled: training lags reality, so a remembered "latest version" is stale by construction. `capture` seeds only a `captured` provenance marker, which is *not* a verification — record `verify --id <id> --method refetched-source --result confirmed --by-id claude` once you've fetched, or the entry trips `WARN_SOURCE_UNVERIFIED` and is not authoritative. If you cannot fetch, capture it as a `question`, not a `source` stated as fact.
 
 ## 3. Verify after authoring
-Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check "<file-or-reference-glob>"` to confirm the new citation reports `ok`, not `uncovered` or `stale`. `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --check` exits 1 when any row is `stale`, `uncovered` or `unattached` or a glob matches no file, so a consuming repo can gate CI on it.
+Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --report --check <file>` to confirm the new citation reports `ok`, not `uncovered` or `stale`. `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --check` exits 1 when any row is `stale`, `uncovered` or `unattached` or a glob matches no file, so a consuming repo can gate CI on it.
 
 If the document matches `gates.globs` and no `gates.exclude` pattern, run the `research-claims-gate` skill before it is shown or sent.
 
@@ -39,7 +40,7 @@ This section applies only when the binding has a `code` block and the file you a
 
 1. Search the vault first; the entry's id is what goes in the comment. If nothing covers the fact, capture it first (section 2).
 2. Choose the key: the entry of `code.versions` whose file declares the dependency the symbol calls; none for a pure formula. Read the declared version from the `versions:` footer of `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check`, and write the link as the last comment line above the declaration: a whole comment line in the file's language (`-- ` for the shipped Lua row), a few words of why, then `<id>@<key>=<version>`; or `<id>` alone when no key applies, in which case the link follows the entry's time rule like prose. One link per declaration the entry justifies: a sequence that spans two functions gets two comment lines, one above each.
-3. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check <file>`; the new row must be `ok`, not `uncovered`, `stale` or `unattached` (a link whose next non-blank, non-comment line does not match the language's `decl` pattern, a column-0 declaration for the shipped Lua row).
+3. Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --report --check <file>` and require an `ok` row for the new link. An `unattached` link's next non-blank, non-comment line does not match the language's `decl` pattern, a column-0 declaration for the shipped Lua row.
 4. On a versions-file change: for each link the hook or `check` reports as `stale (<key> <old> -> <new>)`, re-check the evidence against the new version.
    - **Confirmed.** Record the confirmation (`node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" verify --id <id> --method refetched-source --result confirmed --by-id claude`, or `--method tool-probe` when the probe matches the entry's version), then move the pin to the new version. The unit's hash does not change and its content approval stays, but the gate asks for a record of the new version, so run the `research-claims-gate` skill on that unit (the evidence command printed by `gate next <file>` lists it with a `verify` line) and record the verdict.
    - **Changed, and the old entry is still right for its version.** Run `verify --id <old-id> --method cross-referenced --result confirmed --succession --by-id claude` to record the check on the `active` entry and keep it `active`. If the old entry has no `series`, choose a series and add `series: <series>` to its frontmatter. Capture the new version as a sibling using the recipe in section 2 with the same `--series` and the new `--subject-version`.
