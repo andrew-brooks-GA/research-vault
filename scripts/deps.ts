@@ -234,7 +234,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/research-run.ts', 'docs/REFERENCE.md', 'the research help row names temporary files that may be left by a killed process', '.desk-<id>.tmp'],
   ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'the research help row names the optional Desk log environment variable', 'RESEARCH_VAULT_DESK_LOG'],
   ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'the Desk log uses unknown for an unrecognized tool name', /params\.name : 'unknown'|tool name or `unknown`/],
-  ['bin/lib/desk.ts', 'docs/REFERENCE.md', 'only dispatched tool calls reach Desk logging', 'tools/call'],
+  ['bin/lib/mcp-stdio.ts', 'docs/REFERENCE.md', 'only dispatched tool calls reach Desk logging', 'tools/call'],
   ['vault-template/.gitignore', 'docs/REFERENCE.md', 'the research help row names the run folder ignored by the vault template', '.research-tasks/'],
   ['bin/lib/research-run.ts', 'vault-template/.gitignore', 'the vault template ignores the folder holding the research run records', '.research-tasks'],
   ['bin/command-registry.ts', 'test/smoke.test.mjs', 'the smoke tests pin the command names and order in the usage line'],
@@ -431,9 +431,11 @@ export const COUPLINGS: Coupling[] = [
     /mcp__plugin_research-vault_desk__run_step[\s\S]*omitClaudeMd: true/],
   ['mcp/desk.mjs', 'test/entry-functions.test.mjs', 'the process tests start the Desk launcher and invoke its TypeScript entry'],
   ['mcp/desk.ts', 'test/desk.test.mjs', 'the process test pins the log failure diagnostic', 'desk: could not append to the log'],
-  ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the tests pin the protocol, schemas, replies, log field names and line limit', '1048576'],
-  ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the Desk tests pin the fixed internal error', "message: 'internal error'"],
-  ['bin/lib/desk.ts', 'test/research-run.test.mjs', 'the research tests pin the fixed internal error', "message: 'internal error'"],
+  ['bin/lib/mcp-stdio.ts', 'test/desk.test.mjs', 'the Desk tests pin the line limit', '1048576'],
+  ['bin/lib/mcp-stdio.ts', 'test/desk.test.mjs', 'the Desk tests pin the default protocol version', '2025-06-18'],
+  ['bin/lib/mcp-stdio.ts', 'test/desk.test.mjs', 'the Desk tests pin the unknown method error code', '-32601'],
+  ['bin/lib/mcp-stdio.ts', 'test/desk.test.mjs', 'the Desk tests pin the fixed internal error', "message: 'internal error'"],
+  ['bin/lib/mcp-stdio.ts', 'test/research-run.test.mjs', 'the research tests pin the fixed internal error', "message: 'internal error'"],
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the Desk tests pin the prefix of the unavailable-tool reply', 'refused: '],
   ['bin/lib/desk.ts', 'test/research-run.test.mjs', 'the tests pin the unknown-tool refusal', 'unknown-tool'],
   ['bin/lib/desk.ts', 'test/research-run.test.mjs', 'the tests pin the argument refusal before ticket checking', 'bad-arguments'],
@@ -513,7 +515,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/desk.ts', 'test/research-step.test.mjs', 'the desk step tests pin giveUp', 'giveUp'],
   ['bin/lib/desk.ts', 'test/research-step.test.mjs', 'the desk step tests pin run_step', 'run_step'],
   ['bin/lib/desk.ts', 'test/research-step.test.mjs', 'the desk step tests pin bad-arguments', 'bad-arguments'],
-  ['bin/lib/desk.ts', 'test/research-step.test.mjs', 'the desk step tests pin internal error', 'internal error'],
+  ['bin/lib/mcp-stdio.ts', 'test/research-step.test.mjs', 'the desk step tests pin internal error', 'internal error'],
   ['bin/lib/desk.ts', 'test/research-step.test.mjs', 'the desk step tests pin accepted: hand_in', 'accepted: hand_in'],
   ['bin/lib/desk.ts', 'test/research-step.test.mjs', 'the desk step tests pin refused: ', 'refused: '],
   ['bin/lib/desk.ts', 'test/desk.test.mjs', 'the tools list test pins the optional give-up argument', 'giveUp'],
@@ -818,7 +820,7 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/research-run.ts', 'test/research-evidence.test.mjs', 'evidence exercises the shared ticket refusal', literal]),
   ['bin/lib/research-run.ts', 'test/desk.test.mjs', 'the log sink tests exercise a valid step ticket on the evidence tool', 'wrong-tool'],
   ...['test/research-evidence.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
-    ['read_evidence', 'bad-arguments', 'internal error', 'refused: '].map<Coupling>(literal =>
+    ['read_evidence', 'bad-arguments', 'refused: '].map<Coupling>(literal =>
       ['bin/lib/desk.ts', endpoint, 'the Desk evidence tool or its fixed response', literal])),
   ...['test/research-proposal.test.mjs', 'docs/REFERENCE.md'].flatMap(endpoint =>
     ['too-large', 'bad-proposal ', 'unknown-field', 'missing-field', 'wrong-type', 'too-long', 'too-many',
@@ -853,10 +855,13 @@ export const COUPLINGS: Coupling[] = [
     ['bin/lib/research-proposal.ts', 'test/research-proposal.test.mjs', 'the proposal and plan result use numbered files', literal]),
   ...['bad-proposal ', 'unknown-field'].map<Coupling>(literal =>
     ['bin/lib/research-proposal.ts', 'test/research-evidence.test.mjs', 'judge hand-in refuses the reader result shape', literal]),
-  ...['hand_in', 'accepted: hand_in', 'internal error', 'refused: '].flatMap(literal =>
+  ...['hand_in', 'accepted: hand_in', 'refused: '].flatMap(literal =>
     ['test/research-proposal.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
       ['bin/lib/desk.ts', endpoint, 'Desk serves the proposal tool and its fixed responses', literal])),
-  ...['RESEARCH_VAULT_DESK_LOG', 'bad-arguments', '-32603'].map<Coupling>(literal =>
+  ...['test/research-evidence.test.mjs', 'test/research-proposal.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['bin/lib/mcp-stdio.ts', endpoint, 'Desk returns the shared internal error', 'internal error']),
+  ['bin/lib/mcp-stdio.ts', 'test/research-proposal.test.mjs', 'the proposal tests pin the internal error code', '-32603'],
+  ...['RESEARCH_VAULT_DESK_LOG', 'bad-arguments'].map<Coupling>(literal =>
     ['bin/lib/desk.ts', 'test/research-proposal.test.mjs', 'the proposal tests pin the log or tool argument contract', literal]),
   ...['wrong-tool', 'bad-ticket', "'cancelled'", 'expired', 'bad-result unknown-field', 'run.json', '.research-tasks']
     .map<Coupling>(literal => ['bin/lib/research-run.ts', 'test/research-proposal.test.mjs',
@@ -1785,7 +1790,7 @@ export const COUPLINGS: Coupling[] = [
   ['.github/workflows/ci.yml', 'AGENTS.md', 'the release instructions name the job whose Node floor must move', 'floor-smoke'],
   ['hooks/hooks.json', 'scripts/smoke-packed.ts', 'the smoke test reads registered Node hook paths under the plugin root', '${CLAUDE_PLUGIN_ROOT}/'],
   ['.claude-plugin/plugin.json', 'scripts/smoke-packed.ts', 'the smoke test starts the registered Desk server under the plugin root', '${CLAUDE_PLUGIN_ROOT}/'],
-  ['bin/lib/desk.ts', 'scripts/smoke-packed.ts', 'the smoke client initializes the server using its default protocol version', '2025-06-18'],
+  ['bin/lib/mcp-stdio.ts', 'scripts/smoke-packed.ts', 'the smoke client initializes the server using its default protocol version', '2025-06-18'],
   ['scripts/smoke-packed.ts', 'test/smoke-packed.test.mjs', 'the smoke tests assert the check names and outcomes, including manifest and packing failures', 'MCP initialize'],
   ['scripts/smoke-packed.ts', 'test/smoke-packed.test.mjs', 'the invalid-argument test asserts the usage line', 'usage: node scripts/smoke-packed.mjs [--expect-node <version>]'],
   ['.github/workflows/ci.yml', 'test/smoke-packed.test.mjs', 'the floor guard reads the workflow job and its version argument', 'floor-smoke'],

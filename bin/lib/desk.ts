@@ -1,19 +1,16 @@
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
+import { handleMcpLine, handleMcpMessage } from './mcp-stdio.ts';
+import type { McpServer, McpToolResult } from './mcp-stdio.ts';
 import { DRAFT_KINDS } from './research-contract.ts';
 import type { Refusal } from './research-contract.ts';
 import type { EvidenceOptions } from './research-evidence.ts';
 import { checkHandInTicket, checkResult, handInUnderLock, isPlainObject, isReviewFirst, PRIVATE_MODE, RUN_FOLDER, SLOTS_MAX, storeHandIn } from './research-run.ts';
 import type { StepOptions } from './research-step.ts';
 import { isoDay } from './time.ts';
-import { isRecord, parseJson } from './unknowns.ts';
+import { isRecord } from './unknowns.ts';
 
-const LINE_BYTES_MAX = 1048576;
-const LINE_FEED = 0x0a;
-const ID_LENGTH_MAX = 128;
-const DEFAULT_PROTOCOL = '2025-06-18';
-const METHOD_NOT_FOUND = -32601;
-const INTERNAL_ERROR = -32603;
+export { mcpLines as deskLines } from './mcp-stdio.ts';
 
 const TICKET_PROPERTIES = { ticket: { type: 'string' } };
 const TOOL_SCHEMAS = {
@@ -37,21 +34,20 @@ const TOOLS = Object.entries(TOOL_SCHEMAS).map(([name, schema]) => ({
 }));
 
 type DeskOptions = StepOptions & EvidenceOptions & { onLogError?: () => void };
-type ToolResult = { content: [{ type: 'text'; text: string }]; isError?: true };
 
 function isTool(name: unknown): name is keyof typeof TOOL_SCHEMAS {
   return typeof name === 'string' && Object.hasOwn(TOOL_SCHEMAS, name);
 }
 
-function refused(reason: Refusal): ToolResult {
+function refused(reason: Refusal): McpToolResult {
   return { content: [{ type: 'text', text: 'refused: ' + reason }], isError: true };
 }
 
-function handInAnswer(stored: 'accepted' | Refusal): ToolResult {
+function handInAnswer(stored: 'accepted' | Refusal): McpToolResult {
   return stored === 'accepted' ? { content: [{ type: 'text', text: 'accepted: hand_in' }] } : refused(stored);
 }
 
-async function callTool(name: unknown, args: unknown, options: DeskOptions): Promise<ToolResult> {
+async function callTool(name: unknown, args: unknown, options: DeskOptions): Promise<McpToolResult> {
   if (!isTool(name)) return refused('unknown-tool');
   if (!isRecord(args) || !Object.hasOwn(args, 'ticket') || typeof args.ticket !== 'string'
       || Object.keys(args).some(key => !Object.hasOwn(TOOL_SCHEMAS[name].properties, key))
@@ -123,91 +119,25 @@ function logCall(path: string, tool: string, acceptedCall: boolean): void {
   }
 }
 
-async function answerDeskMessage<Result>(message: unknown, options: DeskOptions, encode: (answer: unknown) => Result): Promise<Result | undefined> {
-  let id: string | number | undefined;
-  try {
-    if (!isRecord(message) || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return;
-    const { id: candidate, method } = message;
-    if (!Object.hasOwn(message, 'id') || !(typeof candidate === 'string' && [...candidate].length <= ID_LENGTH_MAX
-        || typeof candidate === 'number' && Number.isFinite(candidate))) return;
-    id = candidate;
-    const params = isRecord(message.params) ? message.params : {};
-    let result: unknown;
-    switch (method) {
-      case 'notifications/initialized': return;
-      case 'tools/call': {
-        const logPath = (options.env ?? process.env).RESEARCH_VAULT_DESK_LOG;
-        const tool = isTool(params.name) ? params.name : 'unknown';
-        let acceptedCall = false;
-        try {
-          const call = await callTool(params.name, params.arguments, options);
-          const answer = encode({ jsonrpc: '2.0', id, result: call });
-          acceptedCall = !call.isError;
-          return answer;
-        } finally {
-          if (logPath) {
-            try { logCall(logPath, tool, acceptedCall); }
-            catch { options.onLogError?.(); }
-          }
-        }
-      }
-      case 'tools/list': result = { tools: TOOLS }; break;
-      case 'ping': result = {}; break;
-      case 'initialize': {
-        const pkg = parseJson(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
-        result = {
-          protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : DEFAULT_PROTOCOL,
-          capabilities: { tools: {} },
-          serverInfo: { name: 'desk', version: isRecord(pkg) && typeof pkg.version === 'string' ? pkg.version : undefined },
-        };
-        break;
-      }
-      default: return encode({ jsonrpc: '2.0', id, error: { code: METHOD_NOT_FOUND, message: 'Method not found' } });
-    }
-    return encode({ jsonrpc: '2.0', id, result });
-  } catch {
-    if (id === undefined) return;
-    try { return encode({ jsonrpc: '2.0', id, error: { code: INTERNAL_ERROR, message: 'internal error' } }); }
-    catch { return undefined; }
-  }
-}
+const DESK: McpServer<DeskOptions> = {
+  name: 'desk',
+  tools: TOOLS,
+  callTool,
+  beginToolCall(params, options) {
+    const logPath = (options.env ?? process.env).RESEARCH_VAULT_DESK_LOG;
+    const tool = isTool(params.name) ? params.name : 'unknown';
+    if (!logPath) return;
+    return acceptedCall => {
+      try { logCall(logPath, tool, acceptedCall); }
+      catch { options.onLogError?.(); }
+    };
+  },
+};
 
 export async function handleDeskMessage(message: unknown, options: DeskOptions = {}): Promise<unknown> {
-  return answerDeskMessage(message, options, answer => answer);
+  return handleMcpMessage(message, DESK, options);
 }
 
 export async function handleDeskLine(line: string, options: DeskOptions = {}): Promise<string | undefined> {
-  let message: unknown;
-  try { message = parseJson(line); } catch { return; }
-  return answerDeskMessage(message, options, JSON.stringify);
-}
-
-export async function* deskLines(chunks: AsyncIterable<Buffer>, observeRetainedBytes?: (bytes: number) => void): AsyncGenerator<string> {
-  const line = Buffer.alloc(LINE_BYTES_MAX);
-  let size = 0;
-  let dropping = false;
-  // Let tests inspect the retained line bytes before each pull from the source.
-  observeRetainedBytes?.(size);
-  for await (const chunk of chunks) {
-    let start = 0;
-    while (start < chunk.length) {
-      const end = chunk.indexOf(LINE_FEED, start);
-      const stop = end === -1 ? chunk.length : end;
-      const length = stop - start;
-      if (!dropping && size + length <= line.length) {
-        chunk.copy(line, size, start, stop);
-        size += length;
-      } else {
-        size = 0;
-        dropping = true;
-      }
-      if (end === -1) break;
-      if (!dropping) yield line.toString('utf8', 0, size);
-      size = 0;
-      dropping = false;
-      start = end + 1;
-    }
-    observeRetainedBytes?.(size);
-  }
-  if (!dropping && size) yield line.toString('utf8', 0, size);
+  return handleMcpLine(line, DESK, options);
 }
