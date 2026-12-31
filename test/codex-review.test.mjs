@@ -303,6 +303,53 @@ test('review names a removed image', t => {
   assertNoReviewOutput(options);
 });
 
+function imageReview(t, filename, markup) {
+  const options = setup(t);
+  const draft = join(options.root, 'lessons', '0001-image.html');
+  const image = join(options.root, 'assets', filename);
+  mkdirSync(join(options.root, 'lessons'));
+  mkdirSync(join(options.root, 'assets'));
+  writeFileSync(draft, `<section data-block="mission">${markup}</section>`);
+  writeFileSync(image, '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  return { ...options, draft, image };
+}
+
+test('the Codex review attaches a repeated evidence image once', t => {
+  const options = imageReview(t, 'shot.svg', '<img src="../assets/shot.svg"><img src="/assets/shot.svg">');
+  runCodexReview(teachGate, options, { spawn: (_command, args, { input }) => {
+    assert.deepEqual(args.flatMap((arg, index) => arg === '--image' ? [args[index + 1]] : []), [options.image]);
+    return response(answer(input));
+  } });
+});
+
+test('the Codex review omits an unprintable image from attachments', t => {
+  const options = imageReview(t, 'sh\u200bot.svg', '<img src="../assets/sh%E2%80%8Bot.svg">');
+  runCodexReview(teachGate, options, { spawn: (_command, args, { input }) => {
+    assert.ok(!args.includes('--image'));
+    return response(answer(input));
+  } });
+});
+
+test('a claim citing an unprintable image is unanswered and the evidence JSON omits it', t => {
+  const options = imageReview(t, 'sh\u200bot.svg', '<img src="../assets/sh%E2%80%8Bot.svg">');
+  const report = runCodexReview(teachGate, options, { spawn: (_command, _args, { input }) => {
+    assert.doesNotMatch(input, /^image:/m);
+    return response(answer(input, { units: [
+      { unit: 'u1', result: 'reviewed', claims: [{ claim: 'It shows the result.', verdict: 'supported', evidence: [{ id: 'assets/sh\u200bot.svg', quote: '' }], fix: '', pin: '' }] },
+      { unit: 'u2', result: 'no-claims', claims: [] },
+      { unit: 'u3', result: 'no-claims', claims: [] },
+    ] }));
+  } });
+  assert.equal(report.verdict, 'INCOMPLETE');
+  const list = spawnSync(process.execPath, [cli, 'gate', 'evidence', options.draft, '--changed', '--json', '--vault', options.vault], {
+    cwd: options.root, env: testEnv(), encoding: 'utf8', timeout: 30000,
+  });
+  assert.equal(list.status, 0, list.error?.message ?? list.stderr);
+  const { images, reviewHash } = JSON.parse(list.stdout);
+  assert.deepEqual(images, []);
+  assert.equal(reviewHash, report.reviewHash);
+});
+
 test('review limits names and advises retrying when only other entries changed', t => {
   const options = setup(t);
   assert.throws(() => runCodexReview(teachGate, options, { spawn: () => {

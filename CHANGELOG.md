@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gate status` finds the `PASS` of a protected run when the path of the draft or of the vault goes through a link, or a project's vault folder is a link. `gate next` still uses the project's own ledger there.
 - An approval ends when an entry that its review relied on is marked outdated. `gate status`, `gate staged`, `gate next` and the Stop hook name the entry. Before, a `PASS` stayed after its source was found wrong. `gate next` also asks to correct a superseded source behind a note or in `--extra`, on both hosts.
 - `gate history` lists the ledgers noted in the vault, and `gate history <draft>` shows the rounds of a draft: time, plugin version, units, findings, result and evidence size. `gate record` notes the folder of the ledger in the usage log of the vault, on this machine only.
+- A Codex claims review gets each image of its evidence list once. An image whose path cannot be printed as written is left out of the list, of JSON and of what a reply may cite.
 
 **Upgrade note: approvals and wrong sources.** An approval that rests on a superseded entry ends, also when the entry was marked before the update. It stands if its review already saw the entry as superseded. A decision with `MERIT` stands for the same reason only if it is recorded after the update. For an approval by an older version the gate looks at what the text cites, so it can miss an entry that only the review knew. A code symbol that failed once may need its version verified again.
 

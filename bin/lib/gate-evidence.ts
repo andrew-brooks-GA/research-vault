@@ -16,7 +16,7 @@ import { walkEntries, readEntry, TYPE_FOLDER } from './fsutil.ts';
 import { buildManifest, manifestFromEntries } from './manifest.ts';
 import { compareText } from './ordering.ts';
 import { loadSchema } from './schema.ts';
-import { screenName, screenText } from './screen.ts';
+import { screenName, screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { listStale } from './stale.ts';
 import { bodyText, MIN_BODY_CHARS } from './stored-body.ts';
 import { isoDay } from './time.ts';
@@ -56,7 +56,7 @@ export type EvidenceOptions = RoundEvidenceOptions & {
   now?: Date | undefined;
 };
 type EvidenceEntry = { id: string; type: unknown; status: unknown; stale: boolean; noBody: boolean; bytes: number; behindNote?: true; excerptOf?: string };
-export type EvidenceImage = { path: string; sha256: string };
+export type EvidenceImage = { path: string; sha256: string; file: string };
 export type EvidenceUnit = MarkdownUnit & Basis & { status: string; approval?: 'approved' | 'pending'; verify?: GatePin[] };
 export type Evidence = {
   entries: EvidenceEntry[];
@@ -440,7 +440,9 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
         return { unit, start, end, status, basis: 'whole-draft', approval: pending.has(unit) ? 'pending' : 'approved', ...(verify?.length && { verify }) };
       });
     } else if (cut?.evidenceImages) {
-      out.images = cut.evidenceImages.map(({ path, bytes }) => ({ path, sha256: contentHash(bytes) }));
+      // Keep only paths that can be cited as printed. The absolute attachment path is local to the runner.
+      out.images = cut.evidenceImages.filter(({ path }) => screenText(path, WORKSPACE_TEXT_MAX) === path)
+        .map(({ path, file, bytes }) => Object.defineProperty({ path, sha256: contentHash(bytes), file }, 'file', { enumerable: false }));
     } else if (cut?.ranges.length) {
       const byUnit = new Map(resolved.units(null).map(unit => [unit.unit, unit]));
       for (const unit of selected) byUnit.set(unit.unit, unit);

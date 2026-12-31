@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { isInside } from './containment.ts';
 import { SKIP_DIRS } from './files.ts';
 import type { SkippedDirectoryPredicate } from './files.ts';
-import type { GateFormatProvider, GateUnit } from './gate-contract.ts';
+import type { GateEvidenceImage, GateFormatProvider, GateUnit } from './gate-contract.ts';
 import { parseBlocks, blockSpans, imgAttr, DRAFTS_DIR, LESSONS_DIR, isLessonWorkspace, lessonPage, lessonNumberOf, lessonShape, publishedPagePath, taskRequirementsBlock } from './lesson-format.ts';
 import { imageTarget, STATIC_DIRS } from './serve-file.ts';
 import { SHORT_DIR } from './short-lesson.ts';
@@ -101,7 +101,7 @@ export const lessonProvider: GateFormatProvider = ({ text: html, page }) => {
     offset = span.end;
   }
   addUnit('rest', 'rest\0' + rest + html.slice(offset));
-  const evidenceImages = new Map<string, { path: string; bytes: Buffer }>();
+  const evidenceImages = new Map<string, GateEvidenceImage>();
   if (page) {
     for (const script of imageRefs(html, page, { scripts: true })) {
       addUnit(unique(`script:${script.src}`), scriptHashInput(script), script.shipped);
@@ -111,7 +111,7 @@ export const lessonProvider: GateFormatProvider = ({ text: html, page }) => {
       while (units.has(name)) name += '#';
       const marker = Buffer.from(image.markup + (image.body ? '\0f' : '\0m'));
       addUnit(name, image.body ? Buffer.concat([marker, image.body]) : marker);
-      if (image.body) evidenceImages.set(image.path, { path: image.path, bytes: image.body });
+      if (image.body) evidenceImages.set(image.path, { path: image.path, file: image.file, bytes: image.body });
     }
   }
   return { units: [...units.values()], ranges: [], evidenceImages: [...evidenceImages.values()] };

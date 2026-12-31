@@ -7,20 +7,18 @@ import { screenName, screenText } from './screen.ts';
 type RenderEvidenceInput = {
   entries: readonly { id: unknown; type: unknown; status: unknown; stale: unknown; noBody: unknown }[];
   uncovered: readonly { value: unknown; type?: unknown }[];
-  images?: readonly EvidenceImage[] | undefined;
+  images?: readonly Pick<EvidenceImage, 'path' | 'sha256'>[] | undefined;
 };
 
 // Keep uncovered citation values readable at their usual lengths.
 const DISPLAY_MAX = 4096;
 
-// S-11: screen entry values and uncovered citations, and list images only when screening leaves their paths unchanged.
+// S-11: screen entry values and uncovered citations. Gate evidence has already screened the image paths.
 export function renderEvidence({ entries, uncovered, images = [] }: RenderEvidenceInput): string {
   const lines = entries.map((entry: RenderEvidenceInput['entries'][number]) =>
     `${screenText(entry.id)} [${[entry.type, entry.status, entry.stale && 'STALE', entry.noBody && 'no-body'].filter(Boolean).map((label: unknown) => screenText(label)).join(', ')}]`);
   for (const citation of uncovered) lines.push(`uncovered: ${screenText(citation.value, DISPLAY_MAX)}`);
-  for (const image of images) {
-    if (screenText(image.path, DISPLAY_MAX) === image.path) lines.push(`image: ${image.path} sha256:${image.sha256}`);
-  }
+  for (const image of images) lines.push(`image: ${image.path} sha256:${image.sha256}`);
   return lines.length ? lines.join('\n') + '\n' : '';
 }
 

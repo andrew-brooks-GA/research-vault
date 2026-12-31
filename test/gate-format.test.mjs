@@ -261,10 +261,10 @@ test('the lesson provider marks only the script matching the shipped bytes as sh
 
 test('the lesson provider lists existing evidence images once per path in first appearance order', t => {
   const text = LESSON_TEXT + '<img src="../assets/z.svg"><img src="../assets/missing.svg"><img src="../assets/a.svg"><img src="/assets/z.svg">';
-  const { draft } = lessonDraft(t, text, LONG_PATH, { 'assets/a.svg': '<svg id="a"/>', 'assets/z.svg': '<svg id="z"/>' });
+  const { root, draft } = lessonDraft(t, text, LONG_PATH, { 'assets/a.svg': '<svg id="a"/>', 'assets/z.svg': '<svg id="z"/>' });
   assert.deepEqual(lessonProvider(draft).evidenceImages, [
-    { path: 'assets/z.svg', bytes: Buffer.from('<svg id="z"/>') },
-    { path: 'assets/a.svg', bytes: Buffer.from('<svg id="a"/>') },
+    { path: 'assets/z.svg', file: join(root, 'assets/z.svg'), bytes: Buffer.from('<svg id="z"/>') },
+    { path: 'assets/a.svg', file: join(root, 'assets/a.svg'), bytes: Buffer.from('<svg id="a"/>') },
   ]);
 });
 

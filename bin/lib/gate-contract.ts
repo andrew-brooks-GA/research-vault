@@ -44,8 +44,10 @@ export type GateCut = {
   units: readonly GateUnit[];
   ranges: readonly GateRange[];
   markdown?: true;
-  evidenceImages?: readonly { path: string; bytes: Buffer }[];
+  evidenceImages?: readonly GateEvidenceImage[];
 };
+
+export type GateEvidenceImage = { path: string; file: string; bytes: Buffer };
 export type GateFormatProvider = (draft: GateDraft) => GateCut | undefined;
 
 export const LEDGER_BUSY = 'LEDGER_BUSY';
