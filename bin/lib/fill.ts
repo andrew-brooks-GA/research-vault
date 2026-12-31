@@ -46,7 +46,8 @@ type FillOptions = {
   fetch?: FillFetch | undefined;
 };
 type FillResult = { id: unknown } & (
-  { result: 'refused' | 'unreachable'; reason: unknown } |
+  { result: 'refused'; reason: unknown } |
+  { result: 'unreachable'; reason: unknown; reached?: string } |
   { result: 'discarded' | 'kept' | 'version-floating' | 'no-text' } |
   { result: 'too-large'; textBytes: number } |
   { result: 'filled'; textBytes: number; fetchedFrom?: string }
@@ -188,7 +189,14 @@ export async function fillSource(vaultPath: HeldVault, id: unknown, opts: FillOp
       return { id, result: 'unreachable', reason: message };
     }
     const status = response.status;
-    if (status !== undefined && status >= HTTP_ERROR_MIN) return { id, result: 'unreachable', reason: `http ${status}` };
+    if (status !== undefined && status >= HTTP_ERROR_MIN) {
+      const failed = { id, result: 'unreachable', reason: `http ${status}` } satisfies FillResult;
+      const destination = response.url ? URL.parse(response.url) : null;
+      const origin = opts.readFrom ?? new URL(requested);
+      if (destination && (destination.host !== origin.host || destination.pathname !== origin.pathname))
+        return { ...failed, reached: destination.host + destination.pathname };
+      return failed;
+    }
     const read = response.url || requested;
     const finalUrl = read === readFrom ? opts.readFrom : readFrom === undefined ? undefined : new URL(read);
     if (finalUrl && hasCredentials(finalUrl)) return refused(REDIRECT_CREDENTIALS);

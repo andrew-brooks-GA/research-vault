@@ -392,10 +392,11 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     });
     if (outcome.refused) return reportWriteRefusal('capture', outcome.refused);
     const fillOutcome = outcome.result;
-    // The text line's reason and fetched URL pass screenText (S-11). --json is data. A refusal can name several entries.
+    // The text line's reason and addresses pass screenText (S-11). --json is data. A refusal can name several entries.
     const limit = large ? FILL_LARGE_MAX_BYTES : FILL_MAX_BYTES;
     const reason = fillOutcome.result === 'too-large'
       ? `${fillOutcome.textBytes} bytes of extracted text exceeds the ${limit} byte limit${!large && fillOutcome.textBytes <= FILL_LARGE_MAX_BYTES ? '; use --large' : ''}`
+      : fillOutcome.result === 'unreachable' && fillOutcome.reached ? `${fillOutcome.reason}, at ${fillOutcome.reached}`
       : 'reason' in fillOutcome && fillOutcome.reason;
     const fetchedFrom = 'fetchedFrom' in fillOutcome && fillOutcome.fetchedFrom;
     const reasonMax = fillOutcome.result === 'refused' ? DISPLAY_LINE_MAX : undefined;

@@ -802,13 +802,13 @@ test('--read-from blocks a redirect before its transport is called', async t => 
   assert.deepEqual(snapshot(dir), before);
 });
 
-function redirectPage(location, requests) {
+function redirectPage(location, requests, finalStatus = 200) {
   const lookup = async () => [{ address: '93.184.216.34', family: 4 }];
   const request = (options, received) => {
     requests.push(options.hostname);
-    const first = requests.length === 1;
+    const first = requests.length === 1 && location !== undefined;
     const response = new EventEmitter();
-    response.statusCode = first ? 302 : 200;
+    response.statusCode = first ? 302 : finalStatus;
     response.headers = first ? { location } : {};
     const handle = new EventEmitter();
     handle.destroy = () => {};
@@ -821,6 +821,55 @@ function redirectPage(location, requests) {
   };
   return (address, { checkUrl }) => fetchSource(address, { checkUrl, lookup, request });
 }
+
+test('a redirected fill that ends in 404 prints only the reached host and path', async t => {
+  const { dir, id, fill } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const stdout = [];
+  const requests = [];
+  const write = process.stdout.write;
+  t.mock.method(process.stdout, 'write', (chunk, ...args) => {
+    if (typeof chunk !== 'string') return write.call(process.stdout, chunk, ...args);
+    stdout.push(chunk);
+    return true;
+  });
+  const fetch = redirectPage('https://fixture-user:fixture-password@example.org/moved?key=secret#hidden', requests, 404);
+  assert.equal(await fill(fetch, { json: false }), 1);
+  assert.deepEqual(snapshot(dir), before);
+  assert.deepEqual(requests, ['example.org', 'example.org']);
+  assert.deepEqual(stdout, [`unreachable  ${id}  (http 404, at example.org/moved)\n`]);
+});
+
+test('a redirected fill that ends in 404 reports reached separately in JSON', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const requests = [];
+  const fetch = redirectPage('https://fixture-user:fixture-password@other.example/p?key=secret#hidden', requests, 404);
+  assert.equal(await fill(fetch), 1);
+  assert.deepEqual(snapshot(dir), before);
+  assert.deepEqual(requests, ['example.org', 'other.example']);
+  assert.deepEqual(written, [{ id, result: 'unreachable', reason: 'http 404', reached: 'other.example/p' }]);
+});
+
+test('a direct 404 from the requested fill address has no reached field', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const requests = [];
+  assert.equal(await fill(redirectPage(undefined, requests, 404), { 'read-from': GIVEN_ADDRESS }), 1);
+  assert.deepEqual(snapshot(dir), before);
+  assert.deepEqual(requests, ['example.net']);
+  assert.deepEqual(written, [{ id, result: 'unreachable', reason: 'http 404' }]);
+});
+
+test('a fill redirect changing only the query and fragment has no reached field', async t => {
+  const { dir, id, fill, written } = fillCommandFixture(t);
+  const before = snapshot(dir);
+  const requests = [];
+  assert.equal(await fill(redirectPage('https://example.org/p?key=secret#hidden', requests, 404)), 1);
+  assert.deepEqual(snapshot(dir), before);
+  assert.deepEqual(requests, ['example.org', 'example.org']);
+  assert.deepEqual(written, [{ id, result: 'unreachable', reason: 'http 404' }]);
+});
 
 test('--read-from refuses credentials in redirect targets before requesting them', async t => {
   const { dir, id, fill, written } = fillCommandFixture(t);

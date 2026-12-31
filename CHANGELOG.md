@@ -31,6 +31,7 @@ Use one version of the plugin for everything that reads or writes a ledger: Clau
 - `verify --result outdated` no longer needs `--superseded-by`. An entry that is wrong can be marked as soon as that is known, and a replacement named later. `check`, code links and `search --include-superseded` say `marked outdated, no replacement named`. An empty `--superseded-by`, and `--succession` with `outdated` and no replacement, are refused.
 - `advise` no longer lists superseded entries as orphans.
 - A new excerpt takes the newest check of each method and result from its source, not all of them. Before, an excerpt of a source with many checks could be larger than its passages.
+- A `capture --fill` that ends in an HTTP error after a redirect names the host and path it reached, so a page that moved can be found.
 
 ## [0.30.0] - 2026-12-30
 
