@@ -1,6 +1,7 @@
 // research-teach workspace verbs for short lessons and learning records.
 import { accessSync, constants, existsSync, readdirSync, readFileSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import nodePath, { basename, join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OUTSIDE_PROJECT_VAULT, resolveVault, type VaultRoot } from '../lib/resolve.ts';
@@ -26,6 +27,7 @@ import { assertStorable, storeRun } from '../lib/short-run.ts';
 import { LEDGER_BUSY } from '../lib/gate-contract.ts';
 import type { ReadLedger } from '../lib/gate-ledger.ts';
 import { appendLedgerRow, ledgerReader } from '../lib/gate-ledger.ts';
+import { sha256Hex } from '../lib/hash.ts';
 import { REDACTED } from '../lib/secrets.ts';
 import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInside, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { retirementSteps } from '../lib/short-advice.ts';
@@ -518,6 +520,12 @@ function edges(ws: string) {
   return EXIT_OK;
 }
 
+// Browsers keep the "done" marks by address.
+const FIRST_COURSE_PORT = 20_000;
+const COURSE_PORT_COUNT = 10_000;
+const PORT_HASH_DIGITS = 8;
+const HEX_RADIX = 16;
+
 // Runs until killed: the returned promise settles only when the server closes.
 async function serve(ws: string, vaultPath: string | undefined): Promise<number> {
   const name = '.teach-serve.json';
@@ -539,7 +547,16 @@ async function serve(ws: string, vaultPath: string | undefined): Promise<number>
   try { checkState(); } catch { return refuseState(); }
   warnLongLessons(ws);
   const server = createServer(ws, { vaultPath });
-  await new Promise<void>((ok: (value: void | PromiseLike<void>) => void, fail: (reason: unknown) => void) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
+  const usual = FIRST_COURSE_PORT + Number.parseInt(sha256Hex(root).slice(0, PORT_HASH_DIGITS), HEX_RADIX) % COURSE_PORT_COUNT;
+  const listen = async (port: number) => {
+    server.listen(port, '127.0.0.1');
+    await once(server, 'listening');
+  };
+  try { await listen(usual); } catch (caught) {
+    if (errorCode(caught) !== 'EADDRINUSE') throw caught;
+    await listen(0);
+    process.stderr.write(`teach serve: the usual port ${usual} is in use, so lessons marked done there do not show as done at this address\n`);
+  }
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('serve: expected a TCP listener');
   const { port } = address;

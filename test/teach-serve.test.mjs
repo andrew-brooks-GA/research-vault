@@ -1,12 +1,13 @@
 // `teach serve`: course routes and the loopback boundary.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir, networkInterfaces } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request } from 'node:http';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fixtureVault, testEnv, vaultSnapshot } from './helpers.mjs';
@@ -92,6 +93,44 @@ const stopCli = async (child) => {
   child.kill('SIGTERM');
   await once(child, 'exit');
 };
+
+const coursePort = (ws) => 20000 + createHash('sha256').update(realpathSync.native(ws)).digest().readUInt32BE() % 10000;
+
+test('teach serve chooses the workspace port on both starts, including through a link', { timeout: 20000 }, async (t) => {
+  const ws = copyFixture();
+  const link = ws + '-link';
+  t.after(() => {
+    rmSync(link, { force: true });
+    rmSync(ws, { recursive: true, force: true });
+  });
+  symlinkSync(ws, link, 'junction');
+  const expected = coursePort(ws);
+  const first = await serveCli(t, ws);
+  await stopCli(first.child);
+  const second = await serveCli(t, link);
+  await stopCli(second.child);
+  assert.deepEqual([first.port, second.port], [expected, expected]);
+});
+
+test('teach serve records a fallback port and warns once when its usual port is held', { timeout: 10000 }, async (t) => {
+  const ws = copyFixture();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const usual = coursePort(ws);
+  const holder = createServer();
+  holder.listen(usual, '127.0.0.1');
+  await once(holder, 'listening');
+  t.after(() => new Promise((resolve) => holder.close(resolve)));
+  const { child, port, streams } = await serveCli(t, ws);
+  const state = JSON.parse(readFileSync(join(ws, '.teach-serve.json'), 'utf8'));
+  const closed = once(child, 'close');
+  await stopCli(child);
+  await closed;
+  assert.notEqual(port, usual);
+  assert.deepEqual(state, { port, pid: child.pid });
+  assert.deepEqual(streams().stderr.split('\n').filter((line) => line.startsWith('teach serve:')), [
+    `teach serve: the usual port ${usual} is in use, so lessons marked done there do not show as done at this address`,
+  ]);
+});
 
 test('teach serve quotes a multiline workspace path on its first stdout line', {
   skip: process.platform === 'win32' && 'Windows does not allow line breaks in filenames', timeout: 10000,
