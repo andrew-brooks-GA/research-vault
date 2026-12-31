@@ -86,8 +86,28 @@ test('a passing row sets the failed rounds back', () => {
   assert.equal(unit(reduce([fail(), pass({ reviewer: 'no-longer-installed' })])).failedRounds, 0);
 });
 
-test('after a final row a unit answered cleanly needs a decision', () => {
-  assert.equal(unit(reduce([answer({ final: true })])).needs, 'decision');
+test('a clean final judgment alone keeps the unit as supported', () => {
+  assert.equal(unit(reduce([answer({ final: true })])).needs, 'nothing');
+});
+
+test('a clean final judgment before a fitting failure still leaves a decision due', () => {
+  assert.equal(unit(reduce([answer({ final: true }), fail()])).needs, 'decision');
+});
+
+test('a clean final judgment after a fitting failure still leaves a decision due', () => {
+  assert.equal(unit(reduce([fail(), answer({ final: true })])).needs, 'decision');
+});
+
+test('a clean final judgment leaves a decision due for an inherited fitting failure', () => {
+  const original = unitMap(intro, first, second);
+  const replaced = row({ event: 'claims-provisional', units: unitMap(intro, renamed, second) });
+  const final = answer({ final: true, units: original });
+  const state = reduce([fail({ units: original }), replaced, final], [intro, first, second]);
+  assert.equal(unit(state).needs, 'decision');
+});
+
+test('a fitting packet failure leaves a decision due after a clean final vault judgment', () => {
+  assert.equal(unit(reduce([fail({ mode: 'packet' }), answer({ final: true })])).needs, 'decision');
 });
 
 test('after a final row a new unit still needs a review', () => {

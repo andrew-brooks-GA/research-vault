@@ -1622,7 +1622,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/gate-next.ts', 'docs/REFERENCE.md', 'the next-step advice names unread units eligible for MERIT', 'unreviewed'],
   ['bin/lib/gate-next.ts', 'docs/REFERENCE.md', 'the next-step advice lists units that need a decision', 'decisionUnits'],
   ['bin/lib/gate-next.ts', 'test/gate-parts.test.mjs', 'next lists units that need a decision', 'decisionUnits'],
-  ['bin/lib/gate-record.ts', 'test/gate-parts.test.mjs', 'record identifies units supported in the final round', 'supported in the final round and need a decision'],
+  ['bin/commands/gate.ts', 'test/gate-parts.test.mjs', 'record identifies units supported in the final round', 'supported in the final round and need a decision'],
   ['bin/lib/gate-contract.ts', 'test/gate-parts.test.mjs', 'next and MERIT warn about pending part replies', 'Part replies of a round were not recorded'],
   ['bin/lib/gate-record.ts', 'docs/REFERENCE.md', 'the MERIT row and output name its unread units', 'unreviewed'],
   ['bin/commands/gate.ts', 'skills/research-claims-gate/SKILL.md', 'final Markdown prompts and replies in parts take the final flag', '--final'],

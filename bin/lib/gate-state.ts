@@ -33,7 +33,7 @@ export function snapshotUnits(units: GateCut['units'], charge?: ChargeReplay): G
   });
 }
 
-type Judgment = { row: Row; hash: string; evidence: EvidencePrints };
+type Judgment = { row: Row; hash: string; evidence: EvidencePrints; against: boolean };
 type Finding = {
   id: string;
   unit: string;
@@ -149,7 +149,7 @@ function readJudgment(row: Row, name: string): Judgment | undefined {
   const pins = readPinRecords(held.pins);
   if (entries.length !== held.entries.length || uncovered.length !== held.uncovered.length ||
       pins.length !== held.pins.length) return undefined;
-  return { row, hash: held.hash, evidence: { entries, uncovered, pins } };
+  return { row, hash: held.hash, evidence: { entries, uncovered, pins }, against: held.state === 'failing' || held.state === 'outside' };
 }
 
 function samePins(present: EvidencePrints['pins'], judged: EvidencePrints['pins'], charge: ChargeReplay): boolean {
@@ -546,16 +546,19 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
     const atLimit = history.failedRounds >= ROUND_LIMIT;
     const mayDecide = atLimit || (final && history.final);
     let fits = false;
-    let settled = false;
+    let against = false;
+    let finalFit = false;
     if (mayDecide && !(approval && recorded) && !unit.shipped && !id.startsWith('script:')) {
       for (const judgment of [...(history.inheritedJudgments.get(hash) ?? []), ...history.judgments]) {
         charge.repeated(1);
         if (!judgmentStands(input, id, hash, judgment, charge.repeated)) continue;
         fits = true;
-        settled = atLimit || judgment.row.final === true;
-        if (settled) break;
+        against ||= judgment.against;
+        finalFit ||= judgment.row.final === true;
+        if (against && (atLimit || finalFit)) break;
       }
     }
+    const settled = against && (atLimit || finalFit);
     const needs = unitNeeds(unit, approval !== undefined && recorded, settled, history, support);
     units.set(id, { approval, support, findings, failedRounds: history.failedRounds, needs, mayDecide, missingPins,
       unreviewed: mayDecide && needs === 'review' && !fits });

@@ -25,7 +25,7 @@ import { buildPacket } from '../lib/packet.ts';
 import { acceptsParts, cutParts, partPromptName } from '../lib/gate-parts.ts';
 import { mayBeInside } from '../lib/containment.ts';
 import { evidenceSize, LARGE_EVIDENCE_BYTES, renderEvidenceSize } from '../lib/evidence-size.ts';
-import { screenName, screenText } from '../lib/screen.ts';
+import { renderGateLine, screenName, screenText } from '../lib/screen.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { ParsedArgs } from '../lib/args.ts';
 import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
@@ -409,8 +409,18 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
   }
   const replies = request.replies && resolve(cwd, request.replies);
   const recorded = teachGate.record(repoRoot, absoluteFile, vaultPath, { ...request, reply, replies }, now);
-  const next = recorded.row ? nextForDraft(context, request.extra).action : undefined;
+  const after = recorded.row && nextForDraft(context, request.extra);
+  const next = after?.action;
   const lines = [recorded.text];
+  const { supported } = recorded;
+  if (after && supported) {
+    const needs = new Map(after.units.map(({ unit, needs }) => [unit, needs]));
+    const names = (need: 'nothing' | 'decision') => supported.filter(unit => needs.get(unit) === need).map(screenName).join(', ');
+    const kept = names('nothing');
+    const deciding = names('decision');
+    lines.push(`supported and kept for the next round: ${kept || 'none'}`);
+    if (deciding) lines.push(renderGateLine('supported in the final round and need a decision', deciding));
+  }
   if (recorded.row?.event === CLAIMS_UNUSABLE) {
     if (next === 'ask-person') lines.push(`reason: ${GATE_ACTIONS[next]}`);
     else lines.push(replies

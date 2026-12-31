@@ -721,6 +721,33 @@ test('record names supported units from the final round as needing a decision', 
   assert.match(result.stdout, /^supported in the final round and need a decision: sec:zebra, sec:alpha$/m);
 });
 
+test('the final parts output keeps a corrected unit beside an unchanged unit due for a decision', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  appendFileSync(fixture.draft, '\nClarify the Alpha statement.\n');
+  await prepareReplies(fixture, fixture.folder, true);
+  const before = fixture.read();
+  const result = await fixture.record('--final');
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\n').filter(line => line.startsWith('supported ')), [
+    'supported and kept for the next round: sec:zebra/z, sec:zebra/b, sec:alpha',
+    'supported in the final round and need a decision: sec:zebra',
+  ]);
+  assert.match(result.stdout, /^next: decide$/m);
+  assert.deepEqual(fixture.read().subarray(0, before.length), before);
+});
+
+test('record omits the supported unit lines for a PASS', async t => {
+  const fixture = setup(t);
+  const round = fixture.plan();
+  const reply = join(fixture.root, 'reply.json');
+  writeFileSync(reply, answer(round));
+  const result = await fixture.command('record', '--reply', reply, '--expect', round.reviewHash);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^recorded claims PASS for /m);
+  assert.doesNotMatch(result.stdout, /^supported /m);
+});
+
 test('next names all final-round decision units beside MERIT, including units without findings', async t => {
   const fixture = setup(t);
   twiceFailed(fixture);

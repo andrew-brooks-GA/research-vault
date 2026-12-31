@@ -40,7 +40,7 @@ type RecordRequest = {
   manual?: boolean;
   ackScripts?: boolean;
 };
-type Decision = { status: 0 | 1; text: string; row?: LedgerRow };
+type Decision = { status: 0 | 1; text: string; row?: LedgerRow; supported?: readonly string[] };
 
 function headings(text: string) {
   let fence: string | undefined;
@@ -265,7 +265,7 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     }];
   }));
   const kept = round.mode === 'packet' ? [] : [...round.kept.keys()];
-  const supported = round.mode === 'vault' && decision !== PASS
+  const supported = round.mode === 'vault'
     ? answer.units.filter(unit => unit.state === 'answered').map(unit => unit.unit) : [];
   const row = {
     ...header, event: decision === 'provisional' ? CLAIMS_PROVISIONAL : CLAIMS_EVENT,
@@ -276,15 +276,12 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     reviewedBy: { requested: reviewDetail(request.requested), observed: reviewDetail(request.observed) },
     quotes: quotes.counts,
   };
-  return recorded(prepared, row, decision, [
+  const result = recorded(prepared, row, decision, [
     claimsTable(answer, round.reply),
     ...findings.map(item => renderGateLine('finding', findingLine(item))),
     ...quotes.lines,
-    `supported and kept for the next round: ${[...kept, ...(round.final ? [] : supported)].map(screenName).join(', ') || 'none'}`,
-    ...(round.final && supported.length ? [
-      renderGateLine('supported in the final round and need a decision', supported.map(screenName).join(', ')),
-    ] : []),
   ]);
+  return decision === PASS ? result : { ...result, supported: [...kept, ...supported] };
 }
 
 function partFiles(folder: string) {
