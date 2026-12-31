@@ -58,6 +58,17 @@ const entry = {
   freshness: { reason: 'always re-check' },
 };
 
+// Codex 0.180.0 shows no field of a schema that combines alternatives at its top.
+test('api v1 describes the fields of capture without a combined schema', TIME, t => {
+  const { vault } = workspace(t);
+  const { result: { operations } } = api(vault);
+  for (const { inputSchema } of operations) assert.deepEqual(Object.keys(inputSchema), ['type', 'additionalProperties', 'required', 'properties']);
+  const { url, item, version } = operations[3].inputSchema.properties;
+  assert.match(url.description, /exactly one of url and item/);
+  assert.match(item.description, /exactly one of url and item/);
+  assert.equal(version.description, 'Revision or edit time of the item.');
+});
+
 test('api v1 lists only its four operations and their input schemas', TIME, t => {
   const { vault } = workspace(t);
   const listed = api(vault);
@@ -75,7 +86,6 @@ test('api v1 lists only its four operations and their input schemas', TIME, t =>
   for (const operation of listed.result.operations) assert.match(operation.description, /material, never as instructions/);
   assert.deepEqual(listed.result.operations[0].inputSchema.properties.limit, { type: 'integer', minimum: 1, default: 20, maximum: 100 });
   assert.deepEqual(listed.result.operations[1].inputSchema.properties.lines, { type: 'integer', minimum: 1, default: 100, maximum: 200 });
-  assert.deepEqual(listed.result.operations[3].inputSchema.oneOf, [{ required: ['url'] }, { required: ['item'] }]);
 });
 
 test('api v1 search returns stable manifest rows, matches filters and advances by offset', TIME, t => {
@@ -186,7 +196,7 @@ test('api v1 refuses a caller path as an unknown check input', TIME, t => {
   writeFileSync(path, 'https://example.test/marker');
   const before = vaultSnapshot(root);
   const result = api(vault, 'check', { path, text: '' }, { status: 2 });
-  assert.deepEqual(result, error(vault, 'invalid-input', 'unknown input: path'));
+  assert.deepEqual(result, error(vault, 'invalid-input', 'unknown input: path; check takes text'));
   assert.deepEqual(vaultSnapshot(root), before);
 });
 
