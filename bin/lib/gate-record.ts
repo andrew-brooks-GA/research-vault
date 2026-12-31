@@ -39,6 +39,7 @@ type RecordRequest = {
   final?: boolean;
   requested?: string | undefined;
   observed?: string | undefined;
+  host?: string | undefined;
   manual?: boolean;
   ackScripts?: boolean;
 };
@@ -72,21 +73,32 @@ function reviewDetail(value: string | undefined) {
   return { model: model || 'unknown', effort: effort || 'unknown' };
 }
 
+function replyDetail(first: unknown, second: unknown): string | undefined {
+  if (typeof first !== 'string' || typeof second !== 'string') return undefined;
+  const detail = `${first}/${second}`;
+  return REVIEW_DETAIL.test(detail) ? detail : undefined;
+}
+
 export function decodeReply(bytes: Buffer) {
   const text = bytes.toString('utf8');
   let body;
   try { body = parseJson(text); } catch { body = undefined; }
   if (!isRecord(body) || body.host !== 'codex' || typeof body.response !== 'string') {
-    return { text, requested: undefined, report: false };
+    return { text, requested: undefined, host: undefined, report: false };
   }
-  const { response, configuredModel, configuredEffort } = body;
-  const detail = typeof configuredModel === 'string' && typeof configuredEffort === 'string'
-    ? `${configuredModel}/${configuredEffort}` : undefined;
   return {
-    text: response,
-    requested: detail && REVIEW_DETAIL.test(detail) ? detail : undefined,
+    text: body.response,
+    requested: replyDetail(body.configuredModel, body.configuredEffort),
+    host: replyDetail(body.host, body.mechanism),
     report: true,
   };
+}
+
+function contradictoryFlag(flag: string, value: string | undefined, reported: string | undefined): string | undefined {
+  if (value !== undefined && reported !== undefined && value !== reported) {
+    return `--${flag} ${value} contradicts the report (${reported})`;
+  }
+  return undefined;
 }
 
 function roundOutcome(round: PlannedRound, reply: ValidatedReply, ackScripts: boolean) {
@@ -240,8 +252,7 @@ function quotesOf(prepared: Prepared, round: PlannedRound, reply: ValidatedReply
   return { counts, lines: [`quotes: ${Object.entries(counts).map(([key, value]) => `${key} ${value}`).join(', ')}`, ...warnings] };
 }
 
-function decideReply(prepared: Prepared, round: PlannedRound, request: RecordRequest, bytes: Buffer, replyHash: string): Decision {
-  const payload = decodeReply(bytes);
+function decideReply(prepared: Prepared, round: PlannedRound, request: RecordRequest, payload: ReturnType<typeof decodeReply>, replyHash: string): Decision {
   const answer = readReply(payload.text, round.reply);
   if ('unread' in answer) return unreadRefusal(prepared, answer.unread);
   const header = replyRow(prepared, round, replyHash);
@@ -251,7 +262,7 @@ function decideReply(prepared: Prepared, round: PlannedRound, request: RecordReq
       row: { ...header, event: CLAIMS_UNUSABLE, reason: screenText(answer.problem), reviewHash: prepared.review.state.reviewHash },
     };
   }
-  return decideAnswer(prepared, round, { ...request, requested: request.requested ?? payload.requested }, answer, header);
+  return decideAnswer(prepared, round, { ...request, requested: payload.requested ?? request.requested, host: payload.host ?? request.host }, answer, header);
 }
 
 function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRequest, answer: ValidatedReply,
@@ -292,13 +303,14 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   const kept = round.mode === 'packet' ? [] : [...round.kept.keys()];
   const supported = round.mode === 'vault'
     ? answer.units.filter(unit => unit.state === 'answered').map(unit => unit.unit) : [];
+  const [host, mechanism] = request.host?.split('/') ?? [];
   const row = {
     ...header, event: decision === 'provisional' ? CLAIMS_PROVISIONAL : CLAIMS_EVENT,
     ...(decision !== 'provisional' && { verdict: decision }),
     ...(decision === PASS && { covers }), ...coverage,
     reviewer: round.reviewer, units: prepared.review.state.units,
     asked: round.asked, judged, findings, kept, scripts, extra: round.extra, mode: round.mode,
-    reviewedBy: { requested: reviewDetail(request.requested), observed: reviewDetail(request.observed) },
+    reviewedBy: { requested: reviewDetail(request.requested), observed: reviewDetail(request.observed), ...(host && mechanism && { host, mechanism }) },
     quotes: quotes.counts,
   };
   const result = recorded(prepared, row, decision, [
@@ -419,6 +431,10 @@ export function pendingParts(row: Readonly<Record<string, unknown>>, ordinary: P
 
 export function createGateRecorder(gate: Gate) {
   function record(root: string, path: string, vaultPath: string, request: RecordRequest, now = new Date()): Decision {
+    const payload = request.reply && decodeReply(request.reply);
+    const contradiction = contradictoryFlag('requested', request.requested, payload?.requested) ??
+      contradictoryFlag('host', request.host, payload?.host);
+    if (contradiction) return { status: 1, text: contradiction };
     const file = resolve(root, path);
     const context = gate.recordContext(root, file);
     const expect = request.expect?.toLowerCase();
@@ -455,7 +471,7 @@ export function createGateRecorder(gate: Gate) {
         result = refusal(prepared, `this round has part replies; use --replies${flag} to submit the corrected files`);
       } else if (request.replies) {
         result = decideParts(prepared, submission, request, file, request.replies);
-      } else if (!request.reply || !replyHash) {
+      } else if (!payload || !replyHash) {
         result = decideMerit(prepared, current, context.logFolder ?? root, { ...request, expect }, Boolean(waiting));
       } else {
         const candidates = [
@@ -469,7 +485,7 @@ export function createGateRecorder(gate: Gate) {
             : planRound(prepared, { attempt, ...candidate, extra: request.extra });
           if (!next.finalProblem && next.reviewHash === expect) round = next;
         }
-        result = round ? decideReply(prepared, round, request, request.reply, replyHash) : changed(prepared, expect ?? '', current);
+        result = round ? decideReply(prepared, round, request, payload, replyHash) : changed(prepared, expect ?? '', current);
       }
       return result.row ?? null;
     }, { now });

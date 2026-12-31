@@ -91,7 +91,7 @@ Evidence (claims may rest ONLY on these vault entries):
 Open another entry only if the permitted search finds it or an `open finding` line names it, and only to check for a contradiction.
 ```
 
-Paste the output of `gate evidence <draft> --changed --bare` below those lines. Leave out the review hash line and stderr diagnostics. Use the same `--extra` ids and add `--final` for a final round. Save the reviewer's last message unchanged. Record it with `gate record <draft> --reply <file> --expect <hash> --requested <model>/<effort>`, using the hash from `gate evidence` and the same `--extra` ids. Then run `gate next`.
+Paste the output of `gate evidence <draft> --changed --bare` below those lines. Leave out the review hash line and stderr diagnostics. Use the same `--extra` ids and add `--final` for a final round. Save the reviewer's last message unchanged. Record it with `gate record <draft> --reply <file> --expect <hash> --requested <model>/<effort> --host codex/native-agent`, using the hash from `gate evidence` and the same `--extra` ids. Then run `gate next`.
 
 Record lesson reader results in the teaching gate log.
 

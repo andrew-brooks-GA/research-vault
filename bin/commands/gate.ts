@@ -63,7 +63,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | history [<draft>] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | rubric <lesson page> | fit <lesson page> | status <file> [--check] | history [<draft>] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -90,6 +90,7 @@ type RecordRequest = GateFile & {
   extra: string[];
   requested: string | undefined;
   observed: string | undefined;
+  host?: string;
   manual: boolean;
   ackScripts: boolean;
 };
@@ -143,22 +144,24 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
       const replies = textFlag(args, 'replies');
       const requested = textFlag(args, 'requested');
       const observed = textFlag(args, 'observed');
+      const host = textFlag(args, 'host');
       const manual = Boolean(args.manual);
       const ackScripts = Boolean(args['ack-scripts']);
       const extra = csvList(args.extra);
       if (surplus.length || (args.final && !('replies' in args)) || 'dispatch' in args ||
           ('expect' in args && !SHA256_HEX.test(expect ?? '')) ||
           ('requested' in args && !REVIEW_DETAIL.test(requested ?? '')) ||
-          ('observed' in args && !REVIEW_DETAIL.test(observed ?? ''))) return usage;
+          ('observed' in args && !REVIEW_DETAIL.test(observed ?? '')) ||
+          ('host' in args && !REVIEW_DETAIL.test(host ?? ''))) return usage;
       if ('replies' in args) {
         if (!replies || 'expect' in args || 'reply' in args || manual || ackScripts || verdict !== undefined) return usage;
       } else if ('reply' in args) {
         if (!reply || !expect || verdict !== undefined || manual) return usage;
       } else {
-        if (verdict !== MERIT || !note || manual === Boolean(expect) || requested || observed ||
+        if (verdict !== MERIT || !note || manual === Boolean(expect) || requested || observed || host ||
             (manual && (extra.length || ackScripts))) return usage;
       }
-      return { subcommand, ...draft, note, expect, reply, ...(replies && { replies, final: Boolean(args.final) }), requested, observed, manual, ackScripts, extra };
+      return { subcommand, ...draft, note, expect, reply, ...(replies && { replies, final: Boolean(args.final) }), requested, observed, ...(host && { host }), manual, ackScripts, extra };
     }
     case 'rubric':
     case 'fit':

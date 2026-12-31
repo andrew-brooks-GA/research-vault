@@ -26,7 +26,7 @@ export const commandRegistry: readonly Command[] = [
   { name: 'refresh', load: () => import('./commands/refresh.ts'), options: ['id', 'dry-run json'] },
   { name: 'export', load: () => import('./commands/export.ts'), options: ['chunk format min-authority now out overlap scope', 'ack-data-egress fresh-only include-bodies'] },
   { name: 'check', load: () => import('./commands/check.ts'), options: ['cwd now', 'check json report'] },
-  { name: 'gate', load: () => import('./commands/gate.ts'), options: ['cwd expect extra observed out packet parts replies reply requested run', 'ack-scripts bare changed check final json manual'] },
+  { name: 'gate', load: () => import('./commands/gate.ts'), options: ['cwd expect extra host observed out packet parts replies reply requested run', 'ack-scripts bare changed check final json manual'] },
   { name: 'teach', load: () => import('./commands/teach.ts'), options: ['answered answers body-file by kind lesson needle out reason result title topic',
     'confirm dry-run fix hints labs network prose skip-ungated store'] },
   { name: 'embed', load: () => import('./commands/embed.ts'), options: ['cwd', 'ack-data-egress'] },

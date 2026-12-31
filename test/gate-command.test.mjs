@@ -138,15 +138,15 @@ function reportFixture(t) {
       writeFileSync(join(cwd, 'report.json'), bytes);
       return bytes;
     },
-    record: () => run('record', '--reply', 'report.json', '--expect', round.reviewHash),
+    record: (...options) => run('record', '--reply', 'report.json', '--expect', round.reviewHash, ...options),
   };
 }
 
-test('gate record keeps the settings and deduplicates a large Codex report with a small response', t => {
+test('gate record keeps the host and settings and deduplicates a large Codex report with a small response', t => {
   const { ledger, vault, answer, writeReport, record } = reportFixture(t);
   const dependencies = Object.fromEntries(Array.from({ length: 4096 }, (_, index) =>
     [join(vault, 'sources', `2026-01-01-dependency-${index}.md`), dispatch]));
-  const report = writeReport({ configuredModel: 'fixture-model', configuredEffort: 'high', dependencies, response: answer });
+  const report = writeReport({ mechanism: 'fresh-cli-read-only', configuredModel: 'fixture-model', configuredEffort: 'high', dependencies, response: answer });
   assert.ok(Buffer.byteLength(answer) < REPLY_LIMIT && report.length > REPLY_LIMIT);
 
   const first = record();
@@ -154,10 +154,42 @@ test('gate record keeps the settings and deduplicates a large Codex report with 
   const saved = readFileSync(ledger, 'utf8');
   const row = JSON.parse(saved);
   assert.equal(row.verdict, 'PASS');
-  assert.deepEqual(row.reviewedBy.requested, { model: 'fixture-model', effort: 'high' });
+  assert.deepEqual(row.reviewedBy, { host: 'codex', mechanism: 'fresh-cli-read-only',
+    requested: { model: 'fixture-model', effort: 'high' }, observed: { model: 'unknown', effort: 'unknown' } });
   assert.equal(row.reply, createHash('sha256').update(report).digest('hex'));
   assert.deepEqual(record(), { status: 0, stdout: 'already recorded\n', stderr: '' });
   assert.equal(readFileSync(ledger, 'utf8'), saved);
+});
+
+for (const [flag, value, fromReport] of [
+  ['--requested', 'fixture-model/medium', 'fixture-model/high'],
+  ['--host', 'codex/native-agent', 'codex/fresh-cli-read-only'],
+]) {
+  test(`gate record refuses ${flag} that contradicts a Codex report without adding a row`, t => {
+    const { ledger, answer, writeReport, record } = reportFixture(t);
+    writeReport({ mechanism: 'fresh-cli-read-only', configuredModel: 'fixture-model', configuredEffort: 'high', response: answer });
+    const checkRefusal = () => {
+      const refused = record(flag, value);
+      assert.equal(refused.status, 1, refused.stderr);
+      assert.equal(refused.stderr, `${flag} ${value} contradicts the report (${fromReport})\n`);
+    };
+    checkRefusal();
+    assert.equal(existsSync(ledger), false);
+    const accepted = record(flag, fromReport);
+    assert.equal(accepted.status, 0, accepted.stderr);
+    const before = readFileSync(ledger);
+    checkRefusal();
+    assert.deepEqual(readFileSync(ledger), before);
+  });
+}
+
+test('gate record requires the host flag to have two names separated by a slash', t => {
+  const { ledger, answer, writeReport, record } = reportFixture(t);
+  writeReport({ response: answer });
+  const result = record('--host', 'codex/fresh cli');
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /^usage: .*\[--host <host>\/<mechanism>\]/);
+  assert.equal(existsSync(ledger), false);
 });
 
 test('gate record refuses a Codex report whose response exceeds the UTF-8 byte limit', t => {

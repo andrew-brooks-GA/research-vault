@@ -32,6 +32,8 @@ const REVIEW_TIMEOUT_DEFAULT_MINUTES = 3;
 const REVIEW_TIMEOUT_DEFAULT_MS = REVIEW_TIMEOUT_DEFAULT_MINUTES * MS_PER_MINUTE;
 export const REVIEW_TIMEOUT_MAX_MINUTES = 120;
 export const UNUSABLE_CLAIMS_REPLY = 'UNUSABLE_CLAIMS_REPLY';
+const REVIEW_HOST = 'codex';
+const REVIEW_MECHANISM = 'fresh-cli-read-only';
 
 type Gate = ReturnType<typeof createGate>;
 
@@ -67,8 +69,8 @@ type ReviewVerdict = typeof PASS | typeof FAIL_AS_SENT | 'INCOMPLETE' | (typeof 
 const REVIEW_VERDICT_LINE = new RegExp(`^VERDICT:\\s*(${LESSON_VERDICTS.join('|')})\\b`, 'gm');
 type ReviewReport = {
   format: 1;
-  host: 'codex';
-  mechanism: 'fresh-cli-read-only';
+  host: typeof REVIEW_HOST;
+  mechanism: typeof REVIEW_MECHANISM;
   configuredModel: string;
   configuredEffort: string;
   actualModel: null;
@@ -251,7 +253,7 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
           throw new Error(`unusable claims reply: ${reply.problem}`);
         }
         const command = part ? undefined : gateInvocation('record', request.file,
-          `--reply ${shellQuote(unusable)} --expect ${request.round.reviewHash} --requested ${request.model}/${request.effort}`,
+          `--reply ${shellQuote(unusable)} --expect ${request.round.reviewHash} --requested ${request.model}/${request.effort} --host ${REVIEW_HOST}/${REVIEW_MECHANISM}`,
           request.vaultPath, options.extra ?? []);
         rejectUnusableReply(reply.problem, message ?? undefined, unusable, command);
       }
@@ -262,7 +264,7 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
     if (!outcome && (verdicts.length !== 1 || !lessonVerdict)) throw new Error('missing, conflicting or invalid reviewer verdict');
     const verdict = outcome === 'clean' ? PASS : outcome === 'failing' ? FAIL_AS_SENT : outcome === 'incomplete' ? 'INCOMPLETE' : lessonVerdict;
     if (!verdict) throw new Error('missing reviewer verdict');
-    const report: ReviewReport = { format: 1, host: 'codex', mechanism: 'fresh-cli-read-only', configuredModel: request.model, configuredEffort: request.effort,
+    const report: ReviewReport = { format: 1, host: REVIEW_HOST, mechanism: REVIEW_MECHANISM, configuredModel: request.model, configuredEffort: request.effort,
       actualModel: null, role: request.role, draft: request.file, draftHash: request.draftHash, policyHash: request.policyHash, units: request.units, dependencies: request.dependencies, verdict, response,
       ...(request.round && outcome && { reviewHash: request.round.reviewHash, outcome }),
       limitation: 'Host read-only sandbox; file visibility and read-only tool use are instructed, not an enforced Claude tool allowlist. No claims ledger row is written.' };

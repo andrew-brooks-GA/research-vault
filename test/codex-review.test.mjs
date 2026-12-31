@@ -437,7 +437,7 @@ test('host review codex saves the exact unusable reply without writing a report 
   assert.equal(result.stderr.replace(/ --expect [a-f0-9]{64} /, ' --expect <hash> '),
     'error: unusable claims reply: the reply must give one JSON object, bare or in one json fence\n' +
     `  Saved as it was sent: ${saved}\n` +
-    `  research-vault gate record '${options.draft}' --reply '${saved}' --expect <hash> --requested gpt-6.1-sol/high --vault '${options.vault}'\n`);
+    `  research-vault gate record '${options.draft}' --reply '${saved}' --expect <hash> --requested gpt-6.1-sol/high --host codex/fresh-cli-read-only --vault '${options.vault}'\n`);
 });
 
 test('host review codex saves a contradicted claim with a blank unread file name', t => {
@@ -477,7 +477,7 @@ test('the printed command records the unusable reply and a corrected copy record
   const command = result.stderr.split('\n').find(line => line.startsWith('  research-vault gate record '))?.trim();
   const hash = / --expect ([a-f0-9]{64}) /.exec(command ?? '')?.[1];
   assert.ok(command && hash, result.stderr);
-  assert.ok(command.includes(` --requested ${requested} --vault `), command);
+  assert.ok(command.includes(` --requested ${requested} --host codex/fresh-cli-read-only --vault `), command);
   assert.ok(command.endsWith(` --extra '${extra}'`), command);
   const bin = join(root, 'bin');
   writeFileSync(join(bin, 'research-vault'), '#!/bin/sh\nexec "$RV_TEST_NODE" "$RV_TEST_CLI" "$@"\n', { mode: 0o700 });

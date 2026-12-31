@@ -174,16 +174,17 @@ test('a whole evidence list over one million bytes reports its largest entries o
   }
 });
 
-test('complete parts record one eligible PASS and identical resubmission changes no bytes', async t => {
+test('complete parts record one eligible PASS with the declared host and identical resubmission changes no bytes', async t => {
   const fixture = setup(t);
   await fixture.fill();
   writeFileSync(join(fixture.folder, 'unrelated.md'), 'ignored');
-  assert.equal((await fixture.record('--requested', 'opus/medium', '--observed', 'opus/high')).status, 0);
+  assert.equal((await fixture.record('--requested', 'opus/medium', '--observed', 'opus/high', '--host', 'codex/fresh-cli-read-only')).status, 0);
   const [recorded] = fixture.rows();
   assert.equal(recorded.verdict, 'PASS');
   assert.equal(recorded.parts, 2);
   assert.deepEqual(recorded.asked, targets);
-  assert.deepEqual(recorded.reviewedBy, { requested: { model: 'opus', effort: 'medium' }, observed: { model: 'opus', effort: 'high' } });
+  assert.deepEqual(recorded.reviewedBy, { requested: { model: 'opus', effort: 'medium' }, observed: { model: 'opus', effort: 'high' },
+    host: 'codex', mechanism: 'fresh-cli-read-only' });
   assert.equal(fixture.state().verdict, 'PASS');
   const held = fixture.read();
   assert.match((await fixture.record()).stdout, /already recorded/);
