@@ -30,7 +30,7 @@ The boundary mirrors the orchestrator one. `research-vault-usage` owns answering
 
 An entry or a finding is authoritative only if its facts were **fetched**, not recalled. This is non-negotiable for any agent writing to or auditing the vault:
 
-- A version, release date, or API-behavior claim must be confirmed against the authoritative source (web fetch / cross-reference) and recorded as a dated `refetched-source` or `cross-referenced` verification. **Model recall is not verification** — a remembered "latest version" may be outdated and requires verification.
+- A version, release date, or API-behavior claim must be confirmed against the authoritative source (web fetch / cross-reference) and recorded as a dated `refetched-source` or `cross-referenced` verification. An agent passes `--by-id <agent>`: without it, the row says that a person made the check. **Model recall is not verification** — a remembered "latest version" may be outdated and requires verification.
 - `capture` seeds only a `captured` provenance marker, which is explicitly **not** a verification. A `quote-matched` row says only that a quote is on the source's text: a `confirmed` one resets freshness, but it is no independent check. A `source` without an independent check with the result `confirmed` or `changed-trivially` is not authoritative; it trips the `WARN_SOURCE_UNVERIFIED` lint warning and is surfaced by `advise`, and an `ok` prose citation of it is marked `unverified` by `check`, until such a check is recorded. A filled page, a found quote or a failed check does not count.
 - What cannot be fetched is an open `question` (or `unverified-offline`), **never** a `source` stated as fact.
 

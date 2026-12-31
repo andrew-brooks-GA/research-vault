@@ -234,7 +234,7 @@ test("S-23: SECURITY.md's inventory says what host review codex hands to codex a
   const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8');
   const inventory = security.split('\n').find(line => line.startsWith('- **Programs it runs**'));
   const handoff = '`host review codex` writes a prompt to the `codex` CLI with the body of the role\'s agent file and the draft path, ' +
-    'adding the vault path and evidence list for claims reviews and attaching any existing images referenced by a claims-reviewed page as files.';
+    'adding the vault path and evidence list for claims reviews and attaching the images on the evidence list of a claims-reviewed page as files.';
   const provider = '`RESEARCH_VAULT_ALLOW_NETWORK` does not gate the review, and the CLI reads files itself ' +
     '(the draft and, for a claims review, the vault\'s entries; its read-only sandbox does not limit it to those) ' +
     'and may send their contents, the prompt and the attached images to its model provider.';

@@ -7,7 +7,7 @@ description: Use when you want read-only curation guidance for the research vaul
 - `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" advise [--json]` aggregates EXISTING signals into thirteen sections:
   - **stale** — entries past their volatility refresh window (see `verify`).
   - **stale evidence** — notes/syntheses whose dependencies (`sources`/`contributing_ids`, transitively) are past their window or superseded; the dependent's own `last_verified` is not rewritten.
-  - **orphans** — entries with no backlinks and no outgoing edges (any reference field).
+  - **orphans** — active entries with no backlinks and no outgoing edges (any reference field).
   - **sources without notes** — `source` entries no `note` distills.
   - **unverified sources (no confirming check)** — sources without an independent check with result `confirmed` or `changed-trivially`. Use `research-verify` to check a source.
   - **notes/synthesis without a summary** — missing the load-bearing `summary` field.
