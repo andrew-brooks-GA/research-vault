@@ -56,7 +56,7 @@ node .research-vault-host/codex/run.mjs host review codex --role lesson-reader -
 
 Both roles give the Codex process three minutes by default. Use `--timeout 30` to allow 30 minutes. A timeout exits 2, leaves no report and gives the retry option on stderr. See the [host command](REFERENCE.md#host) for the allowed range.
 
-On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr.
+On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr. For a claims review it also prints `Codex verdict <verdict> for the <n> units asked. gate record decides about the draft.` A `PASS` there says nothing about units that wait for a decision, scripts to acknowledge or versions to verify, and a final round is never recorded as a `PASS`.
 
 - **0** for `PASS` from the claims reviewer or `READS` from the lesson reader.
 - **1** for `FAIL-as-sent` or `INCOMPLETE` from the claims reviewer or `REVISE` from the lesson reader.

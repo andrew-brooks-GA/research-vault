@@ -156,6 +156,13 @@ test('host review codex reports the --out path and ledger status on stderr', t =
     `Codex review report: ${options.out}; ledger unchanged`);
 });
 
+test('host review codex gives the verdict scope only for claims reviews', t => {
+  const options = setup(t);
+  const { result } = reviewWithFakeCodex({ ...options, fakeAnswer: () => 'VERDICT: READS' }, '--role', 'lesson-reader');
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  assert.doesNotMatch(result.stderr, /^Codex verdict /m);
+});
+
 test('host review codex refuses unread files before a failing claim with an empty fix', t => {
   const options = setup(t);
   const { result, marker } = reviewWithFakeCodex({ ...options, fakeAnswer: prompt => answer(prompt, {
@@ -629,9 +636,13 @@ test('the claims review with --final asks about a unit that waits for a decision
   assert.deepEqual(reviewRequest(teachGate, { ...options, final: true }).units, ['sec:claim']);
 });
 
-test('a host claims review with an unanswered unit exits 1 and reports INCOMPLETE', t => {
+test('a host claims review reports INCOMPLETE with the number of units asked on stderr', t => {
   const options = setup(t);
-  const { result } = reviewWithFakeCodex({ ...options, fakeAnswer: prompt => answer(prompt, { units: [] }) });
+  writeFileSync(options.draft, '# Claim\n\nSee 2026-01-01-fx-experiment.\n\n# Other\n');
+  const { result } = reviewWithFakeCodex({ ...options, fakeAnswer: prompt => answer(prompt, {
+    units: [{ unit: 'u1', result: 'no-claims', claims: [] }],
+  }) });
   assert.equal(result.status, 1, `status=${result.status} signal=${result.signal} stderr=${result.stderr}`);
   assert.equal(JSON.parse(readFileSync(options.out, 'utf8')).verdict, 'INCOMPLETE');
+  assert.ok(result.stderr.split('\n').includes('Codex verdict INCOMPLETE for the 2 units asked. gate record decides about the draft.'));
 });
