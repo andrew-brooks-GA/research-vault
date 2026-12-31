@@ -111,7 +111,9 @@ async function vaultEditContext(vaultPath: VaultRoot, editedPath: string, now: D
   const lines: string[] = [];
   const write = await writeToVault(vaultPath, 'post-edit', held => {
     const schema = loadSchema(PLUGIN_ROOT, { vaultPath: held });
-    const { fixed, reading } = fixVault(held, PLUGIN_ROOT, { schema, now });
+    const { fixed, reading } = fixVault(held, PLUGIN_ROOT, {
+      schema, now, onKept: line => { lines.push(`research-vault: ${line}`); },
+    });
     if (fixed > 0) lines.push(`research-vault: lint --fix changed ${fixed} file(s) in the vault; text read from the vault before this edit can be out of date`);
     try {
       return lintAndRebuild(held, { now, schema, reading, onManifestFailure: error => { lines.push(manifestFailureLine(error)); } });

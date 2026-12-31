@@ -1709,6 +1709,9 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/export.ts', 'docs/FINETUNING.md', 'the chunk, overlap, fresh-only and min-authority flags', 'min-authority'],
   ['bin/lib/lintrules.ts', 'scripts/check-encoding.ts', 'the mojibake regex and the BOM/CR checks are duplicated', '\\u00C3\\u00A2\\u00E2\\u201A\\u00AC'],
   ['bin/lib/lintrules.ts', 'docs/REFERENCE.md', 'lint codes are documented by name'],
+  ...['test/lintfix.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['bin/lib/lintrules.ts', endpoint, 'lint and post-edit report frontmatter that could not be fixed', 'lint --fix left an entry as it is:']),
+  ['bin/lib/fsutil.ts', 'test/lintfix.test.mjs', 'lint and post-edit relay the round-trip check failure', 'value does not round-trip'],
   ['bin/lib/lintrules.ts', 'test/lint.test.mjs', 'the tests check the title shape violation', 'TITLE_SHAPE'],
   ['bin/lib/lintrules.ts', 'docs/REFERENCE.md', 'the title shape violation is documented', 'TITLE_SHAPE'],
   ['bin/lib/lintrules.ts', 'docs/ORCHESTRATOR-INTEGRATION.md', 'WARN_SYNTHESIS_* codes and the 1500-word limit', 'WARN_SYNTHESIS_'],

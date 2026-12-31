@@ -2,7 +2,7 @@ import { traceEntry, tracePhase } from './trace.ts';
 import { readFileSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { walkEntries, readEntry, assertEntryLinkInside, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
+import { checkFrontmatter, walkEntries, readEntry, assertEntryLinkInside, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
 import { isMcpCapture } from './stored-body.ts';
 import { loadSchema, stageAllowedInFolder, fieldOrder } from './schema.ts';
 import { parseFrontmatter, serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from './frontmatter.ts';
@@ -353,7 +353,9 @@ function combinedPass(vaultPath: string, schema: VaultSchema, now: unknown) {
 }
 
 export function fixVault(vaultPath: HeldVault, pluginRoot: string,
-  { topics = false, schema = loadSchema(pluginRoot, { vaultPath }), now }: { topics?: boolean | undefined; schema?: VaultSchema; now?: Date } = {}):
+  { topics = false, schema = loadSchema(pluginRoot, { vaultPath }), now, onKept }: {
+    topics?: boolean | undefined; schema?: VaultSchema; now?: Date; onKept?: (line: string) => void;
+  } = {}):
   { fixed: number; reading?: LintReading } {
   const aliases = schema.taxonomy.topic_aliases;
   let pass: ReturnType<typeof combinedPass> | undefined = combinedPass(vaultPath, schema, now);
@@ -377,6 +379,12 @@ export function fixVault(vaultPath: HeldVault, pluginRoot: string,
         if (topics && isArray(data.topics)) data.topics = [...new Set(data.topics.map((topic: unknown) => ownValue(aliases, topic) ?? topic))];
         const order = fieldOrder(schema, data.type);
         out = serializeFrontmatter(data, body, order, { preserve: false });
+        try { checkFrontmatter(abs, data, out); }
+        catch (error) {
+          onKept?.(`lint --fix left an entry as it is: ${error instanceof Error ? error.message : String(error)}`);
+          pass = undefined;
+          continue;
+        }
       }
       if (out !== raw) {
         pass = undefined;

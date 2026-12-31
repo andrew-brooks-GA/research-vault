@@ -31,7 +31,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     if (args.fix) reportFallback(resolved);
     const write = await writeToVault(vaultPath, 'lint', held => {
       if (args.fix) {
-        const { fixed, reading } = fixVault(held, PLUGIN_ROOT, { topics: args.topics === true, now });
+        const { fixed, reading } = fixVault(held, PLUGIN_ROOT, {
+          topics: args.topics === true, now, onKept: line => { process.stderr.write(line + '\n'); },
+        });
         if (!args.json) process.stdout.write(`fixed ${fixed} file(s)\n`);
         return args.check ? lintAndCompare(held, { ...options, reading }) : lintAndRebuild(held, { ...options, reading });
       }

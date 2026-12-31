@@ -45,10 +45,10 @@ function stripComment(text: string) {
   return text;
 }
 
-// Split a flow-sequence body on top-level commas, ignoring commas inside quotes.
+// Split a flow-sequence body on top-level commas, ignoring commas inside quotes and nested sequences.
 function splitFlow(flowBody: string) {
   const out = [];
-  let quote = null, start = 0;
+  let quote = null, start = 0, depth = 0;
   for (let offset = 0; offset < flowBody.length; offset++) {
     const char = flowBody[offset];
     if (quote) {
@@ -59,8 +59,10 @@ function splitFlow(flowBody: string) {
       }
       continue;
     }
-    if ((char === '"' || char === "'") && /^\s*$/.test(flowBody.slice(start, offset))) { quote = char; continue; }
-    if (char === ',') { out.push(flowBody.slice(start, offset)); start = offset + 1; }
+    if ((char === '"' || char === "'") && /[[,]\s*$|^\s*$/.test(flowBody.slice(start, offset))) { quote = char; continue; }
+    if (char === '[' && (depth > 0 || /^\s*$/.test(flowBody.slice(start, offset)))) { depth++; continue; }
+    if (char === ']' && depth > 0) { depth--; continue; }
+    if (char === ',' && depth === 0) { out.push(flowBody.slice(start, offset)); start = offset + 1; }
   }
   out.push(flowBody.slice(start));
   return out;
@@ -77,7 +79,7 @@ function parseScalar(raw: string): Scalar {
   if (scalarText.length >= QUOTED_SCALAR_MIN_LENGTH && scalarText.startsWith("'") && scalarText.endsWith("'")) return scalarText.slice(1, -1).replace(/''/g, "'");
   if (scalarText === 'true') return true;
   if (scalarText === 'false') return false;
-  if (/^-?\d+$/.test(scalarText)) return Number(scalarText);
+  if (/^-?\d+$/.test(scalarText) && String(Number(scalarText)) === scalarText) return Number(scalarText);
   return scalarText;
 }
 
@@ -233,7 +235,7 @@ export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedVa
 function emitScalar(value: unknown, flow: boolean = false): string {
   if (Array.isArray(value)) return `[${value.map((member: unknown) => emitScalar(member, true)).join(', ')}]`;
   if (typeof value === 'string') {
-    if (value === '' || /[:#"\n\r]|^\s|\s$/.test(value) || (flow && /,|[\s[]'/.test(value)) || /^['[|>]/.test(value) ||
+    if (value === '' || /[:#"\n\r]|^\s|\s$/.test(value) || (flow && /[,[\]]|\s'/.test(value)) || /^['[|>]/.test(value) ||
         value === 'true' || value === 'false' || /^-?\d+$/.test(value)) {
       return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"`;
     }

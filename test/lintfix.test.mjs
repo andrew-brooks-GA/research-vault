@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { mkdtempSync, cpSync, writeFileSync, readFileSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT, tmpVault, put, vaultSnapshot } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, testEnv, vaultSnapshot } from './helpers.mjs';
+import { spawnSync } from 'node:child_process';
 import { fixVault } from '../bin/lib/lintrules.ts';
 import { run } from '../bin/commands/lint.ts';
 import { takeWriterLock } from '../bin/lib/writer-lock.ts';
@@ -100,6 +101,79 @@ test('lint --fix preserves the parsed values in a mixed verifications list', asy
     'x',
   ]);
 });
+
+function extraField(t, value) {
+  const vault = tmpVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const id = put(vault, 'source', '2026-01-01-extra', { source_type: 'article', source_url: 'https://example.org/extra' });
+  const path = join(vault, 'sources', `${id}.md`);
+  const text = '\uFEFF' + readFileSync(path, 'utf8').replace(/^title:/m, `extra: ${value}\ntitle:`);
+  writeFileSync(path, text);
+  return { vault, path, text };
+}
+
+for (const [label, value, expected] of [
+  ['a nested list', '[[a, b], c]', [['a', 'b'], 'c']],
+  ['a 20-digit number', '12345678901234567890', '12345678901234567890'],
+  ['leading zeroes', '007', '007'],
+  ['minus zero', '-0', '-0'],
+  ['a quote inside a word', "it's plain # discard this comment", "it's plain"],
+]) {
+  test(`lint --fix preserves ${label}`, async t => {
+    const { vault, path } = extraField(t, value);
+    await run({ _: ['lint'], vault, fix: true });
+    assert.deepEqual(parseFrontmatter(readFileSync(path, 'utf8')).data.extra, expected);
+  });
+}
+
+test('lint --fix quotes a closing bracket within a flow member', async t => {
+  const { vault, path } = extraField(t, '["a]", b]');
+  await run({ _: ['lint'], vault, fix: true });
+  const fixed = readFileSync(path, 'utf8');
+  assert.match(fixed, /^extra: \["a\]", b\]$/m);
+  assert.deepEqual(parseFrontmatter(fixed).data.extra, ['a]', 'b']);
+});
+
+// Substitute a faulty serializer only for the deliberate reserialization by lint --fix.
+function faultySerializer() {
+  const frontmatter = new URL('../bin/lib/frontmatter.ts', import.meta.url).href;
+  const substitute = 'data:text/javascript,' + encodeURIComponent(`
+    import { serializeFrontmatter as serialize } from ${JSON.stringify(frontmatter)};
+    export * from ${JSON.stringify(frontmatter)};
+    export function serializeFrontmatter(data, body, order, options) {
+      const text = serialize(data, body, order, options);
+      return options?.preserve === false ? text.replace(/^extra: keep$/m, 'extra: changed') : text;
+    }
+  `);
+  return '--import=data:text/javascript,' + encodeURIComponent(`
+    import { registerHooks } from 'node:module';
+    registerHooks({ resolve(specifier, context, next) {
+      return specifier === './frontmatter.ts' && context.parentURL?.endsWith('/lintrules.ts')
+        ? { url: ${JSON.stringify(substitute)}, shortCircuit: true } : next(specifier, context);
+    } });
+  `);
+}
+
+for (const [label, launcher, prefix] of [
+  ['lint --fix stderr', 'bin/research-vault.mjs', ''],
+  ['post-edit context', 'hooks/post-tool-use.mjs', 'research-vault: '],
+]) {
+  test(`${label} reports an entry left byte-identical after a failed round-trip`, t => {
+    const { vault, path, text } = extraField(t, 'keep');
+    const hook = prefix !== '';
+    const result = spawnSync(process.execPath, [
+      faultySerializer(), join(REPO_ROOT, launcher), ...(hook ? [] : ['lint', '--fix', '--json', '--vault', vault]),
+    ], {
+      cwd: vault, env: testEnv(hook ? { RESEARCH_VAULT_PATH: vault } : {}), encoding: 'utf8', timeout: 20000,
+      input: hook ? JSON.stringify({ cwd: vault, tool_input: { file_path: path } }) : undefined,
+    });
+    assert.deepEqual(readFileSync(path), Buffer.from(text));
+    assert.equal(result.status, hook ? 0 : 1, result.stderr);
+    const message = hook ? JSON.parse(result.stdout).hookSpecificOutput.additionalContext : result.stderr;
+    assert.ok(message.split('\n').some(line =>
+      line === `${prefix}lint --fix left an entry as it is: frontmatter write refused for ${JSON.stringify(path)} at "extra": value does not round-trip`), message);
+  });
+}
 
 // A vault under a directory holding a .research-vault.json with the k8s pair, and one entry carrying an alias.
 function aliasVault() {
