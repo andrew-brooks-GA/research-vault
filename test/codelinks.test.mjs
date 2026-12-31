@@ -61,6 +61,18 @@ test('extractCodeLinks treats a comment with an unmatched text group as empty', 
   ]);
 });
 
+test('comment text uses the first defined group even when it is empty', () => {
+  const lang = { comment: /^%()(.*)$/, decl: /^def (\w+)/ };
+  assert.deepEqual(extractCodeLinks(`% per ${ID}\ndef item():\n`, lang), []);
+});
+
+test('declaration names use the first non-empty group', () => {
+  const lang = { comment: /^#(.*)$/, decl: /^def ()(\w+)\((.*)\):$/ };
+  assert.deepEqual(extractCodeLinks(`# per ${ID}\ndef item(arg):\n`, lang), [
+    { line: 1, id: ID, key: null, version: null, symbol: 'item', declLine: 2 },
+  ]);
+});
+
 const LINKED_JS = `// per ${ID}@dep=1.2.3\nfunction first() {\n  return 1;\n}\n`;
 // Computed by running codeUnitHashes at de3eadc on LINKED_JS, with and without pin punctuation.
 const FIRST_UNIT_HASH = 'fb7ee73ffc9647f451ac3da127122f2f1401d061370396a1bd9d0f8f70c76316';
@@ -159,6 +171,12 @@ test('a pin value that is not version-shaped on a comment line is inside the uni
 test('unitText keeps a pin pattern on a code line as written', () => {
   const text = `// per ${ID}@dep=1.2.3.,;:)\nfunction handler() {\n  return "${ID}@dep=1";\n}\n`;
   assert.equal(unitText(text, LANGS['.js'], 2), `// per ${ID}@dep\nfunction handler() {\n  return "${ID}@dep=1";\n}`);
+});
+
+test('unitText strips pin versions from the matched comment alternative', () => {
+  const lang = { comment: /^#(.*)$|^%(.*)$/, decl: /^def (\w+)/ };
+  const text = `% per ${ID}@dep=1.2.3\ndef item():\n  return 1\n`;
+  assert.equal(unitText(text, lang, 2), `% per ${ID}@dep\ndef item():\n  return 1`);
 });
 
 const BODY_PIN = `${ID2}@dep=1.2.3`;

@@ -184,6 +184,8 @@ export function findWorkingCodeFile(
 }
 
 const isComment = (lang: CodeLanguage, line: string): boolean => lang.comment.test(line);
+const firstCommentGroup = <Group>(groups: readonly (Group | undefined)[] | null | undefined): Group | undefined =>
+  groups?.slice(1).find(group => group !== undefined);
 const isBlank = (line: string): boolean => line.trim() === '';
 const symbolOf = (lang: CodeLanguage, line: string): string | null => lang.decl.exec(line)?.slice(1).find(Boolean) ?? null;
 const linesOf = (text: string): string[] => text.split(/\r?\n/);
@@ -194,7 +196,7 @@ export function extractCodeLinks(text: string, lang: CodeLanguage): ExtractedCod
   const lines = linesOf(text);
   const out: ExtractedCodeLink[] = [];
   lines.forEach((line: string, commentIndex: number) => {
-    const links = readCommentLinks(lang.comment.exec(line)?.[1]);
+    const links = readCommentLinks(firstCommentGroup(lang.comment.exec(line)));
     if (!links.length) return;
     let nextIndex = commentIndex + 1;
     let next = lines[nextIndex];
@@ -264,9 +266,9 @@ export function unitText(text: string, lang: CodeLanguage, declLine: number): st
   const bareKeys: string[] = [];
   const hashed = linesOf(text).slice(start - 1, end).map((line, lineIndex) => {
     const comment = commentPattern.exec(line);
-    const span = comment?.indices?.[1];
+    const span = firstCommentGroup(comment?.indices);
     if (!span) return line;
-    const links = readCommentLinks(comment?.[1]);
+    const links = readCommentLinks(firstCommentGroup(comment));
     for (const [linkIndex, { bareKey }] of links.entries()) {
       if (bareKey) bareKeys.push(`${lineIndex}:${linkIndex}`);
     }

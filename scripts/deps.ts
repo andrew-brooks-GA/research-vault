@@ -1190,6 +1190,7 @@ export const COUPLINGS: Coupling[] = [
   ['skills/research-teach/LEARNER-INTERVIEW.md', 'bin/commands/teach.ts', 'the interview can select candidates for a topic when the binding lacks one', 'teach path candidates'],
   ['bin/command-registry.ts', 'docs/CODEX.md', 'the starter binding example seeds reference globs and topics', /globs.*topics|--topics .* --globs/],
   ['bin/commands/check.ts', 'docs/REFERENCE.md', 'check names the missing globs before usage in a bound project', 'check: the binding has no references.globs or code.globs; name a file'],
+  ['bin/lib/codelinks.ts', 'docs/REFERENCE.md', 'comments use a defined capture group and declaration names use a non-empty one'],
   ['bin/lib/capture-operation.ts', 'bin/commands/capture.ts', 'opt-in key syntax and structured validation error protocol', 'INPUT_INVALID'],
   ['bin/lib/capture-operation.ts', 'docs/RELIABILITY.md', 'receipt v1, replay and lock recovery protocol', 'historical'],
   ['bin/commands/capture.ts', 'docs/REFERENCE.md', 'opt-in operation-id and receipt output contract', 'operation-id'],

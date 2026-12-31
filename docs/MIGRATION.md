@@ -28,6 +28,8 @@ For every upgrade, run `node <plugin>/bin/research-vault.mjs init --refresh-docs
 
 Note: `capture` supports all six types (source/note/synthesis/snippet/experiment/question) with their type-specific flags; you can also author entries by hand per the schema, and `lint` enforces required fields either way.
 
+A project whose code comment pattern has several capture groups can get files to review that the gate previously omitted.
+
 ## Adding Codex to an existing project
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 

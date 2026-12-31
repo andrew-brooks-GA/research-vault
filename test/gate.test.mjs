@@ -538,6 +538,30 @@ test('CLI gate staged lists staged gated files and --check exits 1 until each ha
   assert.equal(gateCli(root, vault, 'staged', '--check').out, 'staged gated files: none\n');
 });
 
+test('gate staged checks a link in the second comment alternative', t => {
+  const { root, vault, cfg } = codeRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  cfg.code.languages['.lua'] = { comment: '^#(.*)$|^%(.*)$', decl: '^function (\\w+)' };
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify(cfg) + '\n');
+  const path = 'src/alternate.lua';
+  const text = '% per 2026-01-01-fx-doc\nfunction item()\n  return 1\nend\n';
+  writeFileSync(join(root, path), text);
+  for (const args of [['init', '-q'], ['add', '--', path]]) {
+    const git = spawnSync('git', args, { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 5000 });
+    assert.equal(git.status, 0, git.error ?? git.stderr);
+  }
+  const ledger = join(root, LEDGER_FILENAME);
+  const index = join(root, '.git', 'index');
+  const staged = readFileSync(index);
+  assert.equal(existsSync(ledger), false);
+  const result = gateCli(root, undefined, 'staged', '--check', '--vault', vault);
+  assert.equal(existsSync(ledger), false);
+  assert.deepEqual(readFileSync(index), staged);
+  assert.equal(readFileSync(join(root, path), 'utf8'), text);
+  assert.equal(result.code, 1, result.err);
+  assert.equal(result.out, 'src/alternate.lua: none\n');
+});
+
 test('gate staged refuses a code binding whose vault resolves outside the repository', { timeout: 60_000 }, (t) => {
   const { root, outside } = gateBoundary(t);
   const linkedVault = join(root, 'linked-vault');
