@@ -270,12 +270,42 @@ test('review refuses stale extra evidence', t => {
   assertNoReviewOutput(options);
 });
 
-test('review detects a new vault entry before handling an unusable answer', t => {
+test('review names changed listed evidence alongside an added other entry', t => {
   const options = setup(t);
   assert.throws(() => runCodexReview(teachGate, options, { spawn: () => {
+    writeFileSync(join(options.vault, 'experiments', '2026-01-01-fx-experiment.md'), 'Changed evidence.');
     put(options.vault, 'note', '2026-11-13-contradiction', { sources: [], confidence: 'high' }, 'Not so.');
     return response('No verdict');
-  } }), { message: 'evidence changed during review; result not recorded' });
+  } }), { message: 'evidence changed during review; result not recorded: listed evidence 2026-01-01-fx-experiment (changed), other entry 2026-11-13-contradiction (added)' });
+  assertNoReviewOutput(options);
+});
+
+test('review names a removed image', t => {
+  const options = setup(t);
+  const draft = join(options.root, 'lessons', '0001-image.html');
+  const image = join(options.root, 'assets', 'shot.svg');
+  mkdirSync(join(options.root, 'lessons'));
+  mkdirSync(join(options.root, 'assets'));
+  writeFileSync(draft, '<section data-block="mission"><img src="../assets/shot.svg"></section>');
+  writeFileSync(image, '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  assert.throws(() => runCodexReview(teachGate, { ...options, draft }, { spawn: (_command, args) => {
+    assert.equal(args[args.indexOf('--image') + 1], image);
+    rmSync(image);
+    return response('No verdict');
+  } }), { message: `evidence changed during review; result not recorded: image ${image} (removed)` });
+  assertNoReviewOutput(options);
+});
+
+test('review limits names and advises retrying when only other entries changed', t => {
+  const options = setup(t);
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => {
+    for (const name of ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta']) {
+      put(options.vault, 'note', `2026-11-13-${name}`, { sources: [], confidence: 'high' });
+    }
+    return response('No verdict');
+  } }), { message: 'evidence changed during review; result not recorded: other entry 2026-11-13-alpha (added), other entry 2026-11-13-beta (added), ' +
+    'other entry 2026-11-13-delta (added), other entry 2026-11-13-epsilon (added), other entry 2026-11-13-eta (added) and 2 more\n' +
+    'Review again when no other session writes to the vault.' });
   assertNoReviewOutput(options);
 });
 

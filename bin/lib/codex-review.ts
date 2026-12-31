@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { lstatSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { PACKAGE_ROOT, shellQuote } from './host-install.ts';
 import { codexInstructions } from './codex-policy.ts';
@@ -25,6 +25,7 @@ import { MS_PER_MINUTE } from './time.ts';
 import { JSON_INDENT, MIB } from './units.ts';
 
 const MAX_BUFFER_MIB = 16;
+const MAX_REPORTED_CHANGES = 5;
 const REVIEW_TIMEOUT_DEFAULT_MINUTES = 3;
 const REVIEW_TIMEOUT_DEFAULT_MS = REVIEW_TIMEOUT_DEFAULT_MINUTES * MS_PER_MINUTE;
 export const REVIEW_TIMEOUT_MAX_MINUTES = 120;
@@ -129,6 +130,37 @@ export function reviewRequest(gate: Gate, { draft, role = 'claims-reviewer', vau
   return { file, role, model, effort, draftHash: hash(bytes), policyHash: hash(policy), prompt, images, dependencies, units, vaultPath, ...(round && { round }) };
 }
 
+function checkReviewDependencies({ round, vaultPath, images, dependencies }: ReviewRequest): void {
+  if (!round) return;
+  const imagePaths = new Set(images);
+  const currentPaths = new Set([...walkEntries(vaultPath), ...imagePaths]);
+  const changes: string[] = [];
+  let total = 0;
+  let onlyOtherEntries = true;
+  for (const path of [...new Set([...Object.keys(dependencies), ...currentPaths])].sort()) {
+    const before = dependencies[path];
+    let after: string | undefined;
+    if (currentPaths.has(path)) {
+      try { after = hash(readFileSync(path)); }
+      catch (error) { if (errorCode(error) !== 'ENOENT') throw error; }
+    }
+    if (before === after) continue;
+    const image = imagePaths.has(path);
+    const id = image ? path : basename(path, '.md');
+    const kind = image ? 'image' : round.reply.evidence.has(id) ? 'listed evidence' : 'other entry';
+    if (kind !== 'other entry') onlyOtherEntries = false;
+    total++;
+    if (changes.length < MAX_REPORTED_CHANGES) {
+      const change = before === undefined ? 'added' : after === undefined ? 'removed' : 'changed';
+      changes.push(`${kind} ${screenName(id)} (${change})`);
+    }
+  }
+  if (!total) return;
+  const more = total > changes.length ? ` and ${total - changes.length} more` : '';
+  const advice = onlyOtherEntries ? '\nReview again when no other session writes to the vault.' : '';
+  throw new Error(`evidence changed during review; result not recorded: ${changes.join(', ')}${more}${advice}`);
+}
+
 function claimsOutcome(reply: ValidatedReply) {
   if (reply.outside.length || reply.units.some(unit => unit.state === 'failing')) return 'failing';
   return reply.units.some(unit => unit.state === 'unanswered') ? 'incomplete' : 'clean';
@@ -174,9 +206,7 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
     if (events.some((reviewEvent: Record<string, unknown>) => reviewEvent.type === 'turn.failed' || reviewEvent.type === 'error')) throw new Error('Codex review returned an error');
     if (!events.some((reviewEvent: Record<string, unknown>) => reviewEvent.type === 'turn.completed')) throw new Error('Codex review did not complete');
     if (hash(readFileSync(request.file)) !== request.draftHash) throw new Error('draft changed during review; result not recorded');
-    const currentPaths = request.role === 'claims-reviewer' ? [...new Set([...walkEntries(request.vaultPath), ...request.images])].sort() : [];
-    const currentDeps = Object.fromEntries(currentPaths.map((dependencyPath: string): [string, string] => [dependencyPath, hash(readFileSync(dependencyPath))]));
-    if (JSON.stringify(currentDeps) !== JSON.stringify(request.dependencies)) throw new Error('evidence changed during review; result not recorded');
+    checkReviewDependencies(request);
     const response = events.flatMap(({ type, item }: Record<string, unknown>) =>
       type === 'item.completed' && isRecord(item) && item.type === 'agent_message' ? [item] : []).at(-1)?.text ?? '';
     if (typeof response !== 'string') throw new Error('Codex review returned an error');

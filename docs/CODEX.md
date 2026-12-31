@@ -62,6 +62,8 @@ On exit 0 or 1, the command writes the JSON report to `--out`, prints the review
 - **1** for `FAIL-as-sent` or `INCOMPLETE` from the claims reviewer or `REVISE` from the lesson reader.
 - **2** for a review refusal, review failure or flag error. A thrown review error prints an `error:` line on stderr. See [Commands](REFERENCE.md#commands) for flag diagnostics. Ignore any file at `--out` after exit 2.
 
+A claims review is lost when an entry of the vault or a listed image changes before it ends, since the reviewer may search every entry. The error names what changed: `listed evidence`, `image` or `other entry`. If only other entries changed, review again when no other session writes to the vault.
+
 For evidence not cited in the draft, add `--extra <comma-separated-entry-ids>`. The claims path checks citations and constructs the changed-unit evidence list. It refuses stale/superseded or uncovered extra evidence. The reader can review a lesson or workspace README without a vault. Choose a new `--out` path in an existing folder. For claims reviews, the path with `.unusable.txt` appended must also be new.
 
 The default configured model is `gpt-6.1-sol` with `high` effort; use `--model` and `--effort` explicitly to choose another available configuration. The install-time options set the generated native agent definitions and generated review commands. Direct review-time options set the fresh CLI process; a manually entered review command without those options uses the CLI defaults. A process error is an error, not a fallback to another model or an author-written verdict.
