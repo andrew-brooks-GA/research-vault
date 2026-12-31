@@ -23,7 +23,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 
 type Schema = Parameters<typeof loadProjectConfig>[1]['schema'];
 type Config = NonNullable<ReturnType<typeof loadProjectConfig>>['config'];
-type IsGatedDraft = (root: string, file: string, config: Config) => boolean;
+type GatedDraftRule = (root: string, config: Config) => (file: string) => boolean;
 type NamedFiles = NonNullable<GateCut['evidenceFiles']>;
 
 function readText(file: string): Buffer {
@@ -60,7 +60,7 @@ export function isMarkdownDraft(page: string): boolean {
   return ['.md', '.markdown'].includes(extname(page).toLowerCase());
 }
 
-export function readEvidenceFiles(text: string, page: string, vaultPath: string | undefined, schema: Schema, isGatedDraft: IsGatedDraft): NamedFiles | undefined {
+export function readEvidenceFiles(text: string, page: string, vaultPath: string | undefined, schema: Schema, gatedDraftRule: GatedDraftRule): NamedFiles | undefined {
   const declarations = evidenceFileDeclarations(text);
   if (!declarations.length) return undefined;
   const files: EvidenceFile[] = [];
@@ -70,7 +70,15 @@ export function readEvidenceFiles(text: string, page: string, vaultPath: string 
     return { files, problems: ['evidence-file: only a Markdown draft of a bound repository, outside the vault, can name a repository file'] };
   }
   const root = dirname(binding.path);
-  const isDraft: DraftRule = (folder, candidate) => isGatedDraft(folder, candidate, binding.config);
+  const rules = new Map<string, ReturnType<GatedDraftRule>>();
+  const isDraft: DraftRule = (folder, candidate) => {
+    let rule = rules.get(folder);
+    if (!rule) {
+      rule = gatedDraftRule(folder, binding.config);
+      rules.set(folder, rule);
+    }
+    return rule(candidate);
+  };
   for (const declaration of declarations) {
     if ('invalid' in declaration) {
       problems.push(`evidence-file: ${screenName(declaration.invalid)}: write <!-- evidence-file: source|snippet|experiment <path> --> on a line of its own`);

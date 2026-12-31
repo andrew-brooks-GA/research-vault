@@ -8,6 +8,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { run } from '../bin/commands/gate.ts';
 import { runCodexReview } from '../bin/lib/codex-review.ts';
+import { createGate } from '../bin/lib/gate.ts';
+import { markdownProvider } from '../bin/lib/gate-markdown.ts';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { planRound, prepareRound, roundAttempts } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -90,6 +92,23 @@ for (const [change, update] of [
     assert.deepEqual(vaultSnapshot(fixture.parent), before);
   });
 }
+
+test('reading two repository evidence files finds workspaces once for the draft', t => {
+  const text = draftText(evidenceLine + '<!-- evidence-file: snippet other.md -->\n');
+  const { root, draft, vault } = setup(t, text);
+  writeFileSync(join(root, 'other.md'), 'Other facts.\n');
+  const find = t.mock.fn(() => []);
+  const gate = createGate({
+    providers: [markdownProvider],
+    acceptsLegacyWholePass: () => false,
+    logFolder: () => null,
+    files: { workspace: { find, globs: [] } },
+    dependencies: { pageDeps: () => [], referencedImages: () => [], referencedScripts: () => [] },
+  });
+  const { evidenceFiles } = gate.draftCut(text, draft, null, vault);
+  assert.deepEqual(evidenceFiles.files.map(file => file.path), ['facts.md', 'other.md']);
+  assert.deepEqual(find.mock.calls.map(call => call.arguments), [[root, vault]]);
+});
 
 test('status explains an ended PASS after the repository file changes', async t => {
   const fixture = setup(t);

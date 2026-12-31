@@ -54,7 +54,7 @@ export function createGate(setup: GateSetup) {
     const cut = cutDraft(setup.providers, { text, page, language });
     if (!page || language) return cut;
     const named = readEvidenceFiles(text, page, vaultPath, loadSchema(PLUGIN_ROOT),
-      (root, file, config) => gatedDraftRule(root, vaultPath ?? page, config)(file));
+      (root, config) => gatedDraftRule(root, vaultPath ?? page, config));
     return named ? withEvidenceFiles(cut, text, named) : cut;
   }
 

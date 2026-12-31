@@ -44,7 +44,7 @@ function fixture(t) {
   writeFileSync(join(outside, 'facts.md'), 'Outside facts.');
   const read = (text, page = draft) => {
     writeFileSync(page, text);
-    return () => readEvidenceFiles(text, page, vault, schema, (repo, file, config) => gatedDraftRule(repo, vault, config)(file));
+    return () => readEvidenceFiles(text, page, vault, schema, (repo, config) => gatedDraftRule(repo, vault, config));
   };
   return { folder, root, vault, draft, outside, put, read };
 }
