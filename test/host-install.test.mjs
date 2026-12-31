@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { REPO_ROOT, captureCommandOutput, fixtureVault, parseArgs, testEnv } from './helpers.mjs';
 import { run as runGate } from '../bin/commands/gate.ts';
 import { runCodexReview } from '../bin/lib/codex-review.ts';
+import { readEntry } from '../bin/lib/fsutil.ts';
 import { manageCodex, installationFiles, shellQuote } from '../bin/lib/host-install.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { context } from '../scripts/deps.ts';
@@ -49,6 +50,57 @@ function installedSkill(t, name, file = 'SKILL.md', options) {
   const skill = readFileSync(join(root, `.agents/skills/${name}/${file}`), 'utf8');
   return { skill, cli: `node '${launcher.replaceAll("'", "'\\''")}'`, root };
 }
+
+// Guard the actor in check-writing recipes in the Claude sources and generated Codex copies.
+test('source scan: check-writing recipes name their agent in source and generated skills', t => {
+  const { files } = installationFiles(project(t));
+  const skills = ['verify', 'authoring', 'capture', 'librarian', 'claims-gate']
+    .map(name => `skills/research-${name}/SKILL.md`);
+  skills.push('skills/research-teach/LEARNER-INTERVIEW.md');
+  const source = name => readFileSync(join(REPO_ROOT, name), 'utf8');
+  const generated = name => files.get(`.agents/${name}`).toString();
+  const checkRecipe = /\bverify --id .*--method\b|\bcapture --fill .*--ack-data-egress\b/;
+  const recipes = body => [...body.matchAll(/`([^`\n]+)`/g)].map(match => match[1]).filter(command => checkRecipe.test(command));
+  for (const name of skills) {
+    for (const [body, actor] of [[source(name), 'claude'], [generated(name), 'codex']]) {
+      const commands = recipes(body);
+      assert.ok(commands.length, name);
+      for (const command of commands) assert.match(command, new RegExp(`--by-id ${actor}\\b`), name);
+    }
+  }
+  assert.match(source(CLAIMS_SKILL), /Packets, code and pages use whole replies\./);
+  const rule = /Leave out `--by-id` only when a person made the check\./;
+  assert.match(source('skills/research-verify/SKILL.md'), rule);
+  assert.match(generated('skills/research-verify/SKILL.md'), rule);
+  for (const file of ['verify-entry.md', 'probe-tool.md']) {
+    const body = source(`vault-template/meta/prompt-templates/${file}`);
+    assert.match(body, /--by-id <agent>/, file);
+    assert.match(body, rule, file);
+  }
+  const workflow = 'skills/research-orchestrate/workflow';
+  for (const body of [source(workflow), generated(workflow)]) {
+    assert.match(body, /capture --fill <sourceId> --ack-data-egress --by-id research-orchestrate --json/);
+  }
+});
+
+test('a generated verification recipe records Codex as the agent', t => {
+  const { skill, cli, root } = installedSkill(t, 'research-verify');
+  const vault = join(root, 'research');
+  mkdirSync(vault);
+  fixtureVault(vault);
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"research"}\n');
+  const recipe = skill.match(/`(verify --id <id> --method refetched-source --result confirmed[^`\n]*)`/)?.[1];
+  assert.ok(recipe);
+  const id = '2026-01-01-fx-doc';
+  const result = spawnSync(`${cli} ${recipe.replace('<id>', id)}`, {
+    cwd: root, env: testEnv(), shell: '/bin/sh', encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL',
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { data } = readEntry(join(vault, 'sources', `${id}.md`));
+  const { by_type: type, by_id: actor } = data.verifications.at(-1);
+  assert.deepEqual({ type, actor }, { type: 'agent', actor: 'codex' });
+});
 
 const ctx = context();
 

@@ -116,6 +116,7 @@ function generatedSkill(text: string, project: string, launcher: string, model: 
   const root = join(project, PAYLOAD);
   // The generated skills and command aliases both live three folders below the project root.
   text = text.replace(/\]\(\.\.\/(?:\.\.\/)?SECURITY\.md(?=[#)])/g, `](../../../${PAYLOAD}/SECURITY.md`);
+  text = text.replace(/--by-id claude\b/g, '--by-id codex');
   // The launcher is already absolute, so drop the Claude-only resolution sentence.
   text = text.replace(/(^- CLI: `[^`\n]+`\.) Use the full CLI path[^.\n]*\.(?= |$)/gm, '$1');
   // Resolve quoted paths before replacing prose references. Shell metacharacters in

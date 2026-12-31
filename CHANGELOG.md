@@ -47,6 +47,7 @@ Use one version of the plugin for everything that reads or writes a ledger: Clau
 - A new excerpt takes the newest check of each method and result from its source, not all of them. Before, an excerpt of a source with many checks could be larger than its passages.
 - A `capture --fill` that ends in an HTTP error after a redirect names the host and path it reached, so a page that moved can be found.
 - The Stop hook of a Codex installation prints a `gate next` command that runs as it is, with the installed launcher and the full path of the draft.
+- The recipes in the skills and templates pass `--by-id`, so a check or a fill that an agent makes is recorded as an agent's. Before, many were recorded as made by a person. `init --refresh-docs` does not update templates: copy `verify-entry.md` and `probe-tool.md` from the plugin's `vault-template/` to `meta/prompt-templates/` of your vault.
 
 **Upgrade note.** `lint`, `advise` and `check` can flag many more sources as unverified, most of them filled with `capture --fill`. On copies of two vaults, 349 sources were flagged instead of 94, and 374 instead of 9. Nothing in the vault changes. To clear a mark, compare the entry with its page and record the check, as the `research-verify` skill describes.
 

@@ -12,7 +12,7 @@ Use at capture time (a claim concerns a tool with a manifest) and at verify time
    - Probe shows something the docs omit → the probe source is the primary citation; optionally file a `question` ("docs lag: <X> undocumented as of <tool> V").
    - Conflict at the same version → the probe wins; the note records the discrepancy.
 5. Reconcile — verify time (entry matched by `series`/topics containing the tool name):
-   - V equals the entry's pinned `subject.version` → normal outcomes: `verify --id <id> --method tool-probe --result confirmed|changed-trivially|outdated ...`.
+   - V equals the entry's pinned `subject.version` → normal outcomes: `verify --id <id> --method tool-probe --result confirmed|changed-trivially|outdated --by-id <agent> ...`. Leave out `--by-id` only when a person made the check.
    - V differs → do NOT mark outdated on that basis: this is version succession (freshness-policy §8) — keep the entry active for its version and capture V as a series sibling.
 6. Offline: probes run locally, so `tool-probe` remains valid offline.
 

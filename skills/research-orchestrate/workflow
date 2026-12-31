@@ -50,7 +50,7 @@ if (!pages.length) { log('no page was returned, so there is nothing to write'); 
 let n = 0
 const numbered = pages.map((p, i) => ({ i, ...p, claims: p.claims.map(c => ({ n: n++, ...c })) }))
 const FILL = args.storeText
-  ? `2. Page text. The user has agreed that this run may store page text. For each source from step 1 run: ${NET}${CLI}capture --fill <sourceId> --ack-data-egress --json${V}   It prints one JSON object; keep its result (filled, kept, refused, version-floating, unreachable, no-text or too-large). Never pass --discard, --replace or --content-file.`
+  ? `2. Page text. The user has agreed that this run may store page text. For each source from step 1 run: ${NET}${CLI}capture --fill <sourceId> --ack-data-egress --by-id research-orchestrate --json${V}   It prints one JSON object; keep its result (filled, kept, refused, version-floating, unreachable, no-text or too-large). Never pass --discard, --replace or --content-file.`
   : `2. Page text. The user has not agreed to store page text: run no capture --fill. The fill result of every source is "not stored".`
 
 phase('Write')
