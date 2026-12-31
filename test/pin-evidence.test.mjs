@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
+import { teachGate } from '../bin/lib/teach-gate.ts';
 import { codeRepo, fixtureVault, put, REPO_ROOT, testEnv, tmpVault } from './helpers.mjs';
 
 const source = {
@@ -129,12 +130,12 @@ function reviewHashLine(result) {
   return line;
 }
 
-function pinnedReply(root, cli, changed = false) {
+function pinnedReply(root, cli, changed = false, answers = {}) {
   const list = cli('gate', 'evidence', PINNED_FILE, '--json', ...(changed ? ['--changed'] : []));
   assert.equal(list.status, 0, `status=${list.status} signal=${list.signal} stderr=${list.stderr}`);
   const evidence = JSON.parse(list.stdout);
   const file = join(root, 'reply.json');
-  writeFileSync(file, gateReplyText(evidence));
+  writeFileSync(file, gateReplyText(evidence, answers));
   return ['--reply', file, '--expect', evidence.reviewHash];
 }
 
@@ -144,6 +145,96 @@ test('gate record accepts the review hash for an unchanged pinned round', (t) =>
   assert.equal(recorded.status, 0, `status=${recorded.status} signal=${recorded.signal} stderr=${recorded.stderr}`);
   const row = JSON.parse(readFileSync(ledger, 'utf8'));
   assert.deepEqual({ file: row.file, verdict: row.verdict }, { file: PINNED_FILE, verdict: 'PASS' });
+});
+
+function versionHistory(t) {
+  const fixture = pinnedRepository(t);
+  const { root, cli } = fixture;
+  const version = value => {
+    writeFileSync(join(root, 'deps.txt'), `dep ${value}\n`);
+    writeFileSync(join(root, PINNED_FILE), [
+      `-- per 2026-01-01-fx-doc@dep=${value}`, 'local function pinned()', '  return 1', 'end', '',
+      '-- per 2026-01-01-fx-doc', 'local function other()', '  return 2', 'end', '',
+    ].join('\n'));
+  };
+  const round = (verdict, failingUnit) => {
+    const answers = failingUnit ? { [failingUnit]: {
+      result: 'reviewed', claims: [{ claim: 'A disputed claim.', verdict: 'unsupported', evidence: [], fix: 'Narrow it.' }],
+    } } : {};
+    const recorded = cli('gate', 'record', PINNED_FILE, ...pinnedReply(root, cli, !failingUnit, answers));
+    assert.equal(recorded.status, 0, recorded.stderr);
+    assert.ok(recorded.stdout.startsWith(`recorded claims ${verdict} for `), recorded.stdout);
+  };
+  return { ...fixture, version, round };
+}
+
+function assertStandingVersion(cli, verdict) {
+  const status = cli('gate', 'status', PINNED_FILE, '--check');
+  assert.equal(status.status, 0, status.stdout + status.stderr);
+  assert.equal(status.stdout.split(' @ ')[0], `${PINNED_FILE}: ${verdict}`);
+  const next = cli('gate', 'next', PINNED_FILE, '--json');
+  assert.equal(next.status, 0, next.stderr);
+  const { action, units } = JSON.parse(next.stdout);
+  assert.equal(action, 'none');
+  assert.deepEqual(units, []);
+}
+
+test('restoring a pinned version with a standing PASS restores its verdict', t => {
+  const { cli, version, round } = versionHistory(t);
+  version('1');
+  round('PASS');
+  version('2');
+  round('PASS');
+  version('1');
+  assertStandingVersion(cli, 'PASS (by unit)');
+});
+
+test('restoring a pinned version that failed calls for verification again', t => {
+  const { cli, version, round, ledger } = versionHistory(t);
+  version('1');
+  round('PASS');
+  round('FAIL-as-sent', 'sym:pinned');
+  version('2');
+  round('PASS');
+  version('1');
+
+  const before = readFileSync(ledger);
+  const status = cli('gate', 'status', PINNED_FILE, '--check');
+  assert.equal(status.status, 1, status.stdout + status.stderr);
+  assert.equal(status.stdout.split(' @ ')[0],
+    `${PINNED_FILE}: none (content PASS (by unit); verification required: 2026-01-01-fx-doc@dep=1 in sym:pinned)`);
+  const next = cli('gate', 'next', PINNED_FILE, '--json');
+  assert.equal(next.status, 1, next.stderr);
+  const { action, units } = JSON.parse(next.stdout);
+  assert.equal(action, 'review');
+  assert.deepEqual(units.map(({ unit, needs }) => [unit, needs]), [['sym:pinned', 'review']]);
+  assert.deepEqual(readFileSync(ledger), before);
+});
+
+test('a failure on another code unit leaves the earlier version record standing', t => {
+  const { cli, version, round } = versionHistory(t);
+  version('1');
+  round('PASS');
+  round('FAIL-as-sent', 'sym:other');
+  version('2');
+  round('PASS');
+  version('1');
+  assertStandingVersion(cli, 'PASS');
+});
+
+test('two standing approvals can each record one of the pins for a code unit', t => {
+  const { root, cli, ledger } = pinnedRepository(t);
+  const path = join(root, PINNED_FILE);
+  writeFileSync(path, '-- per 2026-01-01-fx-experiment@dep=1.2.3\n' + readFileSync(path, 'utf8'));
+  const recorded = cli('gate', 'record', PINNED_FILE, ...pinnedReply(root, cli));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const row = JSON.parse(readFileSync(ledger, 'utf8'));
+  const pins = row.pins['sym:pinned'];
+  assert.deepEqual(pins.map(({ id }) => id), ['2026-01-01-fx-experiment', '2026-01-01-fx-doc']);
+  writeFileSync(ledger, pins.map(pin => JSON.stringify({ ...row, pins: { 'sym:pinned': [pin] } })).join('\n') + '\n');
+  assertStandingVersion(cli, 'PASS');
+  const { reduced } = teachGate.draftDecision(root, path, { vaultPath: join(root, 'research') });
+  assert.equal(reduced.units.get('sym:pinned').needs, 'nothing');
 });
 
 function assertPinRefusal(result) {

@@ -1,6 +1,6 @@
 // Replay approvals, support and findings against a supplied draft and evidence snapshot.
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIM_VERDICTS, FAIL_AS_SENT, FINDING_ID_SOURCE, MERIT, PASS, ROUND_LIMIT, ROW_FORMAT } from './gate-contract.ts';
-import { contentApproval, endedUnits, isPassingRow, legacyGateDecision, passing, pinFreshness, readPinRecords, versionVerification } from './gate-decision.ts';
+import { contentApproval, endedUnits, isPassingRow, passing, pinFreshness, readPinRecords, versionVerification } from './gate-decision.ts';
 import type { pinProblem } from './codelinks.ts';
 import type { GateDecision, GateSnapshot } from './gate-decision.ts';
 import { contentHash } from './gate-format.ts';
@@ -47,7 +47,7 @@ export function findingLine({ id, unit, verdict, claim, fix }: { id: string; uni
 }
 
 type OpenFinding = { finding: Finding; judgment: Judgment | undefined };
-type Approval = { row: Row; order: number };
+type Approval = { row: Row; order: number; unit: string };
 type History = {
   approvals: Map<string, Approval[]>;
   support: Judgment | undefined;
@@ -65,6 +65,7 @@ type UnitState = {
   findings: (Finding & { unchanged: boolean })[];
   failedRounds: number;
   mayDecide: boolean;
+  missingPins: readonly GatePin[];
   unreviewed: boolean;
   needs: 'nothing' | 'controller' | 'decision' | 'review';
 };
@@ -353,12 +354,14 @@ function verdictForUnit(approval: Approval | undefined, legacy: Approval | undef
   return approval?.row;
 }
 
-function pinsRecorded(input: GateStateInput, unit: Pick<GateUnit, 'id' | 'pins'>, row: Row | undefined, charge: ChargeReplay) {
-  if (!unit.pins?.length) return true;
-  const held = isRecord(row?.pins) && Object.hasOwn(row.pins, unit.id) ? row.pins[unit.id] : undefined;
-  charge(1 + (Array.isArray(held) ? held.length : 0));
-  const records = readPinRecords(held);
-  return unit.pins.every(pin => records.some(record => {
+function pinsWithoutRecord(input: GateStateInput, pins: readonly GatePin[], approvals: readonly Approval[], charge: ChargeReplay) {
+  if (!pins.length) return pins;
+  const records = approvals.flatMap(({ row, unit }) => {
+    const held = isRecord(row.pins) && Object.hasOwn(row.pins, unit) ? row.pins[unit] : undefined;
+    charge(1 + (Array.isArray(held) ? held.length : 0));
+    return readPinRecords(held);
+  });
+  return pins.filter(pin => !records.some(record => {
     charge(1);
     return record.id === pin.id && record.key === pin.key && record.version === pin.version &&
       record.evidence === input.pinEvidence.get(pin.id);
@@ -378,7 +381,7 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
   charge(current.length);
   const markdown = input.cut.markdown ? markdownCoverage(input, charge) : undefined;
   const hashes = new Map(current.map(({ id, hash }) => [id, hash]));
-  const legacy = new Map<string, Approval>();
+  const legacy = new Map<string, Approval[]>();
   const legacyRows: { row: Row; order: number; ended: ReadonlyMap<string, string[]> }[] = [];
   let previous = hashes;
   let histories = new Map(current.map(({ id }) => [id, blankHistory()]));
@@ -411,7 +414,11 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
       if (installed) {
         const standing = !markdown && ended.size ? oldCoverage(input, row, ended, current, charge) : covered;
         for (const { id } of standing) {
-          if (!markdown || (!ended.has('all') && !ended.has(id))) legacy.set(id, { row, order });
+          if (markdown && (ended.has('all') || ended.has(id))) continue;
+          const approval = { row, order, unit: id };
+          const approvals = legacy.get(id);
+          if (approvals) approvals.push(approval);
+          else legacy.set(id, [approval]);
         }
       }
       final = false;
@@ -445,8 +452,9 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
         }
         if (installed && !fallen) {
           const standing = history.approvals.get(hash);
-          if (standing) standing.push({ row, order });
-          else history.approvals.set(hash, [{ row, order }]);
+          const approval = { row, order, unit: name };
+          if (standing) standing.push(approval);
+          else history.approvals.set(hash, [approval]);
         }
       }
       continue;
@@ -505,13 +513,14 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
   const snapshot = { ...input, units: current, rows: legacyRows.map(({ row }) => row) };
   const legacyDecision = input.cut.markdown ? undefined : contentApproval(snapshot, legacyRows);
   const legacyPending = new Set(legacyDecision?.pending);
-  const unrecorded = new Set(versionVerification(snapshot, legacyRows, charge).map(pin => pin.unit));
+  const legacyMissing = Map.groupBy(versionVerification(snapshot, legacyRows, charge), pin => pin.unit);
   const present = continueHistory(previous, hashes, histories, charge);
   const units = new Map<string, UnitState>();
   for (const unit of current) {
     const { id, hash } = unit;
     const history = present.get(id) ?? blankHistory();
-    const legacyApproval = legacyPending.has(id) ? undefined : legacy.get(id);
+    const legacyStanding = legacyPending.has(id) ? [] : legacy.get(id) ?? [];
+    const legacyApproval = legacyStanding.at(-1);
     const standing = history.approvals.get(hash) ?? [];
     const approval = verdictForUnit(standing.at(-1), legacyApproval, history);
     const support = continuingSupport(input, id, hash, history.support, charge.repeated);
@@ -525,9 +534,15 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
       unchanged.set(judgment, same);
       return { ...finding, unchanged: same };
     });
-    const legacyRecorded = history.lastFinding < 0 ? !unrecorded.has(id) :
-      legacyApproval !== undefined && legacyApproval.order > history.lastFinding && pinsRecorded(input, unit, legacyApproval.row, charge);
-    const recorded = legacyRecorded || standing.some(({ row }) => pinsRecorded(input, unit, row, charge));
+    const pins = history.lastFinding < 0 ? legacyMissing.get(id) ?? [] : unit.pins ?? [];
+    const pinApprovals = pins.length && history.lastFinding >= 0
+      ? [...standing, ...legacyStanding.filter(({ order }) => {
+        charge(1);
+        return order > history.lastFinding;
+      })]
+      : standing;
+    const missingPins = pinsWithoutRecord(input, pins, pinApprovals, charge);
+    const recorded = !missingPins.length;
     const atLimit = history.failedRounds >= ROUND_LIMIT;
     const mayDecide = atLimit || (final && history.final);
     let fits = false;
@@ -542,7 +557,7 @@ function replayGate(input: GateStateInput, charge: ReplayBudget) {
       }
     }
     const needs = unitNeeds(unit, approval !== undefined && recorded, settled, history, support);
-    units.set(id, { approval, support, findings, failedRounds: history.failedRounds, needs, mayDecide,
+    units.set(id, { approval, support, findings, failedRounds: history.failedRounds, needs, mayDecide, missingPins,
       unreviewed: mayDecide && needs === 'review' && !fits });
   }
 
@@ -590,11 +605,11 @@ export function reduceGate(input: Omit<GateStateInput, 'units'>) {
 
 export function gateDecision(snapshot: GateStateInput, compare: typeof pinProblem, charge: ReplayBudget) {
   const reduced = replayGate(snapshot, charge);
-  const legacy = legacyGateDecision({ ...snapshot, rows: snapshot.rows.filter(row => row.format !== ROW_FORMAT) }, compare, charge);
+  const legacy = contentApproval({ ...snapshot, rows: snapshot.rows.filter(row => row.format !== ROW_FORMAT) });
   const pending = snapshot.units.filter(({ id, shipped }) => !shipped && !reduced.units.get(id)?.approval).map(({ id }) => id);
   const freshness = pinFreshness(snapshot, compare);
-  const verification = versionVerification(snapshot, undefined, charge);
-  const ended = new Set(legacy.approval.ended);
+  const verification = snapshot.units.flatMap(({ id }) => (reduced.units.get(id)?.missingPins ?? []).map(pin => ({ unit: id, ...pin })));
+  const ended = new Set(legacy.ended);
   for (const unit of pending) {
     const ids = reduced.endedApprovals.get(unit);
     if (ids) for (const id of ids) ended.add(id);
@@ -603,8 +618,8 @@ export function gateDecision(snapshot: GateStateInput, compare: typeof pinProble
     verdict: reduced.verdict,
     pending,
     units: pending,
-    ts: [...reduced.units.values()].findLast(unit => unit.approval)?.approval?.ts ?? legacy.approval.ts,
-    ...(!reduced.verdict && (reduced.reviewerChanged || legacy.approval.reviewerChanged) && { reviewerChanged: true }),
+    ts: [...reduced.units.values()].findLast(unit => unit.approval)?.approval?.ts ?? legacy.ts,
+    ...(!reduced.verdict && (reduced.reviewerChanged || legacy.reviewerChanged) && { reviewerChanged: true }),
     ...(!reduced.verdict && ended.size && { ended: [...ended] }),
   };
   const verdict = freshness.length || verification.length ? null : reduced.verdict;
