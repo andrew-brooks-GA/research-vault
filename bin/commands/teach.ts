@@ -10,7 +10,7 @@ import { TYPE_FOLDER, walkEntries } from '../lib/fsutil.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
-import { writeRecord, supersedeRecord, fixRecordFrontmatters, teachIndex, LONG_LESSONS_NOTICE, retiredLessonFolders } from '../lib/teach.ts';
+import { writeRecord, supersedeRecord, fixRecordFrontmatters, teachIndex, LONG_LESSONS_NOTICE, refusedPath, retiredLessonFolders } from '../lib/teach.ts';
 import { ASSET_DIR } from '../lib/serve-file.ts';
 import { exportWorkspace, writeExport } from '../lib/teach-export.ts';
 import { createServer } from '../lib/teach-server.ts';
@@ -326,11 +326,21 @@ const printed = ({ actual, lineEnds }: ReplayRow): string => [indent(actual), ..
 // Preserve the original spacing of an already visible problem.
 const screenProblem = (problem: string) => escapePathControls(problem) === problem ? problem : screenText(problem, WORKSPACE_TEXT_MAX);
 
-// The positional path, else the cwd; either must hold MISSION.md, else null (usage).
-function workspace(pos: string | undefined, checkMission: boolean = false): string | null {
-  const ws = pos ? resolve(pos) : process.cwd();
-  const mission = join(ws, 'MISSION.md');
-  return (!checkMission || isInside(ws, mission)) && existsSync(mission) ? ws : null;
+const workspacePath = (pos: string | undefined): string => pos ? resolve(pos) : process.cwd();
+
+// Check the paths the verb reads before its other checks.
+function workspace(verb: string, pos: string | undefined, reads: readonly string[]): string | null {
+  const ws = workspacePath(pos);
+  const say = (problem: string) => {
+    process.stderr.write(`teach ${verb}: ${problem}\n`);
+    return null;
+  };
+  if (!lstatSync(join(ws, MISSION_FILE), { throwIfNoEntry: false })) return say(`no ${MISSION_FILE} in ${displayPath(ws)}`);
+  for (const name of reads) {
+    const problem = refusedPath(ws, name);
+    if (problem !== null) return say(problem);
+  }
+  return ws;
 }
 
 function readError(error: unknown): string {
@@ -557,20 +567,20 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
 
   const teachSchema = loadTeachSchema(PLUGIN_ROOT);
   if (verb === 'lint' || verb === 'next') {
-    const ws = workspace(sub);
-    if (!ws) return usage();
+    const ws = workspace(verb, sub, verb === 'next' ? [MISSION_FILE, 'PATH.md', SHORT_DIR, 'learning-records'] : []);
+    if (!ws) return EXIT_ERROR;
     return verb === 'lint' ? lint(ws, args, now) : next(ws);
   }
   if (verb === 'path' && (sub === 'candidates' || sub === 'edges')) {
-    const ws = workspace(rest[0]);
-    if (!ws) return usage();
+    const ws = workspace(`path ${sub}`, rest[0], sub === 'edges' ? ['PATH.md'] : [MISSION_FILE, 'PATH.md', SHORT_DIR]);
+    if (!ws) return EXIT_ERROR;
     return sub === 'edges' ? edges(ws) : candidates(ws, args, now);
   }
   if (verb === 'record' && sub === 'add') {
-    const ws = workspace(rest[0]);
     const title = textFlag(args, 'title');
     const kind = textFlag(args, 'kind');
-    if (!ws || !title || !kind) return usage();
+    const ws = workspacePath(rest[0]);
+    if (!existsSync(join(ws, MISSION_FILE)) || !title || !kind) return usage();
     const bodyFile = textFlag(args, 'body-file');
     const body = bodyFile ? readFileSync(resolve(bodyFile), 'utf8') : undefined;
     out(writeRecord(ws, { title, kind, lesson: textFlag(args, 'lesson'), body, now }, teachSchema).id);
@@ -578,9 +588,9 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   }
   if (verb === 'record' && sub === 'supersede') {
     const [id, pos] = rest;
-    const ws = workspace(pos);
     const by = textFlag(args, 'by');
-    if (!ws || !id || !by) return usage();
+    const ws = workspacePath(pos);
+    if (!existsSync(join(ws, MISSION_FILE)) || !id || !by) return usage();
     supersedeRecord(ws, id, by, textFlag(args, 'reason'), teachSchema);
     out(`superseded ${id} by ${by}`);
     return EXIT_OK;
@@ -597,9 +607,10 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     return verb === 'status' ? shortStatus(subject, args, now) : reader(subject, word, args, now);
   }
   if (verb === 'publish') {
-    const ws = sub && workspace(sub, true);
     const [id, extra] = rest;
-    if (!ws || !id || extra !== undefined) return usage();
+    if (!sub || !id || extra !== undefined) return usage();
+    const ws = workspace(verb, sub, [MISSION_FILE]);
+    if (!ws) return EXIT_ERROR;
     try {
       out(publishShort(ws, id, args, now));
       return EXIT_OK;
@@ -609,21 +620,23 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     }
   }
   if (verb === 'learner') {
-    const ws = sub && workspace(sub, true);
-    return ws && rest.length === 0 ? learner(ws, args, now) : usage();
+    if (!sub || rest.length) return usage();
+    const ws = workspace(verb, sub, [MISSION_FILE]);
+    return ws ? learner(ws, args, now) : EXIT_ERROR;
   }
   if (verb === 'course') {
-    const ws = workspace(sub, true);
-    return ws && rest.length === 0 ? course(ws, args) : usage();
+    if (rest.length) return usage();
+    const ws = workspace(verb, sub, [MISSION_FILE]);
+    return ws ? course(ws, args) : EXIT_ERROR;
   }
   if (verb === 'export') {
-    const ws = workspace(sub, true);
-    if (!ws) return usage();
+    const ws = workspace(verb, sub, [MISSION_FILE]);
+    if (!ws) return EXIT_ERROR;
     return exportCopy(ws, args, now);
   }
   if (verb === 'serve') {
-    const ws = workspace(sub, true);
-    if (!ws) return usage();
+    const ws = workspace(verb, sub, [MISSION_FILE]);
+    if (!ws) return EXIT_ERROR;
     let vaultPath: string | undefined;
     try {
       ({ path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }));

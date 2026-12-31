@@ -25,7 +25,6 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const MARKER = 'S-06 outside marker';
 const REFUSAL = 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written\n';
-const TEACH_USAGE = 'usage: research-vault teach record add|supersede ... | course [workspace] | export [workspace] --out <dir> [--skip-ungated] [--include-private] | learner <workspace> [--confirm] | lint [--fix] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-containment-')));
@@ -75,7 +74,11 @@ function fetchPath(port, path, body) {
 }
 
 function teachCli({ root, ws }, verb, ...args) {
-  const result = spawnSync(process.execPath, [BIN, 'teach', verb, ws, ...args], {
+  return teachWords(root, verb, ws, ...args);
+}
+
+function teachWords(root, ...words) {
+  const result = spawnSync(process.execPath, [BIN, 'teach', ...words], {
     cwd: root, env: testEnv(), encoding: 'utf8', timeout: 10000,
   });
   if (result.error) throw result.error;
@@ -311,22 +314,14 @@ test('the workspace index ignores an outside learning-records folder', async (t)
   assert.deepEqual(vaultSnapshot(outside), before);
 });
 
-test('the index ignores and teach export and serve refuse an outside MISSION.md link', async (t) => {
+test('the index ignores an outside MISSION.md link', (t) => {
   const f = fixture(t);
   const mission = join(f.ws, 'MISSION.md');
   const source = join(f.outside, 'MISSION.md');
-  writeFileSync(source, `# Mission\n\n\n## Success looks like\n\n- ${MARKER}\n`);
+  writeFileSync(source, `# Mission\n\n## Success looks like\n\n- ${MARKER}\n`);
   rmSync(mission);
   if (!link(t, source, mission)) return;
-
   assert.deepEqual(teach.teachIndex(f.ws).criteria, []);
-
-  for (const [verb, result] of [['export', exportCli(f)], ['serve', teachCli(f, 'serve', '--vault', f.vault)]]) {
-    assert.equal(result.status, 2, verb);
-    assert.equal(result.stdout, '', verb);
-    assert.equal(result.stderr, TEACH_USAGE, verb);
-  }
-  assert.equal(existsSync(f.out), false);
 });
 
 test('serve refuses decoded paths containing a backslash', async (t) => {
@@ -451,4 +446,181 @@ test('teach next ignores an outside workspace binding on both output streams', (
   assert.ok(!r.stdout.includes(MARKER));
   assert.match(r.stdout, /^fringe: complete\ninner: 1\. First line \| after: floor$/m);
   assert.deepEqual(readFileSync(source), before);
+});
+
+function missionWithGoal(ws) {
+  writeFileSync(join(ws, 'MISSION.md'), '# Mission: A topic\n\n## Success looks like\n\n- Finish the lesson\n');
+}
+
+function linkedInput(t, { ws, outside }, name, kind) {
+  const target = join(outside, 'target');
+  const path = join(ws, name);
+  rmSync(path, { recursive: true, force: true });
+  if (kind === 'folder') {
+    mkdirSync(target);
+    writeFileSync(join(target, '0001-marked.md'), MARKER);
+  } else {
+    const body = name === 'MISSION.md' ? `## New to me\n- ${MARKER}\n`
+      : name === 'PATH.md' ? `1. ${MARKER} | after: floor\n`
+        : `---\ntype: learning-record\nstatus: ${MARKER}\n---\n`;
+    writeFileSync(target, body);
+  }
+  return link(t, target, path, kind === 'folder' ? 'dir' : 'file');
+}
+
+const linkReason = (name, kind) => `${name} is a link to a ${kind} ${kind === 'file' ? 'outside the workspace' : 'in another place'}, which teach does not read; put the ${kind} itself there`;
+const workspaceBytes = (root) => Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true }).map((entry) => {
+  const path = join(entry.parentPath, entry.name);
+  return [path, entry.isSymbolicLink() ? fs.readlinkSync(path) : entry.isDirectory() ? null : readFileSync(path)];
+}));
+
+const pathVerbs = [
+  ['next', 'PATH.md'],
+  ['path candidates', 'short', () => ['--topic', 'testing']],
+  ['path edges', 'PATH.md'],
+  ['serve', 'MISSION.md'],
+  ['export', 'MISSION.md', ({ out }) => ['--out', out]],
+  ['course', 'MISSION.md'],
+  ['learner', 'MISSION.md', () => ['--confirm']],
+  ['publish', 'MISSION.md', () => ['short/0001-marked.html']],
+];
+function runWorkspaceVerb(f, verb, extra = () => []) {
+  return teachWords(f.root, ...verb.split(' '), f.ws, '--vault', f.vault, ...extra(f));
+}
+
+for (const [verb, name, extra] of pathVerbs) {
+  test(`teach ${verb} refuses an outside ${name} link`, (t) => {
+    const f = fixture(t);
+    missionWithGoal(f.ws);
+    const kind = name === 'short' ? 'folder' : 'file';
+    if (!linkedInput(t, f, name, kind)) return;
+    const before = workspaceBytes(f.root);
+    const result = runWorkspaceVerb(f, verb, extra);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, `teach ${verb}: ${linkReason(name, kind)}\n`);
+    assert.equal(result.status, 2);
+    assert.deepEqual(workspaceBytes(f.root), before);
+  });
+}
+
+for (const [verb, , extra] of [...pathVerbs, ['lint']]) {
+  test(`teach ${verb} names a missing mission`, (t) => {
+    const f = fixture(t);
+    rmSync(join(f.ws, 'MISSION.md'));
+    const before = workspaceBytes(f.root);
+    const result = runWorkspaceVerb(f, verb, extra);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, `teach ${verb}: no MISSION.md in ${f.ws}\n`);
+    assert.equal(result.status, 2);
+    assert.deepEqual(workspaceBytes(f.root), before);
+  });
+}
+
+for (const name of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'short', 'learning-records', 'learning-records/0001-marked.md']) {
+  test(`teach lint reports WORKSPACE_LINK for ${name}`, (t) => {
+    const f = fixture(t);
+    const kind = name.endsWith('.md') ? 'file' : 'folder';
+    if (name.includes('/')) mkdirSync(join(f.ws, 'learning-records'));
+    if (!linkedInput(t, f, name, kind)) return;
+    const before = workspaceBytes(f.root);
+    const result = runWorkspaceVerb(f, 'lint');
+    assert.equal(result.stderr, '');
+    assert.ok(result.stdout.includes(`WORKSPACE_LINK  ${name}: ${linkReason(name, kind)}\n`), result.stdout);
+    assert.ok(!result.stdout.includes(MARKER));
+    assert.equal(result.status, 1);
+    assert.deepEqual(workspaceBytes(f.root), before);
+  });
+}
+
+test('teach next identifies a broken PATH.md link', (t) => {
+  const f = fixture(t);
+  missionWithGoal(f.ws);
+  const target = join(f.outside, 'absent');
+  if (!link(t, target, join(f.ws, 'PATH.md'))) return;
+  const before = workspaceBytes(f.root);
+  const result = runWorkspaceVerb(f, 'next');
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'teach next: PATH.md cannot be resolved; put the file itself there\n');
+  assert.equal(result.status, 2);
+  assert.deepEqual(workspaceBytes(f.root), before);
+});
+
+test('teach lint --fix checks a linked record folder before linting', (t) => {
+  const f = fixture(t);
+  if (!link(t, f.outside, join(f.ws, 'learning-records'), 'dir')) return;
+  const before = workspaceBytes(f.root);
+  const result = runWorkspaceVerb(f, 'lint', () => ['--fix']);
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /learning-records.*path is outside its workspace folder or cannot be resolved/);
+  assert.ok(!result.stderr.includes(MARKER));
+  assert.deepEqual(workspaceBytes(f.root), before);
+});
+
+test('teach edges works beside a linked glossary', (t) => {
+  const f = fixture(t);
+  if (!linkedInput(t, f, 'GLOSSARY.md', 'file')) return;
+  writeFileSync(join(f.ws, 'PATH.md'), '1. Introduce nodes | terms: node | after: floor\n2. Use a node | after: floor\n');
+  const before = workspaceBytes(f.root);
+  const result = runWorkspaceVerb(f, 'path edges');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  assert.match(result.stdout, /after: 1 \| title names "node" \| line 1 introduces it/);
+  assert.ok(!result.stdout.includes(MARKER));
+  assert.deepEqual(workspaceBytes(f.root), before);
+});
+
+function linkLocalPath(t, f) {
+  missionWithGoal(f.ws);
+  const local = join(f.ws, 'path-copy.md');
+  writeFileSync(local, '1. First line | after: floor\n');
+  return link(t, local, join(f.ws, 'PATH.md'));
+}
+
+test('teach next reads a PATH.md link within its workspace', (t) => {
+  const f = fixture(t);
+  if (!linkLocalPath(t, f)) return;
+  const result = runWorkspaceVerb(f, 'next');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^fringe: 1\. First line \| after: floor$/m);
+});
+
+test('teach course still refuses a PATH.md link within its workspace', (t) => {
+  const f = fixture(t);
+  if (!linkLocalPath(t, f)) return;
+  rmSync(join(f.ws, 'short', 'index.html'));
+  const before = workspaceBytes(f.root);
+  const result = runWorkspaceVerb(f, 'course');
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'teach course: PATH.md is not a regular file\n');
+  assert.deepEqual(workspaceBytes(f.root), before);
+});
+
+test('teach export refuses an unreadable glossary on an otherwise clean course', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, (t) => {
+  const f = fixture(t);
+  const glossary = join(f.ws, 'GLOSSARY.md');
+  writeFileSync(glossary, MARKER);
+  const before = workspaceBytes(f.root);
+  fs.chmodSync(glossary, 0o000);
+  let result;
+  try { result = exportCli(f); }
+  finally { fs.chmodSync(glossary, 0o600); }
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, 'unservable "GLOSSARY.md"\n');
+  assert.equal(result.stderr, REFUSAL);
+  assert.deepEqual(workspaceBytes(f.root), before);
+});
+
+test('readMissionList ignores an outside mission before reading it', async (t) => {
+  const f = fixture(t);
+  if (!linkedInput(t, f, 'MISSION.md', 'file')) return;
+  const before = workspaceBytes(f.root);
+  const reads = await watchFs(t, ['readFileSync'], () => {
+    assert.equal(store.readMissionList(f.ws, /^## New to me/), null);
+  });
+  assert.deepEqual(reads, []);
+  assert.deepEqual(workspaceBytes(f.root), before);
 });

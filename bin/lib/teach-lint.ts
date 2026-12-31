@@ -12,7 +12,7 @@ import { LESSON_ID_RE, RECORD_ID_RE, readPath, attrNames, attrOf, openingTags, i
 import { ASSET_DIR, imageTarget } from './serve-file.ts';
 import { findSecrets, lineOf, secretSafe } from './secrets.ts';
 import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
-import { listedPages, LONG_LESSONS_NOTICE, readMissionList, retiredLessonFolders, validateEntry } from './teach.ts';
+import { listedPages, LONG_LESSONS_NOTICE, readMissionList, refusedPath, retiredLessonFolders, validateEntry, WORKSPACE_READS } from './teach.ts';
 import { sha256Hex } from './hash.ts';
 import { builtPages, courseFindings, pageNumber } from './short-course.ts';
 import { bodyText } from './stored-body.ts';
@@ -172,18 +172,30 @@ function lintLab(ws: string, lab: LabConfig): Finding[] {
   return findings;
 }
 
+function workspaceLink(ws: string, file: string): Finding | null {
+  const message = refusedPath(ws, file);
+  return message === null ? null : { code: 'WORKSPACE_LINK', file, message, warning: false };
+}
+
 // The vault lint's store codes, over learning-records/.
 export function lintStore(workspaceDir: string, ctx: Pick<LintContext, 'teachSchema'>): Finding[] {
   const ws = workspaceDir;
   const { teachSchema } = ctx;
   const findings: Finding[] = [];
   const folder = 'learning-records';
+  const refusedFolder = workspaceLink(ws, folder);
+  if (refusedFolder) return [refusedFolder];
   // A page moved to parked/ still resolves: the records that name it keep their history.
   const target = { superseded_by: (id: string) => RECORD_ID_RE.test(id) && existsSync(join(ws, folder, `${id}.md`)),
     lesson: (id: string) => LESSON_ID_RE.test(id) && ['parked', SHORT_DIR].some(place => existsSync(join(ws, place, `${id}.html`))) };
   for (const name of listDir(join(ws, folder), '.md')) {
     const file = `${folder}/${name}`;
     const add = (code: string, message: string) => findings.push({ code, file, message, warning: code.startsWith('WARN_') });
+    const refusedRecord = workspaceLink(ws, file);
+    if (refusedRecord) {
+      findings.push(refusedRecord);
+      continue;
+    }
     const raw = readFileSync(join(ws, folder, name), 'utf8');
     if (!/^\uFEFF?---/.test(raw)) {
       add('WARN_RECORD_FRONTMATTER_MISSING', 'no frontmatter; run teach lint --fix');
@@ -536,6 +548,10 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext): Finding[]
       fromIndex = index;
       findings.push({ code: 'LESSON_SECRET', file, message: `line ${line}: ${kind}`, warning: false });
     }
+  }
+  for (const file of WORKSPACE_READS) {
+    const finding = workspaceLink(workspaceDir, file);
+    if (finding) findings.push(finding);
   }
   findings.push(...lintStore(workspaceDir, ctx));
   if (ctx.lab) findings.push(...lintLab(workspaceDir, ctx.lab));

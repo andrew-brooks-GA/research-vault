@@ -92,7 +92,7 @@ test('teach next counts only short pages of a mixed workspace as built', (t) => 
   assert.match(screenCli(ws, ['next']).stdout, /^fringe: complete$/m);
 });
 
-test('teach next does not read a short/ that is a link out of the workspace', (t) => {
+test('teach next refuses a looping short/ link', (t) => {
   const ws = screenWorkspace(t);
   const outside = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-outside-')));
   t.after(() => rmSync(outside, { recursive: true, force: true }));
@@ -101,9 +101,12 @@ test('teach next does not read a short/ that is a link out of the workspace', (t
   symlinkSync('loop', join(outside, 'loop'));
   symlinkSync(join(outside, 'loop'), join(ws, 'short'));
   writeFileSync(join(ws, 'PATH.md'), '1. One\n');
+  const names = readdirSync(ws).sort();
   const result = screenCli(ws, ['next']);
-  assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^fringe: 1\. One$/m);
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'teach next: short cannot be resolved; put the folder itself there\n');
+  assert.deepEqual(readdirSync(ws).sort(), names);
   assert.equal(readFileSync(join(outside, 'target'), 'utf8'), 'kept');
   assert.deepEqual(readdirSync(outside).sort(), ['loop', 'target']);
 });
@@ -462,28 +465,30 @@ test('CLI teach next without a Success section exits 2', () => {
   assert.equal(r.stderr, 'teach next: MISSION.md has no "Success looks like" section\n');
 });
 
-test('CLI teach usage exits 2; cwd without MISSION.md exits 2', () => {
+test('CLI teach usage exits 2 for invalid arguments', (t) => {
   const empty = mkdtempSync(join(tmpdir(), 'rv-teach-empty-'));
-  for (const args of [[], ['bogus'], ['record'], ['record', 'add'], ['next'], ['lint']]) {
+  t.after(() => rmSync(empty, { recursive: true, force: true }));
+  for (const args of [[], ['bogus'], ['record'], ['record', 'add']]) {
     const r = cli(args, empty);
     assert.equal(r.status, 2, args.join(' '));
     assert.equal(r.stderr, USAGE, args.join(' '));
   }
-  // Positive control: the same verb from a cwd holding MISSION.md runs.
-  assert.equal(cli(['lint'], copyFixture()).status, 1);
 });
 
-test('CLI teach lint with a positional path that is missing or lacks MISSION.md exits 2', () => {
-  const empty = mkdtempSync(join(tmpdir(), 'rv-teach-nomission-'));
+test('CLI teach lint names a nonexistent workspace or one without a mission', (t) => {
+  const empty = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-nomission-')));
+  t.after(() => rmSync(empty, { recursive: true, force: true }));
   for (const ws of [join(empty, 'does-not-exist'), empty]) {
     const r = cli(['lint', ws]);
-    console.log(`lint ${ws} -> ${r.status}, stdout ${r.stdout.length} bytes`);
     assert.equal(r.status, 2, ws);
-    assert.equal(r.stderr, USAGE, ws);
+    assert.equal(r.stderr, `teach lint: no MISSION.md in ${ws}\n`);
+    assert.deepEqual(readdirSync(empty), []);
     assert.equal(r.stdout, '', ws);
   }
   // Positive control: the fixture copy, which holds MISSION.md, lints.
-  const ok = cli(['lint', copyFixture()]);
+  const fixture = copyFixture();
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+  const ok = cli(['lint'], fixture);
   assert.equal(ok.status, 1);
   assert.match(ok.stdout, /DANGLING_REF/);
 });

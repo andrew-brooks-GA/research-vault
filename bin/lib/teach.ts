@@ -8,7 +8,7 @@ import { writeEntry } from './fsutil.ts';
 import { loadTeachSchema } from './schema.ts';
 import { isAllowedValue } from './validate.ts';
 import { slugify } from './ids.ts';
-import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder } from './containment.ts';
+import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder, realLocation } from './containment.ts';
 import { RECORD_ID_RE, LESSON_NUMBER_DIGITS, LESSONS_DIR } from './lesson-format.ts';
 import { isoDay } from './time.ts';
 
@@ -29,6 +29,20 @@ type RecordOptions = {
 };
 type PathResult = { path: string };
 type WriteResult = PathResult & { id: string };
+// The workspace paths checked by teach lint outside the record store.
+export const WORKSPACE_READS: readonly string[] = ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'short'];
+
+export function refusedPath(ws: string, name: string): string | null {
+  const path = join(ws, name);
+  if (!lstatSync(path, { throwIfNoEntry: false })) return null;
+  const file = name.endsWith('.md');
+  const kind = file ? 'file' : 'folder';
+  if (realLocation(path) === null) return `${name} cannot be resolved; put the ${kind} itself there`;
+  if (file ? isInside(ws, path) : isInsideWorkspaceFolder(ws, path)) return null;
+  const where = file ? 'outside the workspace' : 'in another place';
+  return `${name} is a link to a ${kind} ${where}, which teach does not read; put the ${kind} itself there`;
+}
+
 const TEACH_SCHEMA = loadTeachSchema(fileURLToPath(new URL('../..', import.meta.url)));
 
 // The controlled fields and their lint codes, as CONTROLLED_FIELDS is for the vault.
@@ -269,7 +283,7 @@ export const KNOWN_TOOLS_HEADING: RegExp = /^#{1,6}\s+known tools\b/i;
 // Read lowercased terms from matching MISSION.md sections. An absent file or heading returns null.
 export function readMissionList(workspaceDir: string, heading: RegExp): Set<string> | null {
   const missionFile = join(workspaceDir, 'MISSION.md');
-  if (!existsSync(missionFile)) return null;
+  if (!isInside(workspaceDir, missionFile) || !existsSync(missionFile)) return null;
   const bulletPattern = /^\s*(?:[-*]|\d+\.)\s+(.+?)\s*$/;
   let found = false;
   let inSection = false;

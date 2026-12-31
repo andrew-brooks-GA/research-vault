@@ -1910,7 +1910,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/command-registry.ts', 'bin/commands/teach.ts', 'the learner flag takes no argument', 'confirm'],
   ['bin/commands/teach.ts', 'bin/lib/short-advice.ts', 'the last learner condition names the recording flag', '--confirm'],
   ['bin/commands/teach.ts', 'skills/research-teach/LEARNER-INTERVIEW.md', 'the interview records a yes with the learner flag', '--confirm'],
-  ...['docs/REFERENCE.md', 'test/teach.test.mjs', 'test/teach-containment.test.mjs'].map<Coupling>((file) =>
+  ...['docs/REFERENCE.md', 'test/teach.test.mjs'].map<Coupling>((file) =>
     ['bin/commands/teach.ts', file, 'the learner usage includes the recording flag', 'learner <workspace> [--confirm]']),
   ...['test/short-advice.test.mjs', 'test/short-checks.test.mjs', 'test/short-course.test.mjs'].map<Coupling>((file) =>
     ['bin/commands/teach.ts', file, 'the fixtures record a confirmed mission', '--confirm']),
@@ -2038,6 +2038,11 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/teach-export.ts', 'docs/REFERENCE.md', 'the omission line for retired paths', /left out (?:<path>|\$\{nameOf\(path\)\}): long lesson format/],
   ['bin/lib/teach-export.ts', 'test/teach-export.test.mjs', 'the omission line for retired paths', ': long lesson format'],
   ['bin/lib/teach-export.ts', 'SECURITY.md', 'the omission line for retired paths', ': long lesson format'],
+  ['bin/lib/teach.ts', 'test/teach-containment.test.mjs', 'the tests check how teach explains relocated and broken workspace links', 'which teach does not read'],
+  ['bin/commands/teach.ts', 'docs/REFERENCE.md', 'the workspace verbs name a missing mission and the paths they refuse before their own checks'],
+  ['bin/commands/teach.ts', 'SECURITY.md', 'serve and export check the mission path before listening or writing'],
+  ['bin/lib/teach-lint.ts', 'docs/REFERENCE.md', 'the lint violation for refused workspace paths', 'WORKSPACE_LINK'],
+  ['bin/lib/teach-lint.ts', 'test/teach-containment.test.mjs', 'the tests check the lint violation for each refused workspace path', 'WORKSPACE_LINK'],
   ['bin/lib/teach.ts', 'test/teach-serve.test.mjs', 'the old-workspace notice verbatim', 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them.'],
   ['bin/lib/teach.ts', 'test/teach-export.test.mjs', 'the old-workspace notice verbatim', 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them.'],
   ['bin/lib/teach.ts', 'test/teach-write-containment.test.mjs', 'the state-file fixtures also show the old-workspace notice', 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them.'],
