@@ -292,6 +292,13 @@ test('check prints the null binding refusal and leaves the directory intact', { 
   assertBindingError(t, 'null', 'error: invalid .research-vault.json: must be a JSON object\n');
 });
 
+for (const [name, marker] of [['a number', 7], ['an empty string', ''], ['a blank string', ' ']]) {
+  test(`check refuses ${name} as gates.ready_marker and leaves the binding intact`, { timeout: 10000 }, (t) => {
+    assertBindingError(t, JSON.stringify({ gates: { ready_marker: marker } }),
+      'error: invalid .research-vault.json: gates.ready_marker must be a non-empty string\n');
+  });
+}
+
 for (const [name, lineEnd] of [
   ['LF', '\n'], ['CRLF', '\r\n'], ['CR', '\r'], ['VT', '\v'], ['FF', '\f'],
   ['U+0085', '\u0085'], ['U+2028', '\u2028'], ['U+2029', '\u2029'],

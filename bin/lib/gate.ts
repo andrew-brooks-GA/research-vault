@@ -209,7 +209,7 @@ export function createGate(setup: GateSetup) {
       }
     },
   });
-  const { codeLang, findWorkspaces, gatedFiles, stagedGates, workingCodeContext } = createGateFiles({
+  const { codeLang, findWorkspaces, gatedFiles, gatedSelections, stagedGates, workingCodeContext } = createGateFiles({
     pluginRoot: PLUGIN_ROOT, files, pageDeps: (text, page) => setup.dependencies.pageDeps(text, page), ledgerKey, gateStatus, missingEvidence,
   });
   function recordContext(repoRoot: string, filePath: string) {
@@ -226,7 +226,7 @@ export function createGate(setup: GateSetup) {
   }
 
   return {
-    changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gateStatus, hasRecordedPass, workingCodeContext,
+    changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gatedSelections, gateStatus, hasRecordedPass, workingCodeContext,
     hasVerdict, ledgerKey, missingEvidence, record, recordContext, recordRunPass, referencedImages, referencedScripts,
     renderChangedUnits, stagedGates, taskFile, unitEvidence, unitHashes,
   };

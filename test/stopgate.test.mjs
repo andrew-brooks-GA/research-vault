@@ -677,6 +677,68 @@ test('Stop does not name a changed file that gates.exclude takes out, and blocks
   assert.deepEqual(reason.split('\n').slice(1).map((line) => line.split(':')[0]).sort(), ['- guide.md', '- learn/code.lua', '- learn/lessons/a.html', '- learn/lessons/b.html']);
 });
 
+const readyMarker = '<!-- draft-state: final -->';
+
+function ignoredDraft(t, { setting = true, marked = false } = {}) {
+  const root = tmpVault('rv-stop-ignored-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = spawnSync('git', ['init', '-q', '--template='], { cwd: root, env: testEnv(), encoding: 'utf8', timeout: 5000 });
+  assert.ifError(git.error);
+  assert.equal(git.status, 0, git.stderr);
+  mkdirSync(join(root, 'research'));
+  mkdirSync(join(root, 'docs'));
+  writeFileSync(join(root, '.gitignore'), 'docs/\n');
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({
+    vault: 'research', gates: { globs: ['docs/*.md'], ...(setting && { ready_marker: readyMarker }) },
+  }));
+  writeFileSync(join(root, 'docs', 'draft.md'), `# Draft\n\nA claim.\n${marked ? `${readyMarker}\n` : ''}`);
+  return root;
+}
+
+function assertStopNamesFile(root, file) {
+  const result = runStopEvent(root, { cwd: root });
+  assert.equal(result.status, 0, result.stderr);
+  const { decision, reason } = JSON.parse(result.stdout || '{}');
+  assert.equal(decision, 'block');
+  assert.ok(reason.split('\n').some(line => line.startsWith(`- ${file}: `)), reason);
+}
+
+test('Stop skips a changed ignored draft without gates.ready_marker in its text', { timeout: 25000 }, (t) => {
+  const root = ignoredDraft(t);
+  const before = vaultSnapshot(root);
+  const result = runStopEvent(root, { cwd: root });
+  assert.deepEqual(vaultSnapshot(root), before);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+});
+
+test('Stop names a changed ignored draft with gates.ready_marker in its text', { timeout: 25000 }, (t) => {
+  assertStopNamesFile(ignoredDraft(t, { marked: true }), 'docs/draft.md');
+});
+
+test('Stop names an unmarked workspace page also selected by gates.globs', { timeout: 25000 }, (t) => {
+  const { root } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({
+    vault: 'research', gates: { globs: ['learn/lessons/*.html'], ready_marker: readyMarker },
+  }));
+  assertStopNamesFile(root, 'learn/lessons/a.html');
+});
+
+test('Stop names an unmarked linked code file also selected by gates.globs', { timeout: 25000 }, (t) => {
+  const { root } = repo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({
+    vault: 'research', gates: { globs: ['learn/*.lua'], ready_marker: readyMarker }, code: { globs: ['learn/*.lua'] },
+  }));
+  writeFileSync(join(root, 'learn', 'code.lua'), '-- 2026-01-01-fx-missing\nfunction f()\nend\n');
+  assertStopNamesFile(root, 'learn/code.lua');
+});
+
+test('Stop names a changed ignored draft when gates.ready_marker is unset', { timeout: 25000 }, (t) => {
+  assertStopNamesFile(ignoredDraft(t, { setting: false }), 'docs/draft.md');
+});
+
 function draftRepo(t, count) {
   const root = realpathSync.native(tmpVault('rv-stop-drafts-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

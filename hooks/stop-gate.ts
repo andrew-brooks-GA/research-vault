@@ -27,7 +27,8 @@ import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { MS_PER_HOUR } from '../bin/lib/time.ts';
 
-type StopConfig = NonNullable<Parameters<typeof teachGate.gatedFiles>[2]> & NonNullable<Parameters<typeof readVersions>[0]>;
+type StopConfig = NonNullable<Parameters<typeof teachGate.gatedSelections>[2]> & NonNullable<Parameters<typeof readVersions>[0]>
+  & { gates?: { ready_marker?: unknown } | null | undefined };
 type MissingVerdict = {
   file: string; sha256: string; missing?: number; replayLimited?: boolean; sharedReplayLimited?: true;
   line?: undefined; symbol?: undefined; id?: undefined; key?: undefined; version?: undefined; declared?: undefined;
@@ -49,8 +50,8 @@ export const TWELVE_HOURS: number = CHANGE_WINDOW_HOURS * MS_PER_HOUR;
 
 // Findings cover changed drafts, fit verdicts and pins affected by a changed versions file.
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
-  const pages = teachGate.gatedFiles(repoRoot, vaultPath, cfg).map((file: string) => ({
-    file, paths: [file, ...teachGate.referencedImages(file), ...teachGate.referencedScripts(file), teachGate.taskFile(file)]
+  const pages = teachGate.gatedSelections(repoRoot, vaultPath, cfg).map(({ file, globOnly }) => ({
+    file, globOnly, paths: [file, ...teachGate.referencedImages(file), ...teachGate.referencedScripts(file), teachGate.taskFile(file)]
       .filter((path): path is string => path !== null),
   }));
   const versionFiles = Object.entries(cfg?.code?.versions ?? {})
@@ -61,13 +62,15 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   const clean = cleanFiles(recent);
   const changed = new Set(recent.filter(file => !clean.has(file)));
   const cache: Parameters<typeof teachGate.missingEvidence>[4] = {};
-  const changedPages = pages.filter(({ paths }) => paths.some(path => changed.has(path))).map(({ file }) => file);
+  const marker = cfg?.gates?.ready_marker;
+  const changedPages = pages.filter(({ paths }) => paths.some(path => changed.has(path)));
   const out: MissingGate[] = [];
   const ledger = ledgerReader();
   const chargeReplay = stopReplayBudget();
   const vaultViews: VaultViews = new Map();
   const changedStatuses = new Map<string, ReturnType<typeof teachGate.gateStatus>>();
-  for (const gatedFile of changedPages) {
+  for (const { file: gatedFile, globOnly } of changedPages) {
+    if (globOnly && typeof marker === 'string' && !readFileSync(gatedFile, 'utf8').includes(marker)) continue;
     const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now, vaultViews, chargeReplay });
     changedStatuses.set(gatedFile, status);
     const { verdict, sha256, units, replayLimited, sharedReplayLimited } = status;

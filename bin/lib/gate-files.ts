@@ -295,20 +295,25 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
     );
   }
 
-  function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig | null): string[] {
+  function gatedSelections(repoRoot: string, vaultPath: string, cfg?: GateConfig | null) {
     const inside = insideFileFilter(repoRoot);
-    const files = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(workspace.globs, ws, isSkippedDirectory)).filter(inside);
+    const workspaceFiles = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(workspace.globs, ws, isSkippedDirectory)).filter(inside);
+    const selections = new Map<string, boolean>(workspaceFiles.map(file => [file, false]));
     const globs = cfg?.gates?.globs ?? [];
     if (globs.length) {
       for (const file of expandFiles(globs, resolve(repoRoot), isSkippedDirectory)) {
-        if (inside(file) && !isExcluded(repoRoot, file, cfg)) files.push(file);
+        if (!selections.has(file) && inside(file) && !isExcluded(repoRoot, file, cfg)) selections.set(file, true);
       }
     }
     for (const codeFile of codeFiles(cfg, repoRoot, isSkippedDirectory).filter(inside)) {
-      if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol)) files.push(codeFile);
+      if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some(link => link.symbol)) selections.set(codeFile, false);
     }
-    return [...new Set(files)];
+    return Array.from(selections, ([file, globOnly]) => ({ file, globOnly }));
   }
 
-  return { codeLang, findWorkspaces, gatedFiles, stagedGates, workingCodeContext };
+  function gatedFiles(repoRoot: string, vaultPath: string, cfg?: GateConfig | null): string[] {
+    return gatedSelections(repoRoot, vaultPath, cfg).map(({ file }) => file);
+  }
+
+  return { codeLang, findWorkspaces, gatedFiles, gatedSelections, stagedGates, workingCodeContext };
 }

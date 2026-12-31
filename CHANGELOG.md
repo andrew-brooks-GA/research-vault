@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deleting the version of a pin (`<id>@<key>`) asks for a new review. Before, that could turn a stale pin into a `PASS`.
 - When the vault changes during `host review codex`, the error names the entries and images that changed, five at most, and says whether they were on the evidence list. The review is still not recorded.
 - `host review codex` says on stderr how many units its verdict covers, and that `gate record` decides about the draft.
+- `gates.ready_marker` in `.research-vault.json` keeps the Stop hook quiet about unfinished drafts: it passes over a changed file that only `gates.globs` selects until its text holds the marker. The gate commands do not change.
 
 **Upgrade note.** The approval of a unit is kept when its text is unchanged, its pins stand directly above the declaration and they match the declared versions. A unit may need one new review when a pin with a version stands in its body, or below it and above a decorator or attribute, when it has a key without a version, or when it mixes CRLF and LF line ends. A CRLF file with code links may need its first review.
 
