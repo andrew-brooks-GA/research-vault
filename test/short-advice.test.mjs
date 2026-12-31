@@ -11,7 +11,7 @@ import { dirname, join, relative } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { recordShort, shortSubject } from '../bin/lib/short-checks.ts';
-import { lintWorkspace } from '../bin/lib/lesson.ts';
+import { lintWorkspace } from '../bin/lib/teach-lint.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { learnerParts, namesWrite, rewrittenFiles } from '../bin/lib/short-advice.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';

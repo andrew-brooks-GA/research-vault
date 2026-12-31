@@ -1,15 +1,15 @@
+import { spawnSync } from 'node:child_process';
 // The short lesson format (SHORT-FORMAT.md): teach lint's checks for a workspace's short/ folder, the
-// long format's publish leaving that folder alone, and the page script's pure functions.
+// refusal of a bare ID in publish, and the page script's pure functions.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT } from './helpers.mjs';
-import { publishLesson } from '../bin/commands/teach.ts';
+import { REPO_ROOT, testEnv, vaultSnapshot } from './helpers.mjs';
 import { SHORT_LESSON_WORDS, SHORT_WORD_LIMITS } from '../bin/lib/short-lesson.ts';
-import { lintWorkspace } from '../bin/lib/lesson.ts';
-import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
+import { lintWorkspace } from '../bin/lib/teach-lint.ts';
+import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { courseStates, stepFromHash, storageKey, whereLabel } from '../skills/research-teach/assets/short.js';
 
 const TEACH = join(REPO_ROOT, 'skills', 'research-teach');
@@ -30,7 +30,7 @@ function workspace(t, html, name = PAGE) {
   writeFileSync(join(ws, name), html);
   return { root, ws };
 }
-const lint = (ws, env = {}) => lintWorkspace(ws, { env, entries: [], schema: loadSchema(REPO_ROOT), teachSchema: loadTeachSchema(REPO_ROOT), now: '2026-12-21' });
+const lint = (ws) => lintWorkspace(ws, { entries: [], teachSchema: loadTeachSchema(REPO_ROOT) });
 // The codes teach lint gives a page made from an example with one change. The change must apply.
 function codesAfter(t, example, from, to) {
   const html = example.replace(from, to);
@@ -287,14 +287,16 @@ test('teach lint finds a token shape in a short page', (t) => {
   assert.ok(!JSON.stringify(findings).includes(key));
 });
 
-test('teach publish does not take a page of short/ for a draft with that id', (t) => {
-  const { root, ws } = workspace(t, READING);
-  mkdirSync(join(ws, 'drafts'));
+test('teach publish refuses a short page selected by its id and leaves its bytes', (t) => {
+  const { ws } = workspace(t, READING);
   writeFileSync(join(ws, 'MISSION.md'), '# Mission\n');
-  writeFileSync(join(ws, 'PATH.md'), '1. What Kubernetes is | after: floor | lesson: 0001-page\n');
-  assert.throws(() => publishLesson(ws, '0001-page', join(root, 'vault')), /no draft/);
-  assert.equal(readFileSync(join(ws, PAGE), 'utf8'), READING);
-  assert.equal(existsSync(join(ws, 'lessons')), false);
+  const before = vaultSnapshot(ws);
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'teach', 'publish', ws, '0001-page'], {
+    cwd: ws, encoding: 'utf8', env: testEnv(), timeout: 10000,
+  });
+  assert.ifError(result.error);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [1, '', 'teach publish: no short lesson page 0001-page\n']);
+  assert.deepEqual(vaultSnapshot(ws), before);
 });
 
 test('stepFromHash opens on the numbered step and stays inside the page', () => {
@@ -555,74 +557,7 @@ test('missing output hides a token across the excerpt cut and still reports the 
   assert.ok(message.includes('[redacted]'));
 });
 
-function configuredLint(t, html, value, { missing = false, course, change } = {}) {
-  const { ws } = workspace(t, html);
-  mkdirSync(join(ws, 'labs'));
-  const command = { script: 'labs/run', sha256: '0'.repeat(64) };
-  if (!missing) writeFileSync(join(ws, command.script), '');
-  const lab = { cost: 'free', timeout: 5, env: ['TOKEN'], up: command, down: command };
-  writeFileSync(join(ws, 'labs/labs.json'), JSON.stringify({ version: 1, labs: { demo: lab } }));
-  if (course) writeFileSync(join(ws, 'short/index.html'), course);
-  change?.(ws);
-  const findings = lint(ws, { TOKEN: value });
-  assert.equal(findings.some(({ code }) => code === 'LAB_MANIFEST_INVALID'), missing);
-  return findings;
-}
-
 const missingOutput = (token) => HANDS_ON.replace('>ls</pre>', '>echo ' + 'a'.repeat(24) + ' ' + token + '</pre>').replace('<pre class="out">hello.go</pre>', '');
-
-test('missing output checks raw and decoded secrets before collapsing spaces', (t) => {
-  for (const value of ['private  tail', 'private&#32; tail']) {
-    const findings = configuredLint(t, missingOutput('private&#32; tail'), value);
-    assert.doesNotMatch(findings.find(({ code }) => code === 'SHORT_OUTPUT_MISSING').message, /private/);
-  }
-});
-
-test('missing output keeps a command whose spaces differ from the configured value', (t) => {
-  const findings = configuredLint(t, missingOutput('ordinary  words'), 'ordinary words');
-  assert.match(findings.find(({ code }) => code === 'SHORT_OUTPUT_MISSING').message, /ordinary w/);
-});
-
-test('a missing lab script preserves configured secrets for excerpts and the page scan', (t) => {
-  const value = 'private-credential';
-  const findings = configuredLint(t, missingOutput(value), value, { missing: true });
-  assert.doesNotMatch(findings.find(({ code }) => code === 'SHORT_OUTPUT_MISSING').message, /private/);
-  assert.ok(findings.some(({ code, file }) => code === 'LESSON_SECRET' && file === PAGE));
-});
-
-test('time warnings on lessons and courses hide fragments of configured secrets', (t) => {
-  const value = 'In five minutes you will finish';
-  const findings = configuredLint(t, READING.replace('You will follow', value), value, { course: '<body>' + value + '</body>' });
-  for (const path of [PAGE, 'short/index.html']) {
-    assert.doesNotMatch(findings.find(({ code, file }) => code === 'WARN_SHORT_TIME' && file === path).message, /five minutes/);
-  }
-});
-
-test('reset warnings hide a filename inside a configured secret', (t) => {
-  const html = HANDS_ON.replace('>ls</pre>', ">cat &gt; hello.go &lt;&lt;'EOF'\npackage main\nEOF</pre>");
-  const findings = configuredLint(t, html, 'cat > hello.go <<');
-  assert.doesNotMatch(findings.find(({ code }) => code === 'WARN_SHORT_RESET').message, /hello\.go/);
-});
-
-test('version warnings hide a number inside a configured secret', (t) => {
-  const findings = configuredLint(t, HANDS_ON.replace('Go 1.25.14 on', 'Go 9.87.65 on'), 'Go 9.87.65 on');
-  assert.doesNotMatch(findings.find(({ code }) => code === 'WARN_SHORT_VERSION').message, /9\.87/);
-});
-
-test('step order hides a secret before escaping an invalid step name', (t) => {
-  const findings = configuredLint(t, READING.replace('data-step="open"', 'data-step="private\\step"'), 'private\\step');
-  assert.doesNotMatch(findings.find(({ code }) => code === 'SHORT_ORDER').message, /private/);
-});
-
-test('dangling links hide entity-encoded secrets', (t) => {
-  const findings = configuredLint(t, READING.replace('href="index.html"', 'href="private&#45;path"'), 'private-path');
-  assert.doesNotMatch(findings.find(({ code }) => code === 'SHORT_LINK_DANGLING').message, /private/);
-});
-
-test('self-description hides a phrase inside a configured secret', (t) => {
-  const findings = configuredLint(t, READING.replace('You will follow', 'In this lesson follow'), 'In this lesson follow');
-  assert.doesNotMatch(findings.find(({ code }) => code === 'SHORT_SELF_DESCRIPTION').message, /this lesson/);
-});
 
 test('asset repair names a directory without offering a shell line', (t) => {
   const { ws } = workspace(t, READING);
@@ -635,18 +570,16 @@ test('asset repair names a directory without offering a shell line', (t) => {
   assert.ok(lstatSync(file).isDirectory());
 });
 
-test('asset repair keeps the differing filename when the path is secret', (t) => {
-  const findings = configuredLint(t, READING, 'rv-short-', {
-    change: (ws) => writeFileSync(join(ws, 'assets/short.css'), 'old'),
-  });
-  const finding = findings.find(({ code }) => code === 'SHORT_ASSET_COPY');
+test('asset repair keeps the differing filename when the shared file differs', (t) => {
+  const { ws } = workspace(t, READING);
+  writeFileSync(join(ws, 'assets/short.css'), 'old');
+  const finding = lint(ws).find(({ code }) => code === 'SHORT_ASSET_COPY');
   assert.equal(finding.file, 'assets/short.css');
   assert.match(finding.message, /differs from the plugin copy/);
-  assert.doesNotMatch(finding.message, /rv-short-|\b(?:rm|cp) /);
 });
 
 test('self-description names each matched phrase on a safe page', (t) => {
-  const findings = configuredLint(t, READING.replace('You will follow', 'Before you start this lesson'), 'unrelated');
+  const findings = lint(workspace(t, READING.replace('You will follow', 'Before you start this lesson')).ws);
   const messages = findings.filter(({ code }) => code === 'SHORT_SELF_DESCRIPTION').map(({ message }) => message);
   assert.ok(messages.some((message) => message.includes('"this lesson"')));
   assert.ok(messages.some((message) => message.includes('"before you start"')));
@@ -654,17 +587,19 @@ test('self-description names each matched phrase on a safe page', (t) => {
 
 test('reset advice names the repeated write on a safe page', (t) => {
   const html = HANDS_ON.replace('>ls</pre>', ">cat &gt; hello.go &lt;&lt;'EOF'\npackage main\nEOF</pre>");
-  const findings = configuredLint(t, html, 'unrelated');
+  const findings = lint(workspace(t, html).ws);
   assert.match(findings.find(({ code }) => code === 'WARN_SHORT_RESET').message, /cat > hello\.go/);
 });
 
 test('version advice quotes the unrecorded version on a safe page', (t) => {
-  const findings = configuredLint(t, HANDS_ON.replace('Go 1.25.14 on', 'Go 9.87.65 on'), 'unrelated');
+  const findings = lint(workspace(t, HANDS_ON.replace('Go 1.25.14 on', 'Go 9.87.65 on')).ws);
   assert.match(findings.find(({ code }) => code === 'WARN_SHORT_VERSION').message, /9\.87\.65/);
 });
 
 test('course time advice quotes the promise on a safe page', (t) => {
-  const findings = configuredLint(t, READING, 'unrelated', { course: '<body>In five minutes you will finish</body>' });
+  const { ws } = workspace(t, READING);
+  writeFileSync(join(ws, 'short/index.html'), '<body>In five minutes you will finish</body>');
+  const findings = lint(ws);
   assert.match(findings.find(({ code }) => code === 'WARN_SHORT_TIME').message, /five minutes/);
 });
 

@@ -8,13 +8,13 @@ import { join } from 'node:path';
 import { assertInsideWorkspaceFolder, displayPath, isInsideWorkspaceFolder } from './containment.ts';
 import { escapeHtml } from './escape.ts';
 import { writeAtomic } from './fsutil.ts';
-import { attrOf, DRAFTS_DIR, lessonIdOf, LESSONS_DIR, lessonNumberOf, openingTags, readPath } from './lesson-format.ts';
+import { attrOf, lessonIdOf, lessonNumberOf, openingTags, readPath } from './lesson-format.ts';
 import { findSecrets } from './secrets.ts';
 import { publication, shortSubject } from './short-checks.ts';
 import type { Publication } from './short-checks.ts';
-import { hasShortCoursePage, isDockerPlace, taskEnvironments, MISSION_FILE, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT, SHORT_STYLE } from './short-lesson.ts';
+import { hasShortCoursePage, isDockerPlace, shortSections, taskEnvironments, MISSION_FILE, SHORT_COURSE_PAGE, SHORT_DIR, SHORT_SCRIPT, SHORT_STYLE } from './short-lesson.ts';
 import { isRegular } from './short-reader.ts';
-import { KNOWN_TOOLS_HEADING, listedPages, missionBullets, missionCriteria } from './teach.ts';
+import { KNOWN_TOOLS_HEADING, missionBullets, missionCriteria } from './teach.ts';
 import { errorCode } from './unknowns.ts';
 
 const COURSE_FILE = `${SHORT_DIR}/${SHORT_COURSE_PAGE}`;
@@ -38,11 +38,6 @@ export function builtPages(workspace: string): string[] {
   try { names = readdirSync(join(workspace, SHORT_DIR)).sort(); } catch (caught) { if (!NO_FOLDER.has(errorCode(caught))) throw caught; }
   return names.filter((name: string) => shortSubject(join(workspace, SHORT_DIR, name)) !== null);
 }
-
-// A course of short lessons only: a course page, and no page of the long format, a draft or a reference doc included. teach
-// serve and teach export then start a learner at the course page and not at the lesson index.
-export const isShortCourse = (workspace: string): boolean => hasShortCoursePage(workspace) &&
-  [LESSONS_DIR, DRAFTS_DIR, 'reference'].every((folder: string) => listedPages(workspace, join(workspace, folder), (name: string) => /\.html$/i.test(name)).length === 0);
 
 // For a Docker task place, which no lesson teaches. The page has no claims check: only instructions, a link, and a "may"
 // that explains the instruction beside it stand here; nothing of an image, a version, an output or a time.
@@ -80,6 +75,11 @@ function entry(line: PathLine, built: BuiltPage | undefined): string {
   return built?.state !== 'current' ? `<li><div class="soon">${label}<span class="state">${built?.state === 'changed' ? 'not current' : 'not built yet'}</span></div></li>`
     : `<li><a href="${escapeHtml(built.page)}">${label}<span class="state"></span></a></li>`;
 }
+
+// The lesson pages whose steps cite vault entries, with the ids.
+export const citingPages = (workspace: string): { page: string; cites: string[] }[] => builtPages(workspace)
+  .map((page) => ({ page, cites: shortSections(readFileSync(join(workspace, SHORT_DIR, page), 'utf8')).flatMap(({ cites }) => cites) }))
+  .filter(({ cites }) => cites.length > 0);
 
 export const pageNumber = (page: string): number => Number(lessonNumberOf(lessonIdOf(page)));
 

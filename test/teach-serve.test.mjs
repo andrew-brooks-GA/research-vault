@@ -1,13 +1,13 @@
-// `teach serve`: course routes and the loopback boundary. Attempt import still has its own CLI.
+// `teach serve`: course routes and the loopback boundary. Stored result tests exercise the remaining library reader.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, chmodSync, rmSync, realpathSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir, networkInterfaces } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { request } from 'node:http';
 import { connect } from 'node:net';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fixtureVault, testEnv, vaultSnapshot } from './helpers.mjs';
 import { importAttempts } from '../bin/lib/teach.ts';
@@ -25,7 +25,6 @@ const copyFixture = () => {
   cpSync(FIX, dir, { recursive: true });
   return dir;
 };
-const attempts = (ws) => readdirSync(join(ws, 'attempts')).length;
 
 // node:http rather than fetch: fetch will not send a caller-chosen Host header.
 // `body` is a string; `chunked` sends it without a Content-Length.
@@ -82,136 +81,6 @@ function importWorkspace() {
   return ws;
 }
 
-const AT = '2026-10-26T20:57:00.690Z';
-const importCli = (file, ws) => spawnSync(process.execPath, [BIN, 'teach', 'attempt', 'import', file, ws], { env: testEnv(), encoding: 'utf8' });
-const files = (ws) => (existsSync(join(ws, 'attempts')) ? readdirSync(join(ws, 'attempts')).sort() : []);
-const resultsAt = (ws, name, text) => { const f = join(dirname(ws), name); writeFileSync(f, text); return f; };
-
-function importReadFixture(t) {
-  const ws = realpathSync(importWorkspace());
-  t.after(() => rmSync(dirname(ws), { recursive: true, force: true }));
-  const file = join(dirname(ws), 'results.json');
-  return {
-    file, ws,
-    read: (...nodeArgs) => spawnSync(process.execPath, [...nodeArgs, BIN, 'teach', 'attempt', 'import', file, ws], {
-      cwd: ws, env: testEnv(), encoding: 'utf8', timeout: 5000,
-    }),
-    snapshot: () => readdirSync(ws, { recursive: true, withFileTypes: true })
-      .map((entry) => {
-        const path = join(entry.parentPath, entry.name);
-        return [path, entry.isDirectory() ? null : readFileSync(path)];
-      }).sort(([a], [b]) => a.localeCompare(b)),
-  };
-}
-
-function paddedResults(bytes) {
-  const json = resultsFile('learn-ws', [{ lesson: '0001-one', answers: [0, 0], at: '2020-01-02T03:04:05.000Z', total: 2, wrong: [1] }]);
-  return ' '.repeat(bytes - Buffer.byteLength(json)) + json;
-}
-
-function traceResultsReads(file) {
-  const preload = join(dirname(file), 'short-reads.mjs');
-  const trace = join(dirname(file), 'results-reads.json');
-  // Cap reads of this file so a regular file cannot satisfy the CLI's full read in one call.
-  writeFileSync(preload, `
-    import fs from 'node:fs';
-    import { syncBuiltinESMExports } from 'node:module';
-    const { openSync, readSync, closeSync, writeFileSync } = fs;
-    const resultsFds = new Set();
-    const record = { opens: 0, bytesRead: 0, closes: 0 };
-    fs.openSync = (path, ...args) => {
-      const fd = openSync(path, ...args);
-      if (path === ${JSON.stringify(file)}) {
-        resultsFds.add(fd);
-        record.opens++;
-      }
-      return fd;
-    };
-    fs.readSync = (fd, ...args) => {
-      if (!resultsFds.has(fd)) return readSync(fd, ...args);
-      const [buffer, offset, length, position] = args;
-      const n = readSync(fd, buffer, offset, Math.min(length, 524288), position);
-      record.bytesRead += n;
-      return n;
-    };
-    fs.closeSync = (fd) => {
-      closeSync(fd);
-      if (resultsFds.delete(fd)) record.closes++;
-    };
-    syncBuiltinESMExports();
-    process.once('exit', () => writeFileSync(${JSON.stringify(trace)}, JSON.stringify(record)));
-  `);
-  return { preload: pathToFileURL(preload).href, trace };
-}
-
-test('teach attempt import records results from exactly 1 MiB across short reads', (t) => {
-  const { file, ws, read } = importReadFixture(t);
-  writeFileSync(file, paddedResults(1_048_576));
-  const { preload } = traceResultsReads(file);
-  const r = read('--import', preload);
-  assert.ifError(r.error);
-  assert.deepEqual([r.status, r.stdout, r.stderr], [0, 'recorded a-20200102-030405-0001: 1/2\n', '']);
-  assert.deepEqual(files(ws), ['a-20200102-030405-0001.md']);
-});
-
-test('teach attempt import refuses a results file one byte over 1 MiB without writing', (t) => {
-  const { file, read, snapshot } = importReadFixture(t);
-  writeFileSync(file, paddedResults(1_048_577));
-  const before = snapshot();
-  const r = read();
-  assert.ifError(r.error);
-  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: ${file} is over 1 MiB\n`]);
-  assert.deepEqual(snapshot(), before);
-});
-
-test('teach attempt import opens a 3 MiB results file once, reads 1 MiB plus one byte and closes it before refusing it without writing', (t) => {
-  const { file, read, snapshot } = importReadFixture(t);
-  writeFileSync(file, paddedResults(3 * 1024 * 1024));
-  const { preload, trace } = traceResultsReads(file);
-  const before = snapshot();
-  const r = read('--import', preload);
-  assert.ifError(r.error);
-  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: ${file} is over 1 MiB\n`]);
-  assert.deepEqual(snapshot(), before);
-  assert.deepEqual(JSON.parse(readFileSync(trace, 'utf8')), { opens: 1, bytesRead: 1_048_577, closes: 1 });
-});
-
-test('teach attempt import reports EISDIR for a results directory without writing', (t) => {
-  const { file, read, snapshot } = importReadFixture(t);
-  mkdirSync(file);
-  const before = snapshot();
-  const r = read();
-  assert.ifError(r.error);
-  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: cannot read ${file} (EISDIR)\n`]);
-  assert.deepEqual(snapshot(), before);
-});
-
-test('teach attempt import reports EACCES for an oversized unreadable file without writing', {
-  skip: process.getuid === undefined || process.getuid() === 0,
-}, (t) => {
-  const { file, read, snapshot } = importReadFixture(t);
-  writeFileSync(file, ' '.repeat(1024 * 1024 + 1));
-  chmodSync(file, 0);
-  const before = snapshot();
-  const r = read();
-  assert.ifError(r.error);
-  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: cannot read ${file} (EACCES)\n`]);
-  assert.deepEqual(snapshot(), before);
-});
-
-test('teach attempt import refuses a FIFO with no writer without waiting or writing', (t) => {
-  const { file, read, snapshot } = importReadFixture(t);
-  const fifo = spawnSync('mkfifo', [file], { env: testEnv(), encoding: 'utf8', timeout: 5000 });
-  if (fifo.error?.code === 'ENOENT') { t.skip('mkfifo is unavailable'); return; }
-  assert.ifError(fifo.error);
-  assert.equal(fifo.status, 0, fifo.stderr);
-  const before = snapshot();
-  const r = read();
-  assert.ifError(r.error);
-  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', `teach attempt import: cannot read ${file} (not a regular file)\n`]);
-  assert.deepEqual(snapshot(), before);
-});
-
 function collisionWorkspace(t, taskFields = '') {
   const ws = realpathSync(importWorkspace());
   t.after(() => rmSync(dirname(ws), { recursive: true, force: true }));
@@ -221,6 +90,8 @@ function collisionWorkspace(t, taskFields = '') {
   return ws;
 }
 
+const AT = '2026-10-26T20:57:00.690Z';
+const files = (ws) => readdirSync(join(ws, 'attempts')).sort();
 const importOne = (ws) => importAttempts(ws, resultsFile('learn-ws', [
   { lesson: '0001-one', answers: [0, 0], at: AT, total: 2, wrong: [1] },
 ]), { schema: SCHEMA, now: new Date(AT) });
@@ -262,41 +133,6 @@ test('importAttempts skips a quiz when the base attempt has unparseable frontmat
   assert.deepEqual(importOne(ws), { code: 0, lines: ['skipped a-20261026-205700-0001: already recorded'] });
   assert.deepEqual(files(ws), ['a-20261026-205700-0001.md']);
   assert.equal(readFileSync(base, 'utf8'), malformed);
-});
-
-// Review of spec 48 commit 1: every attempt is decided before the first write, a value too deep to print is named,
-// a lesson with no quiz that parses is a changed lesson, and characters JSON.stringify leaves raw are escaped.
-test('teach attempt import: a deeply nested value, a lesson with no quiz that parses, and escaped characters (spec 48)', () => {
-  const ws = importWorkspace();
-  const good = { lesson: '0001-one', answers: [0, 1], at: '2026-10-25T10:00:00.000Z', total: 2, wrong: [] };
-  const deep = '['.repeat(200000) + ']'.repeat(200000);
-  const head = '{"format":"research-vault-attempts","version":1,"workspace":';
-  const deepWrong = `${head}"learn-ws","attempts":[${JSON.stringify(good)},{"lesson":"0002-two","answers":[2,2,0],"at":"2026-10-25T10:00:01.000Z","total":3,"wrong":${deep}}]}`;
-  const r = importCli(resultsAt(ws, 'deep.json', deepWrong), ws);
-  assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'recorded a-20261025-100000-0001: 2/2\nchanged 0002-two: browser 2/3, now 3/3\n');
-  assert.equal(r.status, 1);
-  assert.deepEqual(files(ws), ['a-20261025-100000-0001.md']);
-  const deepWs = importCli(resultsAt(ws, 'deepws.json', `${head}${deep},"attempts":[]}`), ws);
-  assert.equal(deepWs.stdout, 'file: workspace an array is not this workspace\'s "learn-ws"\nfile: attempts is not a non-empty array\n');
-  assert.equal(deepWs.status, 1);
-
-  // A lesson whose quiz block is gone, and one whose quiz JSON no longer parses: changed, now -/0, the rest written.
-  writeFileSync(join(ws, 'lessons', '0003-gone.html'), '<!doctype html><html><body><p>No quiz now.</p></body></html>\n');
-  writeFileSync(join(ws, 'lessons', '0004-broken.html'), '<html><body><section data-block="quiz"><script type="application/json" data-quiz>{nope</script></section></body></html>\n');
-  const noQuiz = importCli(resultsAt(ws, 'noquiz.json', resultsFile('learn-ws', [
-    { lesson: '0003-gone', answers: [0], at: '2026-10-25T10:00:02.000Z', total: 1, wrong: [] },
-    { lesson: '0004-broken', answers: [0], at: '2026-10-25T10:00:03.000Z', total: 1, wrong: [0] },
-    { ...good, at: '2026-10-25T10:00:04.000Z' },
-  ])), ws);
-  assert.equal(noQuiz.stdout, 'changed 0003-gone: browser 1/1, now -/0\nchanged 0004-broken: browser 0/1, now -/0\nrecorded a-20261025-100004-0001: 2/2\n');
-  assert.equal(noQuiz.status, 1);
-  assert.equal(files(ws).length, 2);
-
-  // JSON.stringify escapes the quote and ESC; DEL, C1 controls, bidi marks and U+2028 come out as \uXXXX too.
-  const esc = importCli(resultsAt(ws, 'esc.json', resultsFile('ws\u001b"\u007f\u009b\u200e\u202e\u2028\u2066x', [good])), ws);
-  assert.equal(esc.stdout, 'file: workspace "ws\\u001b\\"\\u007f\\u009b\\u200e\\u202e\\u2028\\u2066x" is not this workspace\'s "learn-ws"\n');
-  assert.equal(files(ws).length, 2);
 });
 
 test('serve writes and removes .teach-serve.json', async () => {

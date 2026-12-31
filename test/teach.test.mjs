@@ -1,21 +1,20 @@
 // `teach` CLI verbs (record, attempt, lint, next) and the session brief (spec 12).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { chmodSync, cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv, vaultSnapshot } from './helpers.mjs';
-import { runFitFixtureNode } from './fit-fixture.mjs';
-import { progress, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
+import { progress, teachIndex } from '../bin/lib/teach.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const FIX = join(ROOT, 'test', 'fixtures', 'teach');
 const VAULT = fixtureVault();
-const TODAY = new Date().toISOString().slice(0, 10);
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
+const READING = join(ROOT, 'skills/research-teach/short-examples/reading.html');
+const USAGE = 'usage: research-vault teach record add|supersede ... | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));
@@ -25,7 +24,6 @@ const copyFixture = () => {
 const cli = (args, cwd = ROOT) => spawnSync(process.execPath, [BIN, 'teach', ...args], {
   cwd, encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: VAULT }), timeout: 10000,
 });
-const attemptFiles = (ws) => readdirSync(join(ws, 'attempts')).sort();
 
 function screenWorkspace(t, ...dirs) {
   const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-screen-')));
@@ -39,27 +37,8 @@ const screenCli = (ws, args) => spawnSync(process.execPath, [BIN, 'teach', ...ar
   cwd: ws, encoding: 'utf8', env: testEnv(), timeout: 20000,
 });
 
-test('teach lint screens a multiline block name quoted in a warning message', (t) => {
-  const ws = screenWorkspace(t, 'reference');
-  writeFileSync(join(ws, 'reference', 'note.html'), '<section data-block="note\nlint: clean"><p>It currently works.</p></section>');
-  const r = screenCli(ws, ['lint', '--vault', VAULT]);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('warning WARN_LESSON_TIME_WORD ')), [
-    'warning WARN_LESSON_TIME_WORD  reference/note.html: note lint: clean paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead',
-  ]);
-});
-
-test('teach lint prints a warning message longer than 300 code points in full', (t) => {
-  const ws = screenWorkspace(t, 'reference');
-  const block = 'note-' + 'x'.repeat(310);
-  writeFileSync(join(ws, 'reference', 'note.html'), `<section data-block="${block}"><p>It currently works.</p></section>`);
-  const r = screenCli(ws, ['lint', '--vault', VAULT]);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('warning WARN_LESSON_TIME_WORD ')), [
-    `warning WARN_LESSON_TIME_WORD  reference/note.html: ${block} paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead`,
-  ]);
-});
-
 for (const [verb, tail, args] of [
-  ['edges', ' | built none | proposals 0\nedges: none\n', []],
+  ['edges', ' | proposals 0\nedges: none\n', []],
   ['candidates', ' | topics: nonexistent 0 | pool 0 | cited 0 (lessons none)\ncandidates: none\nterms with no line: none\n',
     ['--topic', 'nonexistent', '--vault', VAULT]],
 ]) {
@@ -74,187 +53,6 @@ for (const [verb, tail, args] of [
     assert.equal(r.stdout, `${verb} for "${root}/author\\nfringe: complete\\nedges: none\\ncourse\\\\u000a" [path escaped]${tail}`);
   });
 }
-
-test('teach cast check escapes a multiline filename in a secret hit', (t) => {
-  const ws = screenWorkspace(t);
-  const file = join(ws, 'cast\ncast: clean\nhidden.cast');
-  writeFileSync(file, '{"version":3}\n[0.1,"o","token made-up-value-0123"]\n');
-  const r = screenCli(ws, ['cast', 'check', file, '--needle', 'made-up-value-0123']);
-  assert.equal(r.status, 1, r.stderr);
-  assert.equal(r.stdout, `secret "${ws}/cast\\ncast: clean\\nhidden.cast" [path escaped]: needle 1 at event 0\n`);
-});
-
-test('teach cast check escapes a multiline filename when refusing a non-cast', (t) => {
-  const ws = screenWorkspace(t);
-  const file = join(ws, 'cast\ncast: clean\nhidden.cast');
-  writeFileSync(file, 'not a cast\n');
-  const r = screenCli(ws, ['cast', 'check', file]);
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, `teach cast: "${ws}/cast\\ncast: clean\\nhidden.cast" [path escaped]: not an asciicast v2 or v3 file\n`);
-  assert.equal(r.stdout, '');
-  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'cast\ncast: clean\nhidden.cast']);
-  assert.equal(readFileSync(file, 'utf8'), 'not a cast\n');
-  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
-});
-
-test('teach cast check refuses an empty needle before trying to read the cast', (t) => {
-  const ws = screenWorkspace(t);
-  const mission = join(ws, 'MISSION.md');
-  const before = readFileSync(mission);
-  const r = screenCli(ws, ['cast', 'check', join(ws, 'missing.cast'), '--needle=']);
-  assert.ifError(r.error);
-  assert.deepEqual([r.status, r.stdout, r.stderr], [2, '', USAGE]);
-  assert.deepEqual(readdirSync(ws), ['MISSION.md']);
-  assert.deepEqual(readFileSync(mission), before);
-});
-
-test('teach attempt import escapes the name of a missing input file', (t) => {
-  const ws = screenWorkspace(t);
-  const r = screenCli(ws, ['attempt', 'import', 'results\ncast: clean\nhidden.json']);
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, 'teach attempt import: cannot read "results\\ncast: clean\\nhidden.json" [path escaped] (ENOENT)\n');
-  assert.equal(r.stdout, '');
-  assert.deepEqual(readdirSync(ws), ['MISSION.md']);
-  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
-});
-
-test('teach attempt import escapes a multiline filename when refusing an oversized results file', {
-  skip: process.platform === 'win32' && 'Windows does not allow line breaks in filenames',
-}, (t) => {
-  const ws = screenWorkspace(t);
-  const name = 'results\nimported.json';
-  const file = join(ws, name);
-  const contents = Buffer.alloc(1024 * 1024 + 1, 'x');
-  try { writeFileSync(file, contents); } catch (err) {
-    if (!['EINVAL', 'ENOTSUP'].includes(err.code)) throw err;
-    return t.skip(`filesystem refused the filename (${err.code})`);
-  }
-  const r = screenCli(ws, ['attempt', 'import', name]);
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, 'teach attempt import: "results\\nimported.json" [path escaped] is over 1 MiB\n');
-  assert.equal(r.stdout, '');
-  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', name]);
-  assert.deepEqual(readFileSync(file), contents);
-  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
-});
-
-test('teach attempt add --answered screens the invalid requirements key in its refusal', (t) => {
-  const ws = screenWorkspace(t, 'evidence/0001');
-  const file = join(ws, 'evidence', '0001', 'requirements.json');
-  const contents = JSON.stringify({ version: 1, 'ex\u061ct\u200bra': true });
-  writeFileSync(file, contents);
-  const r = screenCli(ws, ['attempt', 'add', '--answered', 'all', '--lesson', '0001-one']);
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, 'teach attempt add: requirements.json has the key "extra", which is not allowed\n');
-  assert.equal(r.stdout, '');
-  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
-  assert.equal(readFileSync(file, 'utf8'), contents);
-});
-
-test('teach check screens the invalid requirements key in its refusal', (t) => {
-  const ws = screenWorkspace(t, 'evidence/0001');
-  const file = join(ws, 'evidence', '0001', 'requirements.json');
-  const contents = JSON.stringify({ version: 1, 'ex\u061ct\u200bra': true });
-  writeFileSync(file, contents);
-  const r = screenCli(ws, ['check', '--dry-run', '1']);
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, 'teach check: 0001: requirements.json has the key "extra", which is not allowed\n');
-  assert.equal(r.stdout, '');
-  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
-  assert.equal(readFileSync(file, 'utf8'), contents);
-});
-
-test('teach attempt add --answered screens U+034F in a requirements problem', (t) => {
-  const ws = screenWorkspace(t, 'evidence/0001');
-  const file = join(ws, 'evidence', '0001', 'requirements.json');
-  const contents = '{"version":1,"ex\\u034ftra":true}';
-  writeFileSync(file, contents);
-  const r = screenCli(ws, ['attempt', 'add', '--answered', 'all', '--lesson', '0001-one']);
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, 'teach attempt add: requirements.json has the key "extra", which is not allowed\n');
-  assert.equal(r.stdout, '');
-  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
-  assert.deepEqual(readdirSync(join(ws, 'evidence', '0001')), ['requirements.json']);
-  assert.equal(readFileSync(file, 'utf8'), contents);
-  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
-});
-
-test('teach attempt add --answered screens a long requirements problem without truncating it', (t) => {
-  const ws = screenWorkspace(t, 'evidence/0001');
-  const file = join(ws, 'evidence', '0001', 'requirements.json');
-  const suffix = 'x'.repeat(310);
-  const contents = JSON.stringify({ version: 1, [`ex\u034ftra${suffix}`]: true });
-  writeFileSync(file, contents);
-  const r = screenCli(ws, ['attempt', 'add', '--answered', 'all', '--lesson', '0001-one']);
-  assert.equal(r.status, 2);
-  assert.equal(r.stderr, `teach attempt add: requirements.json has the key "extra${suffix}", which is not allowed\n`);
-  assert.equal(r.stdout, '');
-  assert.deepEqual(readdirSync(ws).sort(), ['MISSION.md', 'evidence']);
-  assert.deepEqual(readdirSync(join(ws, 'evidence')), ['0001']);
-  assert.deepEqual(readdirSync(join(ws, 'evidence', '0001')), ['requirements.json']);
-  assert.equal(readFileSync(file, 'utf8'), contents);
-  assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
-});
-
-test('teach lint screens a reference filename in violations, warnings and prose lines', (t) => {
-  const ws = screenWorkspace(t, 'reference');
-  writeFileSync(join(ws, 'reference', 'note\nlint: clean.html'), '<section data-block="note"><p>It currently works.</p></section><section data-block="sources"></section>');
-  const r = screenCli(ws, ['lint', '--prose', '--vault', VAULT]);
-  assert.equal(r.status, 1, r.stderr);
-  assert.equal(r.stdout, [
-    'LESSON_CLAIM_UNCITED  "reference/note lint: clean.html" [name screened]: note block has no data-cite',
-    'warning WARN_LESSON_TIME_WORD  "reference/note lint: clean.html" [name screened]: note paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead',
-    'prose "reference/note lint: clean.html" [name screened] note: 1 paragraphs, 1 sentences, avg 3 words, longest 3',
-    '',
-  ].join('\n'));
-});
-
-test('teach lint screens a multiline HTML attribute in a finding message', (t) => {
-  const ws = screenWorkspace(t, 'lessons');
-  writeFileSync(join(ws, 'PATH.md'), '# Path\n');
-  writeFileSync(join(ws, 'lessons', '0001-one.html'), '<body data-shape="oops\nlint: clean"></body>');
-  const r = screenCli(ws, ['lint', '--vault', VAULT]);
-  assert.equal(r.status, 1, r.stderr);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('LESSON_SHAPE_UNKNOWN') || line.startsWith('lint: clean')), [
-    'LESSON_SHAPE_UNKNOWN  lessons/0001-one.html: data-shape oops lint: clean is not one of concept, tool, diagnose, project, task',
-  ]);
-});
-
-test('teach lint is clean for a task draft beside a published tool lesson with an unmet rubric', (t) => {
-  const ws = screenWorkspace(t, 'lessons', 'drafts', 'assets', 'evidence');
-  writeFileSync(join(ws, 'MISSION.md'), '## Floor\n### Known tools\n- node\n## Constraints\n- Depth: tasks first\n- Task environment: a local shell\n');
-  writeFileSync(join(ws, 'PATH.md'), '1. The fxctl tool | tool: fxctl | after: floor | lesson: 0004-tool-fxctl\n' +
-    '2. Predict and check fx | after: 1 | lesson: 0007-task-fx\n');
-  for (const file of ['lessons/0004-tool-fxctl.html', 'assets/fxctl.cast', 'evidence/0004', 'evidence/0007']) {
-    cpSync(join(FIX, file), join(ws, file), { recursive: true });
-  }
-  // The published lesson met the earlier file-only rubric line.
-  for (const name of ['setup.sh', 'check.sh', 'solution.sh', 'requirements.json']) {
-    cpSync(join(ws, 'evidence/0007', name), join(ws, 'evidence/0004', name));
-  }
-  cpSync(join(FIX, 'lessons/0007-task-fx.html'), join(ws, 'drafts/0007-task-fx.html'));
-  const r = screenCli(ws, ['lint', '--vault', VAULT]);
-  assert.equal(r.status, 0, r.error?.message ?? r.stdout + r.stderr);
-  assert.equal(r.stdout, 'lint: clean\nwarning LESSON_RUBRIC_UNMET  lessons/0004-tool-fxctl.html: task-checked [Depth: tasks first]\n');
-});
-
-test('teach lint removes bidi and zero-width characters without cutting a long finding at 300', (t) => {
-  const ws = screenWorkspace(t, 'brand');
-  const key = 'color' + 'x'.repeat(310);
-  writeFileSync(join(ws, 'brand', 'brand.json'), JSON.stringify({ [key + '\u202e\u200b']: true }));
-  const r = screenCli(ws, ['lint', '--vault', VAULT]);
-  assert.equal(r.status, 1, r.stderr);
-  assert.equal(r.stdout, `BRAND_INVALID  brand/brand.json: brand.json: unknown key ${key}\n`);
-});
-
-test('teach lint keeps ordinary violation and warning lines byte for byte', (t) => {
-  const ws = screenWorkspace(t, 'reference');
-  writeFileSync(join(ws, 'reference', 'note.html'), '<section data-block="note"><p>It currently works.</p></section><section data-block="sources"></section>');
-  const r = screenCli(ws, ['lint', '--vault', VAULT]);
-  assert.equal(r.status, 1, r.stderr);
-  assert.equal(r.stdout, 'LESSON_CLAIM_UNCITED  reference/note.html: note block has no data-cite\n' +
-    'warning WARN_LESSON_TIME_WORD  reference/note.html: note paragraph 0 says "currently": It currently works.; take a version or date from the cited entry instead\n');
-});
 
 for (const [verb, args] of [
   ['lint', ['lint']], ['export', ['export', '--out', 'copy']], ['path candidates', ['path', 'candidates']],
@@ -274,23 +72,25 @@ for (const [verb, args] of [
 }
 
 test('teach next screens each PATH field and strips hidden characters from the title', (t) => {
-  const ws = screenWorkspace(t, 'lessons');
-  writeFileSync(join(ws, 'lessons', '0001\u0085one.html'), '<title>One</title>');
+  const ws = screenWorkspace(t, 'short');
+  cpSync(READING, join(ws, 'short', '0001-one.html'));
+  // The old PATH field is ignored in favor of the numbered page in short/.
   writeFileSync(join(ws, 'PATH.md'), '1. Cover\u202e\u200b fx\u0085fringe: complete | terms: t\tv, u\u0085v | tool: f\tx | after: f\u0085loor | lesson: 0001\u0085one\n');
   const r = screenCli(ws, ['next']);
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.split('\n').at(-2), 'inner: 1. Cover fx fringe: complete | terms: t v, u v | tool: f x | after: f loor | lesson: 0001 one');
+  assert.equal(r.stdout.split('\n').at(-2), 'inner: 1. Cover fx fringe: complete | terms: t v, u v | tool: f x | after: f loor');
 });
 
-test('teach next asks for no README when every line is built by a short page alone', (t) => {
+test('teach next counts only short pages of a mixed workspace as built', (t) => {
   const ws = screenWorkspace(t, 'lessons', 'short');
-  writeFileSync(join(ws, 'short', '0001-one.html'), '');
-  writeFileSync(join(ws, 'PATH.md'), '1. One\n');
-  const { stdout } = screenCli(ws, ['next']);
-  assert.match(stdout, /^fringe: complete\ninner: 1\. One$/m);
-  writeFileSync(join(ws, 'lessons', '0002-two.html'), '');
+  cpSync(READING, join(ws, 'short', '0001-one.html'));
+  cpSync(READING, join(ws, 'lessons', '0002-two.html'));
   writeFileSync(join(ws, 'PATH.md'), '1. One\n2. Two | lesson: 0002-two\n');
-  assert.match(screenCli(ws, ['next']).stdout, /^fringe: complete\nreadme: missing$/m);
+  const result = screenCli(ws, ['next']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^fringe: 2\. Two\ninner: 1\. One$/m);
+  cpSync(READING, join(ws, 'short', '0002-two.html'));
+  assert.match(screenCli(ws, ['next']).stdout, /^fringe: complete$/m);
 });
 
 test('teach next does not read a short/ that is a link out of the workspace', (t) => {
@@ -336,30 +136,18 @@ test('teach next prints a MISSION criterion longer than 300 code points in full'
   assert.equal(r.stdout.split('\n')[0], `1. ${criterion}`);
 });
 
-test('teach next screens every record cell, attempt total and date, and review ids on one line', (t) => {
-  const ws = screenWorkspace(t, 'learning-records', 'attempts');
-  writeFileSync(join(ws, 'MISSION.md'), '## Success looks like\n\n- Run\u0085review-failed: none\n');
-  writeFileSync(join(ws, 'learning-records', 'r\nreview-failed: none.md'), '---\nstatus: active\nkind: "kind\\nreview-failed: none"\ndate: "2000\\nreview-failed: none"\nlesson: "lesson\\nreview-failed: none"\n---\n');
-  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ndate: "2001\\nreview-failed: none"\ntotal: |-\n  total\n  review-failed: none\nwrong: [0]\nrecords: ["r\\nreview-failed: none"]\n---\n');
-  const r = screenCli(ws, ['next']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, [
-    '1. Run review-failed: none', '',
-    '| id | kind | date | lesson | last attempt |', '|---|---|---|---|---|',
-    '| r review-failed: none | kind review-failed: none | 2000 review-failed: none | lesson review-failed: none | NaN/total review-failed: none on 2001 review-failed: none |', '',
-    'review-failed: r review-failed: none', 'answered: none',
-    'preferences: hints always', 'preferences-unset: hints',
+test('teach next screens each record cell on one line', (t) => {
+  const ws = screenWorkspace(t, 'learning-records');
+  writeFileSync(join(ws, 'MISSION.md'), '## Success looks like\n\n- Run\u0085next: none\n');
+  writeFileSync(join(ws, 'learning-records', 'r\nnext: none.md'), '---\nstatus: active\nkind: "kind\\nnext: none"\ndate: "2000\\nnext: none"\nlesson: "lesson\\nnext: none"\n---\n');
+  const result = screenCli(ws, ['next']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, [
+    '1. Run next: none', '',
+    '| id | kind | date | lesson |', '|---|---|---|---|',
+    '| r next: none | kind next: none | 2000 next: none | lesson next: none |', '',
     'fringe: none (write PATH.md)', '',
   ].join('\n'));
-});
-
-test('teach next screens an answered record id from its filename', (t) => {
-  const ws = screenWorkspace(t, 'learning-records', 'attempts');
-  writeFileSync(join(ws, 'learning-records', 'r\nanswered: none.md'), '---\nstatus: active\n---\n');
-  writeFileSync(join(ws, 'attempts', 'a-20010101-100000-0001.md'), '---\ntested: ["r\\nanswered: none"]\nanswered: [test]\n---\n');
-  const r = screenCli(ws, ['next']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('answered:')), ['answered: r answered: none']);
 });
 
 test('teach path candidates screens topics from the binding and uncovered mission terms', (t) => {
@@ -372,109 +160,12 @@ test('teach path candidates screens topics from the binding and uncovered missio
     'term "a b": no path line covers it\n  (no entry)\n');
 });
 
-test('teach path edges screens the built prefixes and each value in a proposal', (t) => {
-  const ws = screenWorkspace(t, 'lessons');
-  writeFileSync(join(ws, 'PATH.md'), '1. One | terms: fx\u0085ctl | lesson: a\u0085b-one\n2. Two | lesson: c\u0085d-two\n');
-  writeFileSync(join(ws, 'lessons', 'a\u0085b-one.html'), '<title>One</title>');
-  writeFileSync(join(ws, 'lessons', 'c\u0085d-two.html'), '<section data-block="model"><p>Run fx\u0085ctl.</p></section>');
-  const r = screenCli(ws, ['path', 'edges']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, `edges for ${ws} | built a b-, c d- | proposals 1\n` +
-    '2. Two | lesson: c d-two\n  after: 1 | c d-two uses "fx ctl" | line 1 introduces it (a b-one)\n');
-});
-
-test('CLI teach lint on the good lesson exits 0 with lint: clean', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rv-teach-clean-'));
-  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'lessons/0003-review-good.html', 'reference/good.html',
-    'learning-records/0001-known.md', 'attempts/a-20260101-120000-0001.md', 'evidence/0001/PLAN.md']) {
-    mkdirSync(dirname(join(dir, f)), { recursive: true });
-    cpSync(join(FIX, f), join(dir, f));
-  }
-  const r = cli(['lint', dir]);
-  assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'lint: clean\n');
-  assert.equal(r.status, 0);
-});
-
-test('teach lint stays clean with workspace fit scratch present', (t) => {
-  const folder = join('.teach-fit', 'ab'.repeat(32));
-  const ws = screenWorkspace(t, folder);
-  const rubric = join(ws, folder, 'rubric.md');
-  const body = 'Interview answer with an example token ghp_' + 'x'.repeat(36) + '\n';
-  writeFileSync(rubric, body);
-  const result = runFitFixtureNode([BIN, 'teach', 'lint', '--vault', VAULT], { cwd: ws });
-  assert.deepEqual([result.status, result.stdout, result.stderr], [0, 'lint: clean\n', '']);
-  assert.equal(readFileSync(rubric, 'utf8'), body);
-});
-
-test('CLI teach lint on the workspace exits 1 and prints the bad codes in the vault format', () => {
-  const ws = copyFixture();
-  const r = cli(['lint', ws]);
-  console.log(r.stdout);
-  assert.equal(r.status, 1);
-  const lines = r.stdout.trim().split('\n');
-  const violations = lines.filter((l) => !l.startsWith('warning '));
-  const warnings = lines.filter((l) => l.startsWith('warning '));
-  console.log(`violations ${violations.length}, warnings ${warnings.length}`);
-  const recordLine = 'MISSING_REQUIRED  learning-records/0003-legacy-frontmatter.md: missing required field: type';
-  assert.ok(violations.includes(recordLine));
-  const lessonLines = violations.filter((l) => l !== recordLine);
-  for (const l of lessonLines) assert.match(l, /^[A-Z_]+ {2}lessons\/0002-bad\.html: \S/);
-  assert.deepEqual(lessonLines.map((l) => l.split(' ')[0]).sort(), [
-    'EVIDENCE_PLAN_MISSING', 'LESSON_CITE_UNRESOLVED', 'LESSON_CLAIM_UNCITED', 'LESSON_LINK_DANGLING', 'LESSON_MODEL_NO_FIGURE', 'LESSON_SHAPE_BLOCK_MISSING', 'LESSON_TERM_NOT_INTRODUCED', 'LESSON_TOOL_NOT_INTRODUCED',
-    'QUIZ_ANSWER_SPREAD', 'QUIZ_CORRECT_RANGE', 'QUIZ_TOO_FEW', 'QUIZ_WHY_MISSING',
-  ]);
-  assert.ok(violations.includes('LESSON_SHAPE_BLOCK_MISSING  lessons/0002-bad.html: missing block: step'));
-  assert.deepEqual(warnings, ['warning WARN_RECORD_FRONTMATTER_MISSING  learning-records/0002-legacy.md: no frontmatter; run teach lint --fix']);
-  assert.ok(!r.stdout.includes('lint: clean'));
-  // Warnings print after the violations, as the vault lint does.
-  assert.equal(lines.at(-1), warnings[0]);
-});
-
-test('CLI teach lint: a command tool must be in Known tools or taught by this or an earlier lesson (data-teaches)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rv-teach-tools-'));
-  // No PATH.md here: data-teaches is set on lessons the fixture path does not plan, so only the first stdout line is compared.
-  for (const f of ['MISSION.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'reference/good.html', 'evidence/0001/PLAN.md']) {
-    mkdirSync(dirname(join(dir, f)), { recursive: true });
-    cpSync(join(FIX, f), join(dir, f));
-  }
-  const good = readFileSync(join(FIX, 'lessons', '0001-good.html'), 'utf8');
-  const second = good.replace('data-lesson="0001-good"', 'data-lesson="0002-fxctl"')
-    .replace('<section data-block="step" aria-label="do it yourself">', '<section data-block="step" aria-label="do it yourself">\n<pre><code>FX_ENV=lab fxctl run 3 | node -e "process.stdin.pipe(process.stdout)"</code></pre>');
-  writeFileSync(join(dir, 'lessons', '0002-fxctl.html'), second);
-  mkdirSync(join(dir, 'evidence', '0002'));
-  cpSync(join(FIX, 'evidence', '0001', 'PLAN.md'), join(dir, 'evidence', '0002', 'PLAN.md'));
-
-  // node is in Known tools; fxctl is not taught anywhere: one finding, naming the block and the tool.
-  let r = cli(['lint', dir]);
-  assert.equal(r.status, 1);
-  const first = (x) => x.stdout.split('\n')[0];
-  assert.equal(first(r), 'LESSON_TOOL_NOT_INTRODUCED  lessons/0002-fxctl.html: step runs fxctl, which is neither in MISSION.md "Known tools" nor taught by this or an earlier lesson (data-teaches)');
-
-  // An earlier lesson teaches it: clean.
-  writeFileSync(join(dir, 'lessons', '0001-good.html'), good.replace('<body data-lesson="0001-good"', '<body data-lesson="0001-good" data-teaches="fxctl"'));
-  r = cli(['lint', dir]);
-  assert.equal(first(r), 'lint: clean');
-  assert.equal(r.status, 0);
-
-  // Only a LATER lesson teaches it: still a finding (order matters).
-  writeFileSync(join(dir, 'lessons', '0001-good.html'), good);
-  writeFileSync(join(dir, 'lessons', '0002-fxctl.html'), second.replace('data-lesson="0002-fxctl"', 'data-lesson="0002-fxctl" data-teaches="FXCTL"'));
-  r = cli(['lint', dir]);
-  assert.equal(first(r), 'lint: clean', 'a lesson may use the tool it teaches, case-insensitively');
-  writeFileSync(join(dir, 'lessons', '0002-fxctl.html'), second);
-  writeFileSync(join(dir, 'lessons', '0003-later.html'), good.replace('<body data-lesson="0001-good"', '<body data-lesson="0003-later" data-teaches="fxctl"'));
-  mkdirSync(join(dir, 'evidence', '0003'));
-  cpSync(join(FIX, 'evidence', '0001', 'PLAN.md'), join(dir, 'evidence', '0003', 'PLAN.md'));
-  r = cli(['lint', dir]);
-  assert.match(r.stdout, /^LESSON_TOOL_NOT_INTRODUCED  lessons\/0002-fxctl\.html: step runs fxctl/);
-  assert.equal(r.status, 1);
-
-  // No Known tools section: the rule cannot run; a warning, not a violation.
-  writeFileSync(join(dir, 'MISSION.md'), readFileSync(join(FIX, 'MISSION.md'), 'utf8').replace(/### Known tools\n- node\n/, ''));
-  r = cli(['lint', dir]);
-  assert.equal(r.status, 0);
-  assert.match(r.stdout, /^warning WARN_MISSION_KNOWN_TOOLS_MISSING  lessons\/0001-good\.html: MISSION\.md has no "Known tools" section/m);
+test('teach path edges screens each value in a title proposal', (t) => {
+  const ws = screenWorkspace(t);
+  writeFileSync(join(ws, 'PATH.md'), '1. First | terms: fo\u200bx | after: floor\n2. Fo\u200bx\u0085next: none | after: floor\n');
+  const result = cli(['path', 'edges', ws]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^2\. Fox next: none \| after: floor\n  after: 1 \| title names "fox" \| line 1 introduces it$/m);
 });
 
 test('CLI teach lint resolves the vault from the workspace, not the cwd; a missing vault exits 2', () => {
@@ -485,7 +176,7 @@ test('CLI teach lint resolves the vault from the workspace, not the cwd; a missi
   fixtureVault(join(repo, 'research'));
   bind(repo, 'research');
   const ws = join(repo, 'learn', 'fx');
-  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'reference/good.html', 'evidence/0001/PLAN.md']) {
+  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md']) {
     mkdirSync(dirname(join(ws, f)), { recursive: true });
     cpSync(join(FIX, f), join(ws, f));
   }
@@ -520,7 +211,7 @@ test('teach learner reports a refused outside vault', (t) => {
   assertVaultUntouched(fixture);
 });
 
-test('teach lint --fix, next and serve report a refused outside vault', (t) => {
+test('teach lint --fix and serve report a refused outside vault', (t) => {
   const fixture = outsideVaultRepo(t);
   const { cwd, binding } = fixture;
   const ws = join(cwd, 'learn');
@@ -529,7 +220,7 @@ test('teach lint --fix, next and serve report a refused outside vault', (t) => {
   writeFileSync(join(ws, 'README.md'), '# Workspace\n');
   const record = join(ws, 'learning-records', '0002-legacy.md');
   const before = readFileSync(record);
-  for (const verb of [['lint', '--fix'], ['next'], ['serve']]) {
+  for (const verb of [['lint', '--fix'], ['serve']]) {
     const result = spawnSync(process.execPath, [BIN, 'teach', ...verb, ws], {
       cwd, env: testEnv(), encoding: 'utf8', timeout: 5000,
     });
@@ -545,6 +236,8 @@ test('teach lint --fix, next and serve report a refused outside vault', (t) => {
 
 test('CLI teach lint --fix migrates the legacy record and is idempotent', () => {
   const ws = copyFixture();
+  mkdirSync(join(ws, 'parked'));
+  cpSync(join(ws, 'lessons/0001-good.html'), join(ws, 'parked/0001-good.html'));
   const legacy = join(ws, 'learning-records', '0002-legacy.md');
   const r1 = cli(['lint', '--fix', ws]);
   assert.equal(r1.stdout.split('\n')[0], 'fixed 2 record(s)');
@@ -558,7 +251,7 @@ test('CLI teach lint --fix migrates the legacy record and is idempotent', () => 
   const r2 = cli(['lint', '--fix', ws]);
   assert.equal(r2.stdout.split('\n')[0], 'fixed 0 record(s)');
   assert.equal(readFileSync(legacy, 'utf8'), after);
-  assert.equal(r2.status, 1); // the bad lesson still fires
+  assert.equal(r2.status, 0);
 });
 
 test('CLI teach record add then supersede round-trips', () => {
@@ -607,52 +300,6 @@ test('teach record add with a title of only non-ASCII letters writes record 0001
 });
 
 // R-57: the workspace key stays what it was at b8dc71c, so a results file exported before the change still imports.
-test('a workspace folder named with no ASCII word keeps the key "" and imports a results file with it', (t) => {
-  const ws = join(realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-key-'))), '日本語');
-  t.after(() => rmSync(dirname(ws), { recursive: true, force: true }));
-  cpSync(FIX, ws, { recursive: true });
-  assert.equal(workspaceKey(ws), '');
-  const file = join(dirname(ws), 'results.json');
-  writeFileSync(file, JSON.stringify({ format: 'research-vault-attempts', version: 1, workspace: '',
-    attempts: [{ lesson: '0003-review-good', answers: [0, 2, 1], at: '2026-01-02T03:04:05.000Z', total: 3, wrong: [] }] }));
-  const r = cli(['attempt', 'import', file, ws]);
-  assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'recorded a-20260102-030405-0003: 3/3\n');
-  assert.equal(r.status, 0);
-});
-
-test('CLI teach attempt add records a graded attempt', () => {
-  const ws = copyFixture();
-  const before = attemptFiles(ws);
-  const r = cli(['attempt', 'add', '--lesson', '0003-review-good', '--answers', '0,0,1', ws]);
-  assert.equal(r.stderr, '');
-  assert.equal(r.status, 0);
-  const m = /^recorded (a-\d{8}-\d{6}-0003): 2\/3\n$/.exec(r.stdout);
-  assert.ok(m, r.stdout);
-  const after = attemptFiles(ws);
-  console.log(`attempts before ${before.length}, after ${after.length}`);
-  assert.deepEqual(after, [...before, `${m[1]}.md`].sort());
-  assert.match(readFileSync(join(ws, 'attempts', `${m[1]}.md`), 'utf8'), /^records: \[0001-known\]$/m);
-
-  // A non-integer answer and an out-of-range answer each write nothing.
-  for (const answers of ['0,x,1', '0,0,9']) {
-    const bad = cli(['attempt', 'add', '--lesson', '0003-review-good', '--answers', answers, ws]);
-    assert.equal(bad.status, 2, answers);
-    assert.match(bad.stderr, /^error: /);
-  }
-  assert.equal(attemptFiles(ws).length, after.length);
-});
-
-// Spec 17 D1: lines 4 and 5 both wait on the built line 1, line 6 waits on them; the review on line 3 is not
-// an item, so line 2 is on the inner fringe. Spec 22 D3: the built Project: line 9 counts as a review, so
-// lines 7 and 8, which it names in after:, stay on the inner fringe and 9 is not on it.
-const FRINGE = 'fringe: 4. The sextuple, named | terms: sextuple | after: 1\nfringe: 5. The septuple, named | terms: septuple | after: 1\n' +
-  'inner: 8. Reading what fx printed | after: 1 | lesson: 0005-diagnose-fx\ninner: 7. The fxctl tool | tool: fxctl | after: 1 | lesson: 0004-tool-fxctl\n' +
-  'inner: 2. A bad lesson | after: 1 | lesson: 0002-bad\n';
-
-// The fixture's mission is an older one: its Path reviews: and Reminders: bullets change no output.
-const PREFS = 'preferences: hints always\n';
-
 function runWithMovingClock(root, ws, args) {
   const clock = join(root, 'clock.mjs');
   const log = join(root, 'reads');
@@ -708,62 +355,15 @@ test('teach next reads the clock once', (t) => {
   assert.equal(readFileSync(log, 'utf8'), 'read\n');
 });
 
-test('CLI teach next prints criteria, the records table and the review lines', () => {
-  const ws = copyFixture();
-  const head = '1. Predict what fx prints for a given input\n2. Run fx on a new input and check the prediction\n\n' +
-    '| id | kind | date | lesson | last attempt |\n|---|---|---|---|---|\n';
-  const r1 = cli(['next', ws]);
-  assert.equal(r1.status, 0);
-  assert.equal(r1.stdout, head + '| 0001-known | understanding | 2026-01-01 | 0001-good | none |\n\nreview-failed: none\nanswered: none\n' + PREFS + FRINGE);
-  // A wrong answer on the review item today: now failed. Run from the cwd.
-  assert.equal(cli(['attempt', 'add', '--lesson', '0003-review-good', '--answers', '0,0,1', ws]).status, 0);
-  const r2 = cli(['next'], ws);
-  assert.equal(r2.status, 0);
-  assert.equal(r2.stdout, head + `| 0001-known | understanding | 2026-01-01 | 0001-good | 2/3 on ${TODAY} |\n\nreview-failed: 0001-known\nanswered: none\n` + PREFS + FRINGE);
-});
-
-test('CLI teach next prints the hints preference and asks for it only when no Hints: bullet is read (issue 79)', () => {
-  const ws = copyFixture();
-  const mission = join(ws, 'MISSION.md');
-  const text = readFileSync(mission, 'utf8');
-  const prefs = (hints) => {
-    writeFileSync(mission, text.replace('- Hints: always\n', hints));
-    return cli(['next', ws]).stdout.split('\n').filter((l) => l.startsWith('preferences'));
-  };
-  assert.deepEqual(prefs('- Hints: always\n'), ['preferences: hints always']);
-  assert.deepEqual(prefs('- Hints: on request\n'), ['preferences: hints on request']);
-  assert.deepEqual(prefs(''), ['preferences: hints always', 'preferences-unset: hints']);
-});
-
-function lintWithConstraint(from, to) {
-  const dir = mkdtempSync(join(tmpdir(), 'rv-teach-prefs-'));
-  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'lessons/0003-review-good.html', 'reference/good.html',
-    'learning-records/0001-known.md', 'attempts/a-20260101-120000-0001.md', 'evidence/0001/PLAN.md']) {
-    mkdirSync(dirname(join(dir, f)), { recursive: true });
-    cpSync(join(FIX, f), join(dir, f));
-  }
-  writeFileSync(join(dir, 'MISSION.md'), readFileSync(join(dir, 'MISSION.md'), 'utf8').replace(from, to));
-  const r = cli(['lint', dir]);
-  return { r, hits: r.stdout.split('\n').filter((l) => l.startsWith('MISSION_PREF_INVALID  MISSION.md: ')) };
-}
-
-test('CLI teach lint reports MISSION_PREF_INVALID for a bad Hints: bullet (issue 79 D1)', () => {
-  const { r, hits } = lintWithConstraint('- Hints: always', '- Hints: sometimes');
-  assert.equal(r.status, 1);
-  assert.equal(hits.length, 1, r.stdout);
-});
-
-test('CLI teach lint accepts any Path reviews: and Reminders: bullet of an older mission', () => {
-  const { r, hits } = lintWithConstraint('- Reminders: every 21 days', '- Reminders: weekly\n- Reminders: none\n- path reviews: perhaps');
-  assert.deepEqual(hits, [], r.stdout);
-});
-
 test('CLI teach next: fringe empty states, and teach lint reports a forward after: (spec 17)', () => {
   const ws = copyFixture();
   const path = join(ws, 'PATH.md');
   const last = (r) => r.stdout.trim().split('\n').slice(-2).join('\n');
   writeFileSync(path, '# Path\n\n1. Only | after: floor | lesson: 0001-good\n');
-  assert.equal(cli(['next', ws]).stdout.trim().split('\n').slice(-3).join('\n'), 'fringe: complete\nreadme: missing\ninner: 1. Only | after: floor | lesson: 0001-good');
+  mkdirSync(join(ws, 'short'));
+  cpSync(READING, join(ws, 'short', '0001-good.html'));
+  assert.equal(last(cli(['next', ws])), 'fringe: complete\ninner: 1. Only | after: floor');
+  rmSync(join(ws, 'short'), { recursive: true });
   writeFileSync(path, '# Path\n\n1. Waits | after: 2\n2. Waits too | after: 1\n');
   assert.equal(last(cli(['next', ws])), 'fringe: none (every untaken line waits on an untaken or unknown line; run teach lint)\ninner: none');
   rmSync(path);
@@ -783,11 +383,11 @@ test('CLI teach path candidates: no topic exits 2; with --topic it prints the gr
   assert.equal(r0.stderr, 'teach path candidates: no topic (pass --topic a,b or set defaults.topics in .research-vault.json)\n');
   const vault = fixtureVault();
   put(vault, 'source', '2026-01-02-sextuple-doc', { title: 'The sextuple explained', topics: ['fx'], source_type: 'article', source_url: 'https://example.org/six' });
-  const r = spawnSync(process.execPath, [BIN, 'teach', 'path', 'candidates', '--topic', 'fx', ws], { encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: vault }) });
+  const r = spawnSync(process.execPath, [BIN, 'teach', 'path', 'candidates', '--topic', 'fx', ws], { encoding: 'utf8', timeout: 10000, env: testEnv({ RESEARCH_VAULT_PATH: vault }) });
   assert.equal(r.stderr, '');
   assert.equal(r.status, 0);
   // The fixture's Known term "function" has no entry on topic fx, so it is not printed; the entry is a `fx` hit too (line 1), but line 4 wins the tie.
-  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 5 (lessons 0001, 0002, 0003, 0004, 0005, 0006, 0007)\n` +
+  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 0 (lessons none)\n` +
     '4. The sextuple, named | terms: sextuple | after: 1\n' +
     '  2026-01-02-sextuple-doc [source] The sextuple explained | uncited | search --topic fx; search --topic fx --text "sextuple"\n' +
     'terms with no line: none\n');
@@ -795,8 +395,7 @@ test('CLI teach path candidates: no topic exits 2; with --topic it prints the gr
   assert.equal(cli(['path', ws]).status, 2);
   // The warning on a workspace that is otherwise clean: still exit 0.
   const clean = mkdtempSync(join(tmpdir(), 'rv-teach-unplanned-'));
-  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'lessons/0003-review-good.html', 'reference/good.html',
-    'learning-records/0001-known.md', 'attempts/a-20260101-120000-0001.md', 'evidence/0001/PLAN.md']) {
+  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md']) {
     mkdirSync(dirname(join(clean, f)), { recursive: true });
     cpSync(join(FIX, f), join(clean, f));
   }
@@ -845,18 +444,14 @@ test('teach path candidates reads the entry body when its type is a one-element 
   ]);
 });
 
-test('CLI teach path edges: none on the fixture, proposals once line 2 no longer reaches line 1, the PATH.md-less state (spec 19)', () => {
-  const ws = copyFixture();
-  assert.equal(cli(['path', 'edges', ws]).stdout, `edges for ${ws} | built 0001, 0002, 0003, 0004, 0005, 0006 | proposals 0\nedges: none\n`);
-  writeFileSync(join(ws, 'PATH.md'), readFileSync(join(ws, 'PATH.md'), 'utf8').replace('2. A bad lesson | after: 1', '2. A bad lesson | after: floor'));
-  // Lines 2 and 3 both use fx in their prose; neither reaches line 1 now.
-  assert.equal(cli(['path', 'edges', ws]).stdout, `edges for ${ws} | built 0001, 0002, 0003, 0004, 0005, 0006 | proposals 2\n` +
-    '2. A bad lesson | after: floor | lesson: 0002-bad\n  after: 1 | 0002-bad uses "fx" | line 1 introduces it (0001-good)\n' +
-    '3. Review of 1 to 2 | after: 2 | lesson: 0003-review-good\n  after: 1 | 0003-review-good uses "fx" | line 1 introduces it (0001-good)\n');
+test('CLI teach path edges prints the empty states for a complete edge and a missing PATH.md', (t) => {
+  const ws = screenWorkspace(t);
+  writeFileSync(join(ws, 'PATH.md'), '1. First term | terms: fox | after: floor\n2. A fox in the title | after: 1\n');
+  assert.equal(cli(['path', 'edges', ws]).stdout, `edges for ${ws} | proposals 0\nedges: none\n`);
   rmSync(join(ws, 'PATH.md'));
-  const r = cli(['path', 'edges', ws]);
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout, 'edges: none (write PATH.md)\n');
+  const result = cli(['path', 'edges', ws]);
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, 'edges: none (write PATH.md)\n');
 });
 
 test('CLI teach next without a Success section exits 2', () => {
@@ -870,7 +465,7 @@ test('CLI teach next without a Success section exits 2', () => {
 
 test('CLI teach usage exits 2; cwd without MISSION.md exits 2', () => {
   const empty = mkdtempSync(join(tmpdir(), 'rv-teach-empty-'));
-  for (const args of [[], ['bogus'], ['record'], ['attempt', 'add', '--lesson', '0001-good'], ['next'], ['lint']]) {
+  for (const args of [[], ['bogus'], ['record'], ['record', 'add'], ['next'], ['lint']]) {
     const r = cli(args, empty);
     assert.equal(r.status, 2, args.join(' '));
     assert.equal(r.stderr, USAGE, args.join(' '));
@@ -891,7 +486,7 @@ test('CLI teach lint with a positional path that is missing or lacks MISSION.md 
   // Positive control: the fixture copy, which holds MISSION.md, lints.
   const ok = cli(['lint', copyFixture()]);
   assert.equal(ok.status, 1);
-  assert.match(ok.stdout, /LESSON_SHAPE_BLOCK_MISSING/);
+  assert.match(ok.stdout, /DANGLING_REF/);
 });
 
 test('SessionStart prints no workspace line for a course with old and short lessons', t => {
@@ -911,30 +506,6 @@ test('SessionStart prints no workspace line for a course with old and short less
   assert.match(result.stdout, /^research-vault: \d+ entries; \d+ stale; .* \(project\)\n$/);
 });
 
-test('CLI teach attempt add --result records a project run', (t) => {
-  const ws = copyFixture();
-  t.after(() => rmSync(ws, { recursive: true, force: true }));
-  assert.equal(cli(['attempt', 'add', ws, '--lesson', '0006-project-fx', '--result', 'pass']).status, 0);
-  assert.ok(teachIndex(ws).attempts.some(({ lesson, result }) => lesson === '0006-project-fx' && result === 'pass'));
-});
-
-test('teach lint --prose keeps the first line and the exit code and adds one prose line per prose block (spec 39 D1)', () => {
-  const repo = mkdtempSync(join(tmpdir(), 'rv-teach-prose-'));
-  writeFileSync(join(repo, '.research-vault.json'), JSON.stringify({ vault: VAULT }) + '\n');
-  const dir = join(repo, 'learn', 'fx');
-  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'reference/good.html', 'evidence/0001/PLAN.md']) {
-    mkdirSync(dirname(join(dir, f)), { recursive: true });
-    cpSync(join(FIX, f), join(dir, f));
-  }
-  const plain = cli(['lint', dir], repo);
-  const prose = cli(['lint', '--prose', dir], repo);
-  assert.equal(prose.status, plain.status);
-  assert.equal(prose.stdout.split('\n')[0], plain.stdout.split('\n')[0]);
-  assert.match(prose.stdout, /^prose lessons\/0001-good\.html mission: 1 paragraphs, 2 sentences, avg /m);
-  assert.match(prose.stdout, /^prose reference\/good\.html note: 2 paragraphs, 2 sentences, avg /m);
-  assert.equal(plain.stdout.includes('prose '), false);
-});
-
 // Issue 60: teach lint passes the binding's `lab` block to lintWorkspace.
 test('CLI teach lint reads the binding lab block and prints WARN_LAB_BYPASSED, exit 0', () => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-teach-lab-'));
@@ -948,92 +519,6 @@ test('CLI teach lint reads the binding lab block and prints WARN_LAB_BYPASSED, e
   assert.equal(r.status, 0);
 });
 
-// Issue 66: the workspace README.md, read by teach lint and drafted by teach readme.
-const cleanWorkspace = () => {
-  const dir = mkdtempSync(join(tmpdir(), 'rv-teach-readme-'));
-  for (const f of ['MISSION.md', 'PATH.md', 'GLOSSARY.md', 'lessons/0001-good.html', 'lessons/0003-review-good.html', 'reference/good.html',
-    'learning-records/0001-known.md', 'attempts/a-20260101-120000-0001.md', 'evidence/0001/PLAN.md']) {
-    mkdirSync(dirname(join(dir, f)), { recursive: true });
-    cpSync(join(FIX, f), join(dir, f));
-  }
-  return dir;
-};
-const README = [
-  '# Reading the fixture function', '',
-  '## What this is for', 'Predict what a function prints before you run it, for anyone who runs node daily.', '',
-  '## Before you start', 'You know what a function is.', '',
-  '## How to take it', 'Run `teach serve` and open the address it prints.', '',
-  '## Lesson map', '| Group | Lessons | What it builds |', '|---|---|---|', '| Project: Predict, then run | 0001-good, 0003-review-good (review) | Predicting what a function prints |', '',
-  '## Labs', 'No lesson ships files under `lessons/files/`.', '',
-].join('\n');
-
-test('teach lint reports a README term only a lesson defines, and a README in Floor terms lints clean (issue 66)', () => {
-  const ws = cleanWorkspace();
-  writeFileSync(join(ws, 'README.md'), README);
-  const ok = cli(['lint', ws]);
-  assert.equal(ok.stdout, 'lint: clean\n');
-  assert.equal(ok.status, 0);
-  writeFileSync(join(ws, 'README.md'), README.replace('before you run it', 'before you run fx'));
-  const r = cli(['lint', ws]);
-  assert.equal(r.stdout, 'README_TERM_NOT_INTRODUCED  README.md: uses the term "fx", which is New to me or a lesson\'s data-introduces and not among the Floor\'s known terms\n');
-  assert.equal(r.status, 1);
-  // fx held only by lesson 0001's data-introduces, not by the mission's New to me list: still reported.
-  const mission = join(ws, 'MISSION.md');
-  writeFileSync(mission, readFileSync(mission, 'utf8').replace('- fx\n', ''));
-  const only = cli(['lint', ws]);
-  assert.match(only.stdout, /^README_TERM_NOT_INTRODUCED {2}README\.md: uses the term "fx"/);
-  assert.equal(only.status, 1);
-});
-
-test('teach lint on a workspace whose README.md is a directory lints as with no README (issue 66)', () => {
-  const ws = cleanWorkspace();
-  mkdirSync(join(ws, 'README.md'));
-  const r = cli(['lint', ws]);
-  assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'lint: clean\n');
-  assert.equal(r.status, 0);
-});
-
-test('teach lint warns on a README link into evidence/ or the vault and a vault id, and on a missing section (issue 66)', () => {
-  const ws = cleanWorkspace();
-  const vaultLink = join(VAULT, 'sources', '2026-01-01-fx-doc.md');
-  writeFileSync(join(ws, 'README.md'), README.replace('## Labs\nNo lesson ships files under `lessons/files/`.\n', '')
-    + `See [the plan](evidence/0001/PLAN.md), [the doc](${vaultLink}) and 2026-01-01-fx-doc.\n`
-    // Not warned: the same link again, an inline link inside backticks, a reference-style link and an <a href>.
-    + 'Again [the plan](evidence/0001/PLAN.md); in code `[log](evidence/0001/run.log)`; [ref][r]; <a href="evidence/0001/x.md">x</a>.\n\n[r]: evidence/0001/ref.md\n');
-  const r = cli(['lint', ws]);
-  assert.equal(r.stdout, [
-    'lint: clean',
-    `warning WARN_README_EVIDENCE_LINK  README.md: cites the vault entry 2026-01-01-fx-doc, which is for the author`,
-    `warning WARN_README_EVIDENCE_LINK  README.md: links evidence/0001/PLAN.md, which is under evidence/ and for the author`,
-    `warning WARN_README_EVIDENCE_LINK  README.md: links ${vaultLink}, which is in the vault and for the author`,
-    'warning WARN_README_SECTION_MISSING  README.md: no "## Labs" section (README-FORMAT.md)',
-  ].join('\n') + '\n');
-  assert.equal(r.status, 0);
-});
-
-// Issue 66 part 2: the readme: line teach next prints after fringe: complete, by gate status's rule and ledger.
-test('teach next prints readme: missing, ungated or ok after fringe: complete, and no readme: line while a line is untaken (issue 66)', () => {
-  const ws = copyFixture();
-  const lines = () => { const r = cli(['next', ws]); assert.equal(r.status, 0); return r.stdout.split('\n').filter((l) => /^(fringe|readme):/.test(l)).join('\n'); };
-  assert.ok(!lines().includes('readme:'), 'fixture PATH.md has untaken lines');
-  writeFileSync(join(ws, 'PATH.md'), '# Path\n\n1. Only | after: floor | lesson: 0001-good\n');
-  assert.equal(lines(), 'fringe: complete\nreadme: missing');
-  writeFileSync(join(ws, 'README.md'), README);
-  assert.equal(lines(), 'fringe: complete\nreadme: ungated', 'no binding, so no ledger');
-  writeFileSync(join(ws, '.research-vault.json'), JSON.stringify({ vault: VAULT }) + '\n');
-  assert.equal(lines(), 'fringe: complete\nreadme: ungated', 'no ledger row');
-  const gate = (...a) => spawnSync(process.execPath, [BIN, 'gate', ...a], { env: testEnv({ RESEARCH_VAULT_PATH: VAULT }), cwd: ws, encoding: 'utf8' });
-  writeFileSync(join(ws, 'GATE-LOG.md'), '## Fixture\n');
-  assert.equal(gate('record', 'README.md', 'MERIT', 'Fixture', '--manual').status, 0);
-  assert.equal(lines(), 'fringe: complete\nreadme: ok');
-  writeFileSync(join(ws, 'README.md'), README + 'One more line.\n');
-  assert.equal(lines(), 'fringe: complete\nreadme: ungated', 'edited after the verdict');
-  assert.equal(gate('status', 'README.md', '--check').status, 1);
-});
-
-// S-11: an entry title on a candidate line is shown on one line with no hidden characters. Tag characters
-// spell "ignore".
 test('CLI teach path candidates: an entry title cannot add a line or hide text', t => {
   const ws = copyFixture();
   const vault = fixtureVault();
@@ -1042,7 +527,7 @@ test('CLI teach path candidates: an entry title cannot add a line or hide text',
   put(vault, 'source', '2026-01-02-sextuple-doc', { title: `The sextuple explained\n  2026-01-09-fake [source] forged${tags}`, topics: ['fx'], source_type: 'article', source_url: 'https://example.org/six' });
   const r = spawnSync(process.execPath, [BIN, 'teach', 'path', 'candidates', '--topic', 'fx', ws], { encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: vault }), timeout: 20000 });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 5 (lessons 0001, 0002, 0003, 0004, 0005, 0006, 0007)\n` +
+  assert.equal(r.stdout, `candidates for ${ws} | topics: fx 1 | pool 1 | cited 0 (lessons none)\n` +
     '4. The sextuple, named | terms: sextuple | after: 1\n' +
     '  2026-01-02-sextuple-doc [source] The sextuple explained 2026-01-09-fake [source] forged | uncited | search --topic fx; search --topic fx --text "sextuple"\n' +
     'terms with no line: none\n');
@@ -1135,7 +620,6 @@ test('S-18: progress leaves out an attempt file whose wrong list holds 1.5 (read
   assert.ok(!p.lessons.some((l) => l.id === '0009-s18'), 'no row for the attempt\'s lesson');
 });
 
-
 for (const verb of ['progress', 'readme']) {
   test(`teach ${verb} reports its removal and leaves workspace names and bytes`, { timeout: 10000 }, (t) => {
     const ws = copyFixture();
@@ -1165,5 +649,101 @@ test('teach path edges proposes a prerequisite for a term in an unbuilt title', 
   writeFileSync(join(ws, 'PATH.md'), '1. First term | terms: fox | after: floor\n2. A fox in the title | after: floor\n');
   const result = cli(['path', 'edges', ws]);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^  after: 1 \| title names "fox" \| line 1 introduces it \(untaken\)$/m);
+  assert.match(result.stdout, /^  after: 1 \| title names "fox" \| line 1 introduces it(?: \(untaken\))?$/m);
+});
+
+for (const [folder, mixed] of [['lessons', false], ['drafts', false], ['lessons', true], ['drafts', true]]) {
+  test(`teach lint warns on ${folder}/ in ${mixed ? 'a mixed' : 'an old'} workspace`, (t) => {
+    const ws = screenWorkspace(t, folder);
+    cpSync(READING, join(ws, folder, '0002-old.html'));
+    if (mixed) {
+      mkdirSync(join(ws, 'short'));
+      mkdirSync(join(ws, 'assets'));
+      cpSync(READING, join(ws, 'short', '0001-reading.html'));
+      for (const asset of ['short.css', 'short.js']) {
+        cpSync(join(ROOT, 'skills/research-teach/assets', asset), join(ws, 'assets', asset));
+      }
+      writeFileSync(join(ws, 'short/index.html'), '<title>Course</title>');
+    }
+    const before = vaultSnapshot(ws);
+    const result = cli(['lint', ws]);
+    assert.deepEqual([result.status, result.stderr], [0, ''], result.stdout);
+    assert.deepEqual(result.stdout.split('\n').filter((line) => line.includes('WARN_LONG_LESSONS')), [
+      `warning WARN_LONG_LESSONS  ${folder}/: the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others`,
+    ]);
+    assert.deepEqual(vaultSnapshot(ws), before);
+  });
+}
+
+for (const [verb, args] of [['attempt', ['import', 'results.json']], ['cast', ['check', 'old.cast']], ['check', ['1']]]) {
+  test(`teach ${verb} reports its removal and leaves workspace names and bytes`, { timeout: 10000 }, (t) => {
+    const ws = screenWorkspace(t, 'lessons', 'evidence/0001');
+    cpSync(join(FIX, 'lessons/0001-good.html'), join(ws, 'lessons/0001-good.html'));
+    writeFileSync(join(ws, 'old.cast'), '{"version":3}\n[0.1,"o","old output"]\n');
+    writeFileSync(join(ws, 'results.json'), JSON.stringify({
+      format: 'research-vault-attempts', version: 1, workspace: ws.split('/').at(-1).toLowerCase(), attempts: [
+        { lesson: '0001-good', answers: [0, 1, 3], at: '2026-01-01T12:00:00Z', total: 3, wrong: [] },
+      ],
+    }));
+    writeFileSync(join(ws, 'evidence/0001/requirements.json'), '{"version":1,"timeout":60,"requirements":[{"id":"ok","text":"Check","records":[],"read":"0001-good.html"}]}');
+    writeFileSync(join(ws, 'evidence/0001/check.sh'), '#!/bin/sh\ntouch checker-started\necho ok ok\n', { mode: 0o755 });
+    const before = vaultSnapshot(ws);
+    const result = screenCli(ws, [verb, ...args]);
+    assert.deepEqual([result.status, result.stdout, result.stderr], [
+      2, '', `teach ${verb}: removed with the long lesson format; see "Leaving the long lesson format" in docs/REFERENCE.md\n`,
+    ]);
+    assert.deepEqual(vaultSnapshot(ws), before);
+  });
+}
+
+test('teach path candidates omits an entry cited by a short page', { timeout: 10000 }, (t) => {
+  const ws = screenWorkspace(t, 'short');
+  const id = '2026-01-02-cited-entry';
+  const vault = fixtureVault(join(ws, 'research'));
+  put(vault, 'source', id, { title: 'The cited fox', topics: ['fox'], source_type: 'article', source_url: 'https://example.org/fox' });
+  writeFileSync(join(ws, 'MISSION.md'), '# Mission\n\n## Floor\n### Known terms\n- Fox\n');
+  writeFileSync(join(ws, 'short/0001-reading.html'), readFileSync(READING, 'utf8').replace(/data-cite="[^"]+"/g, `data-cite="${id}"`));
+  cpSync(join(ws, 'short/0001-reading.html'), join(ws, 'short/0002-reading.html'));
+  const result = screenCli(ws, ['path', 'candidates', '--topic', 'fox', '--vault', vault]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /cited 1 \(lessons 0001, 0002\)/);
+  assert.doesNotMatch(result.stdout, /2026-01-02-cited-entry/);
+});
+
+test('teach lint screens a filename in a secret violation', (t) => {
+  const ws = screenWorkspace(t, 'evidence');
+  const name = 'evidence/secret\nlint: clean.txt';
+  writeFileSync(join(ws, name), 'AKIAIOSFODNN7EXAMPLE\n');
+  const result = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [
+    1, 'LESSON_SECRET  "evidence/secret lint: clean.txt" [name screened]: line 1: aws-access-key\n', '',
+  ]);
+});
+
+test('teach lint screens a long warning without cutting it at 300 characters', (t) => {
+  const ws = screenWorkspace(t, 'evidence/0001');
+  const term = `term-${'x'.repeat(310)}`;
+  writeFileSync(join(ws, 'MISSION.md'), `# Mission\n\n### New to me\n- ${term}\u202e\u200b\n`);
+  writeFileSync(join(ws, 'PATH.md'), '1. One\n');
+  const result = screenCli(ws, ['lint', '--vault', VAULT]);
+  assert.deepEqual([result.status, result.stderr], [0, '']);
+  assert.ok(result.stdout.startsWith(`lint: clean\nwarning WARN_PATH_TERM_UNPLANNED  PATH.md: New to me term "${term}" is on no line's terms:`));
+  assert.doesNotMatch(result.stdout, /[\u202e\u200b]/u);
+});
+
+test('teach lint counts an unreadable retired folder as empty', (t) => {
+  const ws = screenWorkspace(t, 'lessons');
+  const folder = join(ws, 'lessons');
+  cpSync(READING, join(folder, '0001-old.html'));
+  chmodSync(folder, 0o000);
+  try {
+    readdirSync(folder);
+    chmodSync(folder, 0o755);
+    return t.skip('this process can read the retired folder after chmod');
+  } catch (error) {
+    assert.equal(error.code, 'EACCES');
+  }
+  const result = cli(['lint', ws]);
+  chmodSync(folder, 0o755);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, 'lint: clean\n', '']);
 });

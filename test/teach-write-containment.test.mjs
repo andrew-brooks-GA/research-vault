@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { run as runTeach } from '../bin/commands/teach.ts';
 import { assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { fixRecordFrontmatter, fixRecordFrontmatters, previousTaskAttempt, supersedeRecord, writeAttempt, writeRecord } from '../bin/lib/teach.ts';
@@ -155,43 +154,6 @@ test('serve exit removes a substituted state name and preserves its target', asy
     link(t, outside, file, 'dir');
   });
   assert.equal(lstatSync(file, { throwIfNoEntry: false }), undefined);
-  assert.deepEqual(snapshot(outside), before);
-});
-
-test('teach attempt add refuses an outside attempts folder', (t) => {
-  const { root, ws, outside } = fixture(t);
-  link(t, outside, join(ws, 'attempts'), 'dir');
-  const before = snapshot(outside);
-  const result = cli(root, 'attempt', 'add', ws, '--lesson', LESSON, '--answers', '0');
-  assert.deepEqual(snapshot(outside), before);
-  assert.equal(result.status, 2);
-  assert.equal(result.stdout, '');
-  assert.equal(result.stderr, `error: ${ATTEMPT_ERROR}\n`);
-});
-
-test('teach attempt import refuses an outside attempts folder before skipping and records in a real folder', (t) => {
-  const { root, ws, outside } = fixture(t);
-  const dir = join(ws, 'attempts');
-  const results = join(root, 'results.json');
-  writeFileSync(results, JSON.stringify({
-    format: 'research-vault-attempts', version: 1, workspace: 'workspace',
-    attempts: [{ ...ANSWERS, at: NOW.toISOString(), total: 1, wrong: [] }],
-  }));
-  writeFileSync(join(outside, ATTEMPT + '.md'), 'outside attempt marker\n');
-  link(t, outside, dir, 'dir');
-  const before = snapshot(outside);
-  const result = cli(root, 'attempt', 'import', results, ws);
-  assert.deepEqual(snapshot(outside), before);
-  assert.equal(result.status, 2);
-  assert.equal(result.stdout, '');
-  assert.equal(result.stderr, `error: ${ATTEMPT_ERROR}\n`);
-
-  rmSync(dir, { recursive: true });
-  mkdirSync(dir);
-  const accepted = cli(root, 'attempt', 'import', results, ws);
-  assert.equal(accepted.status, 0, accepted.stderr);
-  assert.equal(accepted.stdout, `recorded ${ATTEMPT}: 1/1\n`);
-  assert.deepEqual(readdirSync(dir), [ATTEMPT + '.md']);
   assert.deepEqual(snapshot(outside), before);
 });
 
@@ -356,29 +318,11 @@ test('previousTaskAttempt refuses a redirected attempts folder', (t) => {
   assertLink(dir);
 });
 
-test('teach check refuses a redirected attempts folder before validating the checker for a recorded attempt', async (t) => {
+test('writeAttempt refuses a regular file at attempts', (t) => {
   const { ws } = fixture(t);
-  const dir = join(ws, 'attempts');
-  link(t, join(ws, 'lessons'), dir, 'dir');
-  mkdirSync(join(ws, 'evidence', '0001'), { recursive: true });
-  t.mock.method(process.stderr, 'write', () => true);
-  const args = { _: ['teach', 'check', '1', ws] };
-  await assert.rejects(runTeach(args), { code: VAULT_PATH_OUTSIDE, message: ATTEMPT_ERROR });
-  assert.equal(await runTeach({ ...args, 'dry-run': true }), 2);
-  assertLink(dir);
-});
-
-test('writeAttempt and teach attempt import refuse a regular file at attempts', (t) => {
-  const { root, ws } = fixture(t);
   const file = join(ws, 'attempts');
   writeFileSync(file, 'attempts marker\n');
-  const results = join(root, 'results.json');
-  writeFileSync(results, JSON.stringify({
-    format: 'research-vault-attempts', version: 1, workspace: 'workspace',
-    attempts: [{ ...ANSWERS, at: NOW.toISOString(), total: 1, wrong: [] }],
-  }));
   assert.throws(() => writeAttempt(ws, { ...ANSWERS, now: NOW }, SCHEMA), { message: ATTEMPT_ERROR });
-  refused(cli(root, 'attempt', 'import', results, ws), ATTEMPT_ERROR);
   assert.equal(readFileSync(file, 'utf8'), 'attempts marker\n');
 });
 
@@ -583,7 +527,7 @@ test('lint --fix preserves an outside link at the old temporary name while fixin
   if (!link(t, marker, temp)) return;
   const before = readFileSync(marker);
   const result = cli(root, 'lint', '--fix', ws, '--vault', root);
-  assert.equal(result.status, 1, result.stdout + result.stderr); // The minimal workspace still has lint findings.
+  assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(result.stdout.split('\n').includes('fixed 2 record(s)'), result.stdout);
   assert.equal(result.stderr, '');
   assertLink(temp);

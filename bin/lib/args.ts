@@ -6,7 +6,6 @@ export type OptionNames = readonly [strings: string, booleans: string];
 type Option = { type: 'string' | 'boolean' };
 export type ParsedArgs = {
   _: (string | undefined)[];
-  needle?: (string | undefined)[];
   help?: true;
   [name: string]: (string | undefined)[] | string | true | undefined;
 };
@@ -79,8 +78,7 @@ export function parseArgs(
     } else if (token.value === undefined || (!token.inlineValue && token.value.startsWith('--'))) {
       err ??= `option --${token.name} needs a value`;
       if (token.value === '--help') out.help = true; // the word it took is an option of its own
-    // A flag given more than once whose values all count: an array, in order.
-    } else out[token.name] = token.name === 'needle' ? [...(out.needle ?? []), back(token.value)] : back(token.value);
+    } else out[token.name] = back(token.value);
   }
   if (err && !wantsHelp(out)) {
     if (cmd === 'research' && (out._[1] === 'step' || out._[1] === 'report' || out._[1] === 'recover' || out._[1] === 'resume' || out._[1] === 'withheld')) throw new Error('refused: bad-arguments', { cause: 'research-step' });

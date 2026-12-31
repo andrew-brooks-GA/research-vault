@@ -14,10 +14,9 @@ import { ledgerRoot } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { labPin, labRefusal, readLabs } from '../bin/lib/labs.ts';
 import { sha256Hex } from '../bin/lib/hash.ts';
-import { imageTarget } from '../bin/lib/lesson.ts';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import * as store from '../bin/lib/teach.ts';
-import { serveFile } from '../bin/lib/serve-file.ts';
+import { imageTarget, serveFile } from '../bin/lib/serve-file.ts';
 import * as exported from '../bin/lib/teach-export.ts';
 import * as server from '../bin/lib/teach-server.ts';
 
@@ -28,7 +27,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const MARKER = 'S-06 outside marker';
 const REFUSAL = 'teach export: paths resolve outside their allowed locations or cannot be resolved; nothing written\n';
-const TEACH_USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
+const TEACH_USAGE = 'usage: research-vault teach record add|supersede ... | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-containment-')));
@@ -481,13 +480,13 @@ test('teach next ignores an outside workspace binding on both output streams', (
   writeFileSync(join(f.root, config), JSON.stringify({ vault: 'vault' }));
   writeFileSync(join(f.ws, 'MISSION.md'), '# Mission\n\n## Success looks like\n\n- Finish the lesson\n');
   writeFileSync(join(f.ws, 'PATH.md'), '1. First line | after: floor | lesson: 0001-a\n');
-  mkdirSync(join(f.ws, 'lessons'));
-  writeFileSync(join(f.ws, 'lessons', '0001-a.html'), '<title>First line</title>');
-  writeFileSync(join(f.ws, 'README.md'), '# Readme\n');
+  fs.copyFileSync(join(ROOT, 'skills/research-teach/short-examples/reading.html'), join(f.ws, 'short/0001-a.html'));
+  const before = readFileSync(source);
 
   const r = teachCli(f, 'next');
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stderr, '');
   assert.ok(!r.stdout.includes(MARKER));
-  assert.match(r.stdout, /^fringe: complete\nreadme: ungated$/m);
+  assert.match(r.stdout, /^fringe: complete\ninner: 1\. First line \| after: floor$/m);
+  assert.deepEqual(readFileSync(source), before);
 });

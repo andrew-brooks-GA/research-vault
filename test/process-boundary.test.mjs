@@ -29,16 +29,16 @@ function functionBody(source, name) {
 // Guard the serve-path process boundary and checked launch sites: exercising a finite set of
 // requests cannot establish that no other branch imports or starts a process, or bypasses a check.
 test('source scan: serve-path process imports, call sites and launch options stay confined', () => {
-  const serve = ['bin/lib/labs.ts', 'bin/lib/task.ts', 'bin/lib/task-requirements.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/gate-files.ts', 'bin/lib/teach.ts', 'bin/lib/teach-export.ts', 'bin/lib/teach-server.ts', 'bin/lib/serve-file.ts', 'bin/lib/lesson.ts', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.ts', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
+  const serve = ['bin/lib/labs.ts', 'bin/lib/task-requirements.ts', 'bin/lib/git.ts', 'bin/lib/gate.ts', 'bin/lib/gate-files.ts', 'bin/lib/teach.ts', 'bin/lib/teach-export.ts', 'bin/lib/teach-server.ts', 'bin/lib/serve-file.ts', 'bin/lib/teach-lint.ts', 'bin/lib/lesson-format.ts', 'bin/lib/escape.ts', 'bin/commands/teach.ts', 'bin/lib/args.ts', 'skills/research-teach/assets/quiz.js'];
   const read = (f) => readFileSync(join(ROOT, f), 'utf8');
   const count = (src, name) => [...src.matchAll(new RegExp('\\b' + name + '\\s*\\(', 'g'))].length;
   const walk = (d) => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.mjs') || (e.name.endsWith('.ts') && !e.name.endsWith('.d.ts')) ? [join(d, e.name)] : []));
-  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.ts', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.ts', 'bin/lib/short-replay.ts', 'bin/lib/task.ts']);
+  assert.deepEqual(walk('bin').filter((f) => read(f).includes('child_process')).sort(), ['bin/lib/codex-review.ts', 'bin/lib/git.ts', 'bin/lib/host-install.ts', 'bin/lib/labs.ts', 'bin/lib/short-replay.ts']);
   for (const file of serve) {
     const src = read(file);
     assert.doesNotMatch(src, /from\s*['"][^'"]*(?:codex-review\.ts|host-install\.ts)['"]/, file);
     assert.doesNotMatch(src, /\bshell\s*:\s*true\b|(?<![.\w])(?:exec|execSync|execFile|eval)\s*\(|\bnew\s+Function\b/, file);
-    const expected = file === 'bin/lib/git.ts' ? [0, 0, 1] : /\/(?:labs\.ts|task\.ts)$/.test(file) ? [1, 0, 0] : [0, 0, 0];
+    const expected = file === 'bin/lib/git.ts' ? [0, 0, 1] : /\/labs\.ts$/.test(file) ? [1, 0, 0] : [0, 0, 0];
     assert.deepEqual(['spawn', 'spawnSync', 'execFileSync'].map((name) => count(src, name)), expected, file);
     if (expected.some((n) => n !== 0)) {
       const imports = [...src.matchAll(/\bimport\s*(?:([^;'"]*?)\s*from\s*)?(['"])(?:node:)?child_process\2/g)];
@@ -53,7 +53,7 @@ test('source scan: serve-path process imports, call sites and launch options sta
   assert.match(gate, /import\s*\{[^}]*\brunGit\b[^}]*\}\s*from\s*['"]\.\/git\.ts['"]/);
   assert.match(gate, /\brunGit\s*\(/);
   assert.match(read('bin/lib/git.ts'), /\bexecFileSync\s*\(\s*['"]git['"]\s*,/);
-  for (const [file, name] of [['task', 'runChecker'], ['labs', 'launch']]) {
+  for (const [file, name] of [['labs', 'launch']]) {
     const body = functionBody(read('bin/lib/' + file + '.ts'), name);
     assert.equal(count(body, 'spawn'), 1, name);
     assert.match(body, /\bdetached\s*:\s*true\b/);
@@ -63,9 +63,6 @@ test('source scan: serve-path process imports, call sites and launch options sta
     assert.match(body, /\bstdio\s*:\s*\[\s*['"]ignore['"]/);
     assert.match(body, /['"]pipe['"]/);
   }
-  const checker = functionBody(read('bin/lib/task.ts'), 'runChecker');
-  assert.match(checker, /\bspawn\s*\(\s*join\s*\(\s*ws\s*,\s*['"]evidence['"]\s*,\s*lessonNumber\s*,\s*['"]check\.sh['"]\s*,?\s*\)\s*,\s*\[\s*\]\s*,/);
-  assert.match(checker, /\bstdio\s*:\s*\[\s*'ignore'\s*,\s*'pipe'\s*,\s*'pipe'\s*\]/);
   const labs = read('bin/lib/labs.ts');
   const check = functionBody(labs, 'checkPinnedScript');
   assert.match(check, /\breturn readLabScript\(ws, cmd\.script, cmd\.sha256\)/);

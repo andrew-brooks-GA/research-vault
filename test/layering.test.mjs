@@ -20,13 +20,11 @@ const isMcp = (file) => file.startsWith('mcp/');
 const isScript = (file) => file.startsWith('scripts/');
 
 const teachingFiles = new Set([
-  'bin/lib/brand.ts',
-  'bin/lib/cast.ts',
   'bin/lib/fit-store.ts',
   'bin/lib/fit.ts',
   'bin/lib/labs.ts',
   'bin/lib/lesson-format.ts',
-  'bin/lib/lesson.ts',
+  'bin/lib/teach-lint.ts',
   'bin/lib/rubric.ts',
   'bin/lib/serve-file.ts',
   'bin/lib/short-advice.ts',
@@ -37,7 +35,6 @@ const teachingFiles = new Set([
   'bin/lib/short-replay.ts',
   'bin/lib/short-run.ts',
   'bin/lib/task-requirements.ts',
-  'bin/lib/task.ts',
   'bin/lib/teach-export.ts',
   'bin/lib/teach-server.ts',
   'bin/lib/teach.ts',
@@ -196,10 +193,10 @@ test('the teaching rule reports one shortest chain per core importer', () => {
     { kind: 'import', from: "bin/lib/indirect.ts", to: "bin/lib/bridge.ts" },
     { kind: 'import', from: "bin/lib/entry.ts", to: "bin/lib/bridge.ts" },
     { kind: 'import', from: "bin/lib/bridge.ts", to: 'bin/lib/fit-store.ts' },
-    { kind: 'import', from: 'bin/lib/fit-store.ts', to: 'bin/lib/lesson.ts' },
+    { kind: 'import', from: 'bin/lib/fit-store.ts', to: 'bin/lib/teach-lint.ts' },
     { kind: 'import', from: "bin/commands/fixture.ts", to: 'bin/lib/fit-store.ts' },
   ]);
-  const teaching = new Set(['bin/lib/fit-store.ts', 'bin/lib/lesson.ts']);
+  const teaching = new Set(['bin/lib/fit-store.ts', 'bin/lib/teach-lint.ts']);
   assert.deepEqual(teachingImportChains(imports, teaching), [
     "bin/lib/bridge.ts -> bin/lib/fit-store.ts",
     "bin/lib/entry.ts -> bin/lib/bridge.ts -> bin/lib/fit-store.ts",
