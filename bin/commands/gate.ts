@@ -24,7 +24,7 @@ import { FIT_HASH_DISPLAY_DIGITS, FIT_UNSUPPORTED_REFERENCE, fitStatus, fitSubje
 import { buildPacket } from '../lib/packet.ts';
 import { acceptsParts, cutParts, partPromptName } from '../lib/gate-parts.ts';
 import { mayBeInside } from '../lib/containment.ts';
-import { evidenceSize, LARGE_EVIDENCE_BYTES, renderEvidenceSize } from '../lib/evidence-size.ts';
+import { evidenceSize, LARGE_EVIDENCE_BYTES, renderEvidenceSize, renderLargestEntries } from '../lib/evidence-size.ts';
 import { renderGateLine, screenName, screenText } from '../lib/screen.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
 import type { ParsedArgs } from '../lib/args.ts';
@@ -260,6 +260,7 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, vaul
   if (kept.length) warnings.unshift(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));
   if (round.needsDecision.length && !round.final) warnings.push(stderr(`gate: decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`));
   for (const part of parts) {
+    warnings.push(stderr(renderLargestEntries(part.round.evidence, part.number)));
     if (part.size.bytes <= LARGE_EVIDENCE_BYTES) continue;
     const first = part.round.asked[0] ?? '';
     const inherited = part.round.reply.units.filter(({ basis }) => basis === 'section').length;
@@ -289,18 +290,19 @@ function evidencePolicy(
     catch (error) { return packetRefusal(error); }
   }
   const size = evidenceSize(evidence, asked);
+  const largest = size.bytes > LARGE_EVIDENCE_BYTES ? [stderr(renderLargestEntries(evidence))] : [];
   const kept = [...round.kept.keys()];
   if (json) {
     const { wholeFileUnits: _wholeFileUnits, uncitedUnits: _uncitedUnits, codeAgeExemptIds: _codeAgeExemptIds, ...list } = evidence;
     return result(EXIT_OK, { stream: 'json', value: { ...list, units: roundUnits(round), size,
-      ...(changed && { changed: asked }), ...(packet && { packet }), ...(kept.length && { kept }), reviewHash } });
+      ...(changed && { changed: asked }), ...(packet && { packet }), ...(kept.length && { kept }), reviewHash } }, ...largest);
   }
   let text = renderRound(prepared.review.snapshot.file, round, bare ? 'bare' : 'fenced');
   if (packet) text += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
   const output = [stdout(text + `review hash: ${reviewHash}\n`)];
   if (kept.length) output.push(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));
   if (round.needsDecision.length && !final) output.push(stderr(`gate: decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`));
-  output.push(stderr(`${renderEvidenceSize(size)}\n`));
+  output.push(stderr(`${renderEvidenceSize(size)}\n`), ...largest);
   return { exitCode: EXIT_OK, output };
 }
 

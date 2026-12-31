@@ -106,6 +106,10 @@ test('research-claims-gate skill exists with the expected frontmatter', () => {
   }
 });
 
+test('the claims-gate skill omits the hand-typing anti-pattern row', () => {
+  assert.doesNotMatch(read('skills/research-claims-gate/SKILL.md'), /^\| Hand-typing the evidence list \|/m);
+});
+
 // Source-scan guard: the size diagnostic must point to an actual step in the installed skill.
 test('the claims-gate skill has the section the size line names', () => {
   const line = renderEvidenceSize({

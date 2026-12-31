@@ -1,3 +1,4 @@
+import { compareText } from './ordering.ts';
 import { screenName } from './screen.ts';
 
 export type EvidenceSize = {
@@ -12,9 +13,11 @@ type SizedEvidence = {
   wholeFileUnits?: readonly string[];
   uncitedUnits?: readonly string[];
 };
+type EntrySizes = { entries: readonly { id: string; bytes: number }[] };
 
 export const LARGE_EVIDENCE_BYTES = 1_000_000;
 const MAX_NAMED_UNITS = 5;
+const MAX_LARGEST_ENTRIES = 3;
 
 export function evidenceSize(evidence: SizedEvidence, asked: readonly string[]): EvidenceSize {
   let bytes = 0;
@@ -30,6 +33,16 @@ export function evidenceSize(evidence: SizedEvidence, asked: readonly string[]):
     units: asked.length, entries: evidence.entries.length, bytes, behindNotes,
     wholeFileUnits: evidence.wholeFileUnits ?? [], uncitedUnits: evidence.uncitedUnits ?? [],
   };
+}
+
+export function largestEntries(evidence: EntrySizes) {
+  return evidence.entries.toSorted((left, right) => right.bytes - left.bytes || compareText(left.id, right.id))
+    .slice(0, MAX_LARGEST_ENTRIES);
+}
+
+export function renderLargestEntries(evidence: EntrySizes, part?: number): string {
+  const entries = largestEntries(evidence).map(({ id, bytes }) => `${screenName(id)} (${bytes} bytes)`).join(', ');
+  return entries && `gate: ${part === undefined ? '' : `part ${part}, `}largest entries: ${entries}\n`;
 }
 
 const unitCount = (count: number) => `${count} ${count === 1 ? 'unit' : 'units'}`;

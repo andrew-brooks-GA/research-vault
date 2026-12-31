@@ -137,6 +137,41 @@ test('parts keep neighbouring table rows with their section, including an oversi
   assert.deepEqual([...parts[1].round.reply.part.contradictionOnly], [FIRST]);
 });
 
+test('each part reports its three largest entries in byte and id order', async t => {
+  const fixture = setup(t);
+  const early = '2026-12-27-a-shared-source';
+  const late = '2026-12-27-z-shared-source';
+  fixture.entry(late, 2_500);
+  fixture.entry(early, 2_500);
+  const result = await fixture.prompts('--extra', [late, SHARED, early].join(','));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stderr.split('\n').filter(line => line.includes('largest entries:')), [
+    `gate: part 1, largest entries: ${FIRST} (620000 bytes), ${early} (2500 bytes), ${late} (2500 bytes)`,
+    `gate: part 2, largest entries: ${SECOND} (650000 bytes), ${early} (2500 bytes), ${late} (2500 bytes)`,
+  ]);
+  assert.doesNotMatch(result.stdout, /largest entries:/);
+});
+
+test('a whole evidence list at one million bytes omits the largest-entry line', async t => {
+  const fixture = setup(t, { firstBytes: 350_000 });
+  const result = await fixture.command('evidence', '--changed');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /^gate: evidence size: 4 units, 2 entries, 1000000 bytes$/m);
+  assert.doesNotMatch(result.stderr, /largest entries:/);
+});
+
+test('a whole evidence list over one million bytes reports its largest entries on stderr', async t => {
+  const fixture = setup(t, { firstBytes: 350_001 });
+  for (const options of [[], ['--json']]) {
+    const result = await fixture.command('evidence', '--changed', ...options);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stderr.split('\n').filter(line => line.includes('largest entries:')), [
+      `gate: largest entries: ${SECOND} (650000 bytes), ${FIRST} (350001 bytes)`,
+    ]);
+    assert.doesNotMatch(result.stdout, /largest entries:/);
+  }
+});
+
 test('complete parts record one eligible PASS and identical resubmission changes no bytes', async t => {
   const fixture = setup(t);
   await fixture.fill();

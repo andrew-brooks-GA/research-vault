@@ -31,7 +31,7 @@ Run `gate next <draft>` until `next: none`. Follow its action and unlabelled com
 1a. **Page text.** The list includes note sources. For `no-body`, ask the present user once per draft for permission to fetch and store pages. Name the count and hosts, including the host of any address a person gives for `--read-from <address>`. Copied text travels with the vault. Subagents, Workflow agents and headless runs do not ask; consent is absent. On yes, run `capture --fill <id> --ack-data-egress [--read-from <address>]` with `RESEARCH_VAULT_ALLOW_NETWORK=1`, one source at a time. Report each result (`filled`, `kept`, `refused`, `version-floating`, `unreachable`, `no-text`, `too-large`). Repeat step 1. Use `--large` when advised, then cite an excerpt cut from stored text. For a permanent move, capture the new address and supersede the old entry. Without consent, name claims likely to fail and continue.
 1b. **Packet, for a run's own synthesis only.** Run `gate evidence <draft> --changed --packet <new empty directory outside the vault> --run <run key>`. Use the packet directory as `Vault:` and omit the `packet:` and `review hash:` lines from the prompt. Record normally with the packet review hash. A packet round can fail a draft and cannot pass one.
 1c. **A large list.** Shorten lists over 1,000,000 bytes.
-   - An uncited Markdown unit brings in no evidence unless it inherits citations. Replace `<!-- evidence: all -->` with needed entries. Put row evidence in cells or row evidence comments.
+   - An uncited Markdown unit brings in no evidence unless it inherits citations. Replace `<!-- evidence: all -->` with needed entries. A row naming an entry loses its section's, so name all needed. Put row evidence in cells or row evidence comments.
    - Cite an excerpt instead of a long source cited directly. A note can bring the whole source behind its cited excerpt.
 
    Restart at step 0 after changes. Use fresh hashes and rebuild any packet. If still over, use `--parts <new folder>` outside the vault for ordinary or final Markdown reviews with headings. Oversized sections can split by rows. Packets, code, pages and Codex CLI review use whole replies. Report oversized parts or rounds.
@@ -70,5 +70,4 @@ Run `gate next <draft>` until `next: none`. Follow its action and unlabelled com
 | A fork as the reviewer | `subagent_type: research-vault:claims-reviewer`, never a fork |
 | `model` on the spawn | Omit it; the agent file pins the model |
 | Summarising the investigation in the prompt | Draft, vault and evidence lines only |
-| Hand-typing the evidence list | Paste `gate evidence` output verbatim |
 | Editing findings or summarising a reply before `gate record --reply` | Extract it verbatim. For an unusable reply, follow step 4 |

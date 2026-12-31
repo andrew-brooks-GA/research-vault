@@ -552,6 +552,11 @@ test('the whole Codex claims skill omits Claude dispatch and transcript instruct
   assert.doesNotMatch(skill, /subagent_type|gate reply|transcript|--packet|this adapter replaces the Claude dispatch/);
 });
 
+test('the installed Codex claims skill explains how row evidence replaces section evidence', t => {
+  const { skill } = installedSkill(t, 'research-claims-gate');
+  assert.match(skill, /A row naming an entry loses its section's, so name all needed\. Put row evidence in cells or row evidence comments\./);
+});
+
 test('the Codex claims skill leaves prompt assembly and the report hash to the runner', t => {
   const { skill } = installedSkill(t, 'research-claims-gate');
   assert.doesNotMatch(skill, /Keep the last line, `review hash: <hash>`|Copy the `changed units:`/);
