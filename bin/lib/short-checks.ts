@@ -175,13 +175,13 @@ export function replayLine({ replay, stored, storageProblem: problem }: ShortSta
 
 // The five checks in their order. The first that does not hold is the next step.
 export function shortChecks(state: ShortState, lintFindings: number, learnerReady: boolean): ShortCheck[] {
-  const { replay, reader, claims, storageProblem: problem } = state;
+  const { replay, reader, claims, stored, storageProblem: problem, published } = state;
   return [
     { name: 'learner', holds: learnerReady, says: learnerReady ? 'mission confirmed and supported' : 'check the mission and statement', next: 'teach learner <workspace>' },
     { name: 'lint', holds: lintFindings === 0, says: lintFindings ? `${lintFindings} finding(s) for the page` : 'clean', next: 'teach lint, and fix what it names for the page' },
-    { name: 'replay', holds: (replay === 'PASS' && !problem) || replay === 'not needed',
+    { name: 'replay', holds: (replay === 'PASS' && !problem && (stored || published)) || replay === 'not needed',
       says: replayLine(state),
-      next: problem && replay === 'PASS' ? 'teach replay <page> --store' : replay === 'FAIL' ? 'fix the command or the output the page shows, then teach replay --store' : 'teach replay --store' },
+      next: replay === 'PASS' ? 'teach replay <page> --store' : replay === 'FAIL' ? 'fix the command or the output the page shows, then teach replay --store' : 'teach replay --store' },
     { name: 'reader', holds: reader === 'GETS THROUGH' || reader === 'STALLS, changed since', says: reader === 'STALLS' ? 'STALLS, page unchanged since' : reader,
       next: reader === 'STALLS' ? 'fix the stalls the reader named, or tell the person which step has no fix and why' : reader === 'none' ? 'teach reader <page>, and give the short-reader agent exactly what it prints' : 'apply the reader\'s fixes, then teach reader <page> FIXED' },
     { name: 'claims', holds: claims !== null, says: claims ?? 'no PASS or MERIT for the present content', next: 'the research-claims-gate skill on the page' },

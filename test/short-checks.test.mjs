@@ -17,6 +17,7 @@ import { recordShort, replayKey, serveShort, shortState, shortSubject } from '..
 import { shortBlocks } from '../bin/lib/short-lesson.ts';
 import { runGit } from '../bin/lib/git.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
+import { storePair } from './short-replay-fixture.mjs';
 
 const TEACH = join(REPO_ROOT, 'skills', 'research-teach');
 const READING = readFileSync(join(TEACH, 'short-examples', 'reading.html'), 'utf8');
@@ -134,12 +135,13 @@ test('a new verdict after a comparison waits for its own', (t) => {
 });
 
 test('CLI teach status names the first check that does not hold as the next step', CLI, (t) => {
-  const { page, pass } = course(t, HANDS_ON);
+  const setup = course(t, HANDS_ON);
+  const { page, pass } = setup;
   pass.learner();
   const fresh = cli(['status', page]);
   assert.equal(fresh.status, 1);
   assert.equal(fresh.stdout.replace(/^warning .*\n/gm, ''), `${PAGE}\nok learner: mission confirmed and supported\nok lint: clean\nopen replay: none for the present commands and outputs\nopen reader: none\nopen claims: no PASS or MERIT for the present content\nnext: teach replay --store\n`);
-  pass.replay();
+  storePair({ ...setup, html: HANDS_ON, now: NOW });
   pass.reader();
   pass.fixed();
   assert.match(cli(['status', page]).stdout, /ok replay: PASS[^\n]*\nok reader: GETS THROUGH\nopen claims:[^\n]*\n(?:warning [^\n]*\n)*next: the research-claims-gate skill on the page\n$/);
@@ -181,8 +183,9 @@ test('CLI teach reader prints no prompt for a page that still needs its replay',
 });
 
 test('CLI teach reader records no verdict once the replay of the page has failed', CLI, (t) => {
-  const { page, pass, ledger } = course(t, HANDS_ON);
-  pass.replay('PASS');
+  const setup = course(t, HANDS_ON);
+  const { page, pass, ledger } = setup;
+  storePair({ ...setup, html: HANDS_ON, now: NOW });
   assert.equal(cli(['reader', page]).status, 0);
   pass.replay('FAIL');
   const before = ledger();
@@ -283,10 +286,11 @@ test('a row added after a last line with no newline is still read', (t) => {
 });
 
 test('CLI teach publish records a page whose checks hold, and leaves it and a course page written by hand as they are', CLI, (t) => {
-  const { ws, page, pass, state } = course(t, HANDS_ON);
+  const setup = course(t, HANDS_ON);
+  const { ws, page, pass, state } = setup;
   pass.learner();
   const byHand = readFileSync(join(ws, 'short', 'index.html'), 'utf8');
-  pass.replay();
+  storePair({ ...setup, html: HANDS_ON, now: NOW });
   pass.reader();
   pass.claims();
   const { status, stdout } = cli(['publish', ws, PAGE]);
@@ -575,9 +579,10 @@ function pendingCourse(ws) {
 }
 
 test('CLI teach publish refuses changed short assets without recording publication', CLI, (t) => {
-  const { ws, pass, ledger } = course(t, HANDS_ON);
+  const setup = course(t, HANDS_ON);
+  const { ws, pass, ledger } = setup;
   pass.learner();
-  pass.replay();
+  storePair({ ...setup, html: HANDS_ON, now: NOW });
   pass.reader();
   pass.claims();
   edit(join(ws, 'MISSION.md'), '# Mission', '# Mission: Go');
@@ -656,32 +661,75 @@ test('CLI teach lint repairs an asset in a workspace with a single quote', CLI, 
   assert.match(clean.stdout, /lint: clean/);
 });
 
-// A pre-completion-marker ledger and its pair, independent of storeRun.
 function storedCourse(t, options) {
   const setup = course(t, HANDS_ON, options);
-  const { vault, pass, subject, ws, ledger } = setup;
+  const { pass, ws, ledger } = setup;
   pass.learner();
   edit(join(ws, 'MISSION.md'), '# Mission', '# Mission: Go');
   const { index } = pendingCourse(ws);
   const snapshot = () => [ledger(), readFileSync(index)];
   pass.reader();
   pass.claims();
-  const snippet = '2026-12-21-replay-commands-abcdef01-lesson-0001-page';
-  const experiment = '2026-12-21-replay-output-abcdef01-lesson-0001-page';
-  const blocks = shortBlocks(HANDS_ON);
-  const image = 'sha256:' + 'a'.repeat(64);
-  const rows = blocks.slice(1).map(({ command, output }) => [command, 'ok', 0, output ?? '']);
-  const bodies = ['# Commands', '# Output\n\n## Setup\n\n`teach replay` ran the commands of `short/0001-page.html` on 2026-12-21 in one new container of the image `golang:1.25` (image id `' + image + '`), with no network.\n' + rows.map(() => 'The block ended with exit status 0. It printed nothing.').join('\n')];
-  const paths = {};
-  for (const [type, id, body] of [['snippet', snippet, bodies[0]], ['experiment', experiment, bodies[1]]]) {
-    mkdirSync(join(vault, type + 's'), { recursive: true });
-    paths[type] = join(vault, type + 's', id + '.md');
-    writeFileSync(paths[type], `---\ntitle: "Run"\ntype: ${type}\nstatus: active\n---\n${body}\n`);
-  }
-  const run = createHash('sha256').update(JSON.stringify(['golang:1.25', 'bash', image, false, rows, bodies])).digest('hex');
-  recordShort(subject, vault, { event: 'replay', verdict: 'PASS', blocks: replayKey(blocks), network: false, run, snippet, experiment }, NOW);
+  const paths = storePair({ ...setup, html: HANDS_ON, now: NOW });
   pass.replay();
   return { ...setup, ...paths, snapshot };
+}
+
+for (const verb of ['reader', 'publish']) {
+  test(`CLI teach ${verb} refuses a passing replay with no stored run before publication`, CLI, (t) => {
+    const { ws, page, pass, ledger } = course(t, HANDS_ON);
+    pass.learner();
+    edit(join(ws, 'MISSION.md'), '# Mission', '# Mission: Go');
+    const { index } = pendingCourse(ws);
+    pass.replay();
+    pass.reader();
+    pass.claims();
+    const snapshot = () => [ledger(), readFileSync(page), readFileSync(index)];
+    const before = snapshot();
+    const args = verb === 'reader' ? [verb, page] : [verb, ws, PAGE];
+    const { status, stdout, stderr } = cli(args);
+    assert.deepEqual(snapshot(), before);
+    assert.equal(status, 1);
+    assert.equal(stdout, '');
+    assert.match(stderr, /^teach (reader|publish): replay: PASS for the present commands and outputs; no run of them is stored/);
+  });
+}
+
+test('CLI teach status, reader and publish accept an unchanged published page with a passing unstored replay', CLI, (t) => {
+  const { ws, vault, page, subject, pass } = course(t, HANDS_ON);
+  pass.learner();
+  pass.replay();
+  pass.reader();
+  pass.claims();
+  recordShort(subject, vault, { event: 'publish', sha256: createHash('sha256').update(HANDS_ON).digest('hex') }, NOW);
+  const status = cli(['status', page]);
+  assert.equal(status.status, 0, status.stdout + status.stderr);
+  assert.match(status.stdout, /^ok replay: PASS .*no run of them is stored/m);
+  assert.equal(cli(['publish', ws, PAGE]).status, 0);
+  assert.equal(cli(['reader', page]).status, 0);
+});
+
+for (const [reason, damage] of [
+  ['snippet is missing', ({ snippet }) => rmSync(snippet)],
+  ['storage did not finish', ({ ws }) => edit(join(ws, LEDGER), '"run":', '"pending":true,"run":')],
+]) {
+  test(`CLI teach status, reader and publish refuse a published replay when ${reason}`, CLI, (t) => {
+    const setup = storedCourse(t);
+    const { ws, page, snapshot } = setup;
+    assert.equal(cli(['publish', ws, PAGE]).status, 0);
+    damage(setup);
+    const before = [snapshot(), readFileSync(page)];
+    const status = cli(['status', page]);
+    assert.equal(status.status, 1);
+    assert.ok(status.stdout.includes(`open replay: ${reason}`), status.stdout);
+    for (const args of [['reader', page], ['publish', ws, PAGE]]) {
+      const result = cli(args);
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.ok(result.stderr.includes(`replay: ${reason}`), result.stderr);
+    }
+    assert.deepEqual([snapshot(), readFileSync(page)], before);
+  });
 }
 
 for (const [reason, damage] of [

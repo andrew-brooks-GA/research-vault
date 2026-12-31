@@ -165,7 +165,7 @@ In the host runs, each role’s transcript contained tool calls only to its decl
 - **What the container gets.** The image must be on this machine already. No folder of this machine is mounted; the commands are copied in as one script. There is no network, unless `--network` gives the commands network access from this machine, the local network included.
 - **Limits.** The container is made with `--memory 4g --pids-limit 1024 --security-opt no-new-privileges`. No swap limit is set. There is no limit on processor time or disk. After 300 seconds the `docker` client is killed and the container is removed.
 - **Removal.** The container is removed with its volumes after the run. When a signal stops the command, a second process that it started removes the container. A stop while Docker is still making the container can leave it behind, not started, and a stop leaves the script in the system's temporary folder.
-- **What `--store` writes.** The commands and output of a passing run go to the vault, with no check for secrets.
+- **What `--store` writes.** The commands and output of a passing run go to the vault, with no check for secrets. A nonzero exit under `data-varies` leaves the vault entries as they are.
 
 ## Course secret check (`teach lint`)
 

@@ -55,7 +55,8 @@ const warningLine = ({ code, file, message }: Finding): string => `warning ${cod
 // `teach replay <short page>`: runs the page's commands in a clean container of the image its opening names and
 // prints one line a command. Exit 0 when every shown output is what ran, 1 when one differs or has no recorded
 // output, 2 when nothing could be compared. The result of a comparison is recorded for a page of a bound workspace.
-// With --store, a run that exits 0 is kept in the vault. An interrupted store can leave a partial pair.
+// With --store, a failure under data-varies also gives exit 1. An interrupted store can leave a partial pair.
+const failedUnderVaries = ({ status, exit }: ReplayRow): boolean => status === 'varies' && exit !== 0;
 async function replay(page: string, args: Args, now: Date): Promise<number> {
   const network = args.network === true;
   const store = args.store === true;
@@ -96,6 +97,7 @@ async function replay(page: string, args: Args, now: Date): Promise<number> {
   out(`replay: ${route?.image ?? ''}, ${network ? 'with' : 'no'} network`);
   for (const row of rows) {
     out(`${row.status} ${row.index + 1}: ${screenProblem(row.command.split('\n')[0] ?? '')}`);
+    if (failedUnderVaries(row)) out(`  it ended with exit status ${row.exit}, and data-varies keeps that from being compared. It printed:\n${printed(row)}`);
     if (row.status === 'differs') out(`  the page shows:\n${indent(row.expected)}\n  it printed:\n${printed(row)}`);
     if (row.status === 'unrecorded') out(`  it printed:\n${printed(row)}`);
   }
@@ -103,13 +105,14 @@ async function replay(page: string, args: Args, now: Date): Promise<number> {
   out(`replay: ${rows.length} commands, ${failed} not as the page shows`);
   if (recorded) {
     const verdict = failed ? 'FAIL' : 'PASS';
+    const hiddenFailures = rows.filter(failedUnderVaries).map(({ index }) => index + 1);
     let written = false;
     const record = (stored?: StoredRun) => {
       recordShort(recorded.subject, recorded.vaultPath, { event: 'replay', verdict, blocks: replayKey(blocks), network, ...stored }, now);
       if (!written) out(`recorded replay ${verdict} for ${recorded.subject.file}`);
       written = true;
     };
-    if (store && !failed) {
+    if (store && !failed && !hiddenFailures.length) {
       try {
         if (!route || !imageId) throw new Error('docker did not give the id of the image');
         const stored = await storeRun(recorded.subject, recorded.vaultPath, { opening: blocks[0]?.command ?? '', route, imageId, network, rows }, runId, now, record, out);
@@ -122,6 +125,10 @@ async function replay(page: string, args: Args, now: Date): Promise<number> {
       }
     } else record();
     if (store && failed) process.stderr.write('teach replay: the run was not stored: not every command printed what the page shows\n');
+    else if (store && hiddenFailures.length) {
+      process.stderr.write(`teach replay: the run was not stored: command ${hiddenFailures.join(', ')} failed under data-varies. Fix it, or, where the failure is meant, show its real output without data-varies\n`);
+      return EXIT_FAIL;
+    }
   } else out('replay: not recorded (not a short/NNNN-slug.html page of a workspace in a bound repo)');
   return failed ? EXIT_FAIL : EXIT_OK;
 }

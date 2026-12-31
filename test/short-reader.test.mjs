@@ -10,8 +10,9 @@ import { join } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 import { installationFiles } from '../bin/lib/host-install.ts';
-import { recordShort, replayKey, shortSubject } from '../bin/lib/short-checks.ts';
-import { shortBlocks, SHORT_LESSON_WORDS, SHORT_WORD_LIMITS } from '../bin/lib/short-lesson.ts';
+import { shortSubject } from '../bin/lib/short-checks.ts';
+import { storePair } from './short-replay-fixture.mjs';
+import { SHORT_LESSON_WORDS, SHORT_WORD_LIMITS } from '../bin/lib/short-lesson.ts';
 import { changedParts, keptHashes, readerBrief } from '../bin/lib/short-reader.ts';
 
 const TEACH = join(REPO_ROOT, 'skills', 'research-teach');
@@ -60,7 +61,7 @@ function course(t, html, file = 'short/0003-page.html') {
   writeFileSync(join(root, 'short', 'index.html'), '<!DOCTYPE html><title>Course</title>');
   const page = join(root, file);
   writeFileSync(page, html);
-  if (html === HANDS_ON) recordShort(shortSubject(page), vault, { event: 'replay', verdict: 'PASS', blocks: replayKey(shortBlocks(html)), network: false }, new Date());
+  if (html === HANDS_ON) storePair({ vault, subject: shortSubject(page), html, now: new Date() });
   const ledger = () => (existsSync(join(root, LEDGER)) ? readFileSync(join(root, LEDGER), 'utf8') : '');
   const reader = (...words) => spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'reader', page, ...words], { encoding: 'utf8', env: testEnv(), timeout: 15000 });
   return { root, page, ledger, reader };

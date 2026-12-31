@@ -51,8 +51,28 @@ test('CLI teach replay --store keeps the commands in order as a snippet and what
   const output = entries()[`experiments/${experiment}.md`];
   assert.ok(output.includes('`img:1`') && output.includes(IMAGE_ID), output);
   assert.match(output, /echo hi\n```\n\nThe block ended with exit status 0\. It printed:\n\n```\nhi\n```\n\nThe page shows the same\./);
-  assert.match(output, /echo two; false\n```\n\nThe block ended with exit status 1\. It printed:\n\n```\ntwo\n```/);
   assert.match(output, new RegExp(`^related: \\[${snippet}\\]$`, 'm'));
+});
+
+test('CLI teach replay --store keeps a failure whose real output matches the page', CLI, (t) => {
+  const { store, entries } = course(t, page(block('echo two; false', 'two')));
+  const run = store();
+  assert.equal(run.status, 0, run.stderr);
+  const [, experiment] = cited(run);
+  assert.match(entries()[`experiments/${experiment}.md`], /echo two; false\n```\n\nThe block ended with exit status 1\. It printed:\n\n```\ntwo\n```/);
+});
+
+test('CLI teach replay --store names a failed data-varies command and leaves the earlier pair intact', CLI, (t) => {
+  const { store, write, entries } = course(t, HI);
+  cited(store());
+  write(page(block('echo hi', 'hi'), block('echo unavailable; false', 'two', ' data-varies')));
+  const before = entries();
+  const { status, stdout, stderr } = store();
+  assert.deepEqual(entries(), before);
+  assert.equal(status, 1);
+  assert.match(stdout, /^varies 2: echo unavailable; false\n  it ended with exit status 1, and data-varies keeps that from being compared\. It printed:\n    unavailable$/m);
+  assert.doesNotMatch(stdout, /^data-cite:/m);
+  assert.equal(stderr, 'teach replay: the run was not stored: command 2 failed under data-varies. Fix it, or, where the failure is meant, show its real output without data-varies\n');
 });
 
 test('CLI teach replay --store verifies both entries as a program\'s run', CLI, (t) => {
@@ -279,7 +299,7 @@ test('CLI teach status says when no run of a passing page is stored, and counts 
   const { ws, replay, store } = course(t, HI);
   const status = () => spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), 'teach', 'status', join(ws, PAGE)], { encoding: 'utf8', env: testEnv(), timeout: 30000 }).stdout;
   replay();
-  assert.match(status(), /^ok replay: PASS [^\n]*no run of them is stored/m);
+  assert.match(status(), /^open replay: PASS [^\n]*no run of them is stored/m);
   store();
   replay();
   assert.match(status(), /^ok replay: PASS for the present commands and outputs$/m);
