@@ -65,7 +65,7 @@ The options a profile may set:
 
 The Floor and the task environment are never set by a profile; the learner answers them.
 
-For one fixed course, build the workspace and export it. In that workspace put every term of the scope under "New to me", keep the author's options as they are, and do not answer the Floor questions for the learners.
+For a course built for export, follow “A fixed course” in [LEARNER-INTERVIEW.md](LEARNER-INTERVIEW.md).
 
 Example profile mission:
 

@@ -8,20 +8,11 @@ Decide the workspace's bookkeeping (path fields, file names, where a page goes) 
 
 - `assets/`, a real directory: before the first lint, copy `short.css` and `short.js` from the plugin's `skills/research-teach/assets/` if missing. Leave existing entries, links included, alone.
 - `short/NNNN-slug.html`: one lesson, numbered as its line in `PATH.md`. Start from a copy of [short-examples/reading.html](short-examples/reading.html) or, where the learner runs commands, [short-examples/hands-on.html](short-examples/hands-on.html); keep its frame, replace all its content.
-- `short/index.html`: the course page, which links published lessons. Write none of it: run `teach course <workspace>` before the first lesson and after every change of `MISSION.md` or `PATH.md`. It shows their lines: word them for the learner. Move what a hand-written one says of the mission or path into those files before replacing it.
+- `short/index.html`: the course page, which links published lessons and lists their terms. Write none of it: run `teach course <workspace>` before the first lesson and after every change of `MISSION.md` or `PATH.md`. It shows their lines: word them for the learner. Move what a hand-written one says of the mission or path into those files before replacing it.
 
 ## The learner's situation
 
-A sentence about the learner (what they have installed, run or want) needs vault evidence, and `MISSION.md` is none. Write a file under `evidence/` with the lines of the mission's Why, success lines and Background, word for word, then only what else the learner said of their situation, one full sentence to a line. Only after the learner's yes (LEARNER-INTERVIEW.md, item 7), capture it:
-
-```bash
-capture --type source --title "<the workspace's folder name>: the learner's situation, as said in the interview of <date>" --url "file://<absolute path of MISSION.md>" --content-file <the file> --store-body --ack-data-egress --topics <the workspace's topic> --domain <domain> --summary "Use for sentences in this course's lessons about the learner." --subject-name "<the workspace's folder name> learner" --subject-version <the interview's date>
-verify --id <the new id> --method human-spot-check --result confirmed --notes "Stated by the learner in the interview of <date>."
-```
-
-Only on that yes run `teach learner <workspace> --confirm`. With no learner present to say it, stop before lesson 1. For an interviewed learner, `teach learner <workspace>` exits 0 before you write lesson 1. Ask for a missing Background; do not guess it. When those lines or the learner's situation change, review the statement: unchanged text keeps its entry, changed text is captured again with that day's date in the title and as the version (`<date>.2` for that day's second).
-
-Cite the statement's id in each step about the learner.
+A sentence about the learner needs the vault entry captured and corrected as [The learner's statement](LEARNER-INTERVIEW.md#the-learners-statement) directs. Cite its id in each such step. Require `teach learner <workspace>` to exit 0 before lesson 1.
 
 ## The page
 
@@ -42,6 +33,7 @@ Lint enforces the limits, not counting `<pre>`, `<figure>`, `<nav>` and, outside
   - Read the document around each passage. Choose for the sentence and against it: the rule, the paragraphs that limit it, its exceptions, its definitions, and the passage behind every "so" and "because".
   - Cite the excerpt in place of the document and of a note made from it. Step 1 of the `research-claims-gate` skill says when to cite the document too. A step that links the document names its excerpt in its own `data-cite`.
   - When a claims round fails a sentence for want of a passage, name a further excerpt on that step only.
+- The course page and later lessons show the whole paragraph around a `<dfn>` as the term's definition. It says what the thing is or does and reads well alone. A lead-in to a command or picture is a paragraph of its own.
 - Say each thing once, definitions too. A new word is a term, marked or not; two that pair (rollout, rollback) take a step each.
 - Write nothing about the lesson itself ("in this lesson").
 - Do not explain what the learner knows by the Floor, the Background or an earlier lesson.
@@ -69,7 +61,7 @@ After every step and every edit, run `teach status <page>` and do what `next:` s
 2. Replay. Before the first run, say in one line what it will run.
 3. One reader, one round. Dispatch ONE `research-vault:short-reader` agent (Agent tool, `subagent_type: research-vault:short-reader`, no `model`, not a fork) with a prompt that is exactly what `teach reader <page>` prints. Where that is wrong, correct the file it comes from and print again.
    - Record the reply's last line before you touch the page: `teach reader <page> GETS THROUGH` (or `STALLS`). A reply without that line is no verdict: dispatch again.
-   - Apply the fixes you take, then run `teach reader <page> FIXED`, also when you changed nothing. You may narrow a fix to what the evidence shows. Leave the commands, outputs, task words, start-over part, picture and sources alone; change one that is itself wrong after `FIXED`.
+   - Apply the fixes you take, then run `teach reader <page> FIXED`. With no changes, use it only after `GETS THROUGH`. You may narrow a fix to what the evidence shows. Leave the commands, outputs, task words, start-over part, picture and sources alone; change one that is itself wrong after `FIXED`.
 4. Claims. After a failed round two, a recorded run added for a sentence that stays, and named in its step's `data-cite`, is logged against its finding and decided on merit (`MERIT`).
 
 A fix keeps the word limits and the rules of this file, and makes no sentence false. What does not fit is another lesson: a new line in `PATH.md`.

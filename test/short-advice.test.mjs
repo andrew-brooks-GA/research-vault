@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, lstatSync, readlinkSync, chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { recordShort, shortSubject } from '../bin/lib/short-checks.ts';
@@ -15,6 +15,7 @@ import { lintWorkspace } from '../bin/lib/teach-lint.ts';
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { learnerParts, namesWrite, rewrittenFiles } from '../bin/lib/short-advice.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
+import { readEntry } from '../bin/lib/fsutil.ts';
 
 const TEACH = join(REPO_ROOT, 'skills', 'research-teach');
 const READING = readFileSync(join(TEACH, 'short-examples', 'reading.html'), 'utf8');
@@ -248,7 +249,7 @@ test('the warning on the statement points to item 7 without printing mission tex
   const token = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`;
   const { ws } = workspace(t, READING, { mission: changed(MISSION, 'some code', token) });
   const [found] = lintWorkspace(ws, { entries: [], schema: loadSchema(REPO_ROOT), teachSchema: loadTeachSchema(REPO_ROOT), now: '2026-01-03' }).filter(({ code }) => code === 'WARN_SHORT_LEARNER');
-  assert.match(found.message, /after the learner's yes to the mission \(item 7\), capture .*missing: a line under Why/);
+  assert.match(found.message, /after the yes to the mission \(item 7\), capture .*missing: a line under Why/);
   assert.ok(!found.message.includes('ghp_') && !found.message.includes('small tool'));
 });
 
@@ -342,11 +343,11 @@ test('two active statements leave the mission confirmed through retirement', (t)
   secondStatement(course);
   const both = learner(course);
   assert.equal(both.status, 1);
-  assert.match(both.stdout, /^ok the learner confirmed this mission$/m);
+  assert.match(both.stdout, /^ok this mission is confirmed$/m);
   retireOlder(course);
   const remaining = learner(course);
   assert.equal(remaining.status, 0, remaining.stderr);
-  assert.match(remaining.stdout, /^ok the learner confirmed this mission$/m);
+  assert.match(remaining.stdout, /^ok this mission is confirmed$/m);
 });
 
 test('two active statements direct lint to teach learner without ids', (t) => {
@@ -471,6 +472,108 @@ test('teach learner gives a verify form for two real captures on the same day', 
   assert.ok(stdout.includes(`verify --id <retire-id> --method human-spot-check --result outdated --superseded-by <keep-id> --vault '${course.vault}'`));
 });
 
+const INTERVIEW = readFileSync(join(TEACH, 'LEARNER-INTERVIEW.md'), 'utf8');
+const STATEMENT_RECIPE = INTERVIEW.split('\n## The learner\'s statement\n')[1] ?? '';
+
+function statementRecipe({ ws, vault }, { date, body, previous, author = false }) {
+  const folder = join(ws, 'evidence');
+  mkdirSync(folder, { recursive: true });
+  const file = join(folder, 'statement.txt');
+  writeFileSync(file, body);
+  const values = {
+    'the workspace\'s folder name': basename(ws), 'absolute path of MISSION.md': join(ws, 'MISSION.md'),
+    'the file': file, 'the workspace\'s topic': 'go', domain: 'software-engineering',
+    date, 'the old id': previous, workspace: ws,
+  };
+  const run = (prefix) => {
+    const recipe = STATEMENT_RECIPE.match(new RegExp('(?:`|^\\s*)(' + RegExp.escape(prefix) + '[^\n`]*)', 'm'))?.[1];
+    assert.ok(recipe, `missing learner statement recipe: ${prefix}`);
+    const words = recipe.match(/"[^"]*"|<[^>]+>(?:\.<[^>]+>)?|\S+/g)
+      .map((word) => word.replace(/^"|"$/g, '').replace(/<([^>]+)>/g, (_, name) => {
+        assert.ok(Object.hasOwn(values, name), name);
+        return values[name];
+      }));
+    if (author && prefix.startsWith('verify') && words.includes('--notes')) {
+      const note = STATEMENT_RECIPE.match(/For a fixed course, use the note "([^"]+)"/)?.[1];
+      assert.ok(note);
+      words[words.indexOf('--notes') + 1] = note.replace('<date>', date);
+    }
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), ...words, '--vault', vault], {
+      cwd: ws, encoding: 'utf8', env: testEnv(), timeout: 15000,
+    });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return result.stdout;
+  };
+  const listed = run('search --type source');
+  values.number = [...listed.matchAll(/\[source\]  Learner statement \d+:/g)].length + 1;
+  const capture = run('capture --type source');
+  const entry = capture.match(/^created (.+\.md)$/m)?.[1];
+  assert.ok(entry, capture);
+  values['the new id'] = basename(entry, '.md');
+  run('verify --id <the new id>');
+  if (previous) run('verify --id <the old id>');
+  assert.match(run('teach learner <workspace> --confirm'), /^ok this mission is confirmed$/m);
+  return readEntry(entry);
+}
+
+test("the interview guide's commands keep one active learner statement after two same-day corrections", { timeout: 60000 }, (t) => {
+  const course = workspace(t, null, { mission: MISSION });
+  bind(course);
+  const date = '2026-12-31';
+  const sources = join(course.vault, 'sources');
+  const existing = readdirSync(sources);
+  const ids = [];
+  for (const [index, situation] of ['Go is not installed yet.', 'Go is installed on my laptop.', 'Go runs on both of my machines.'].entries()) {
+    const body = [
+      STATEMENT.replace('Go is not installed on my machine.', situation),
+      'I maintain a small shell script for the team and want to replace it with a tool that can report a useful error when a file is missing.',
+    ].join('\n');
+    const { id, data } = statementRecipe(course, { date, body, previous: ids.at(-1) });
+    assert.equal(data.title, `Learner statement ${index + 1}: ws`);
+    assert.equal(data.subject.version, `${date}.${index + 1}`);
+    ids.push(id);
+  }
+  assert.equal(new Set(ids.map((id) => id.slice(0, 10))).size, 1);
+  assert.deepEqual(readdirSync(sources).sort(), [...existing, ...ids.map((id) => `${id}.md`)].sort());
+  for (const [index, id] of ids.entries()) {
+    const { data } = readEntry(join(sources, `${id}.md`));
+    assert.equal(data.status, index === ids.length - 1 ? 'active' : 'superseded');
+    assert.equal(data.superseded_by, ids[index + 1]);
+  }
+});
+
+test('a fixed course uses the author statement to publish and export without a prior-knowledge record', { timeout: 60000 }, (t) => {
+  assert.match(INTERVIEW, /\*\*A fixed course\*\*.*items 1, 2, 3, 6 and 7.*Skip the knowledge questions and the `prior-knowledge` record/);
+  const why = 'This course is for people who are about to run their first application on a cluster.';
+  const success = 'Explain which machine can run an application when another machine is unavailable.';
+  const background = 'The course assumes the reader has opened a terminal and has used a web application.';
+  const mission = `# Mission: Read a deployment\n\n## Why\n${why}\n\n## Success looks like\n- ${success}\n\n## Floor\n### Known tools\n- terminal\n### New to me\n- container\n- node\n- cluster\n### Background\n- ${background}\n`;
+  const course = workspace(t, null, { mission });
+  bind(course);
+  const { ws } = course;
+  statementRecipe(course, { date: '2026-12-31', body: [why, success, background].join('\n'), author: true });
+  writeFileSync(join(ws, 'PATH.md'), '1. Read a deployment | terms: container, node, cluster | after: floor | serves: 1\n');
+  mkdirSync(join(ws, 'assets'));
+  for (const asset of ['short.css', 'short.js']) cpSync(join(TEACH, 'assets', asset), join(ws, 'assets', asset));
+  const generated = runTeach(course, ['course', ws], true);
+  assert.equal(generated.status, 0, generated.stderr);
+  const name = 'short/0001-page.html';
+  const page = join(ws, name);
+  writeFileSync(page, READING);
+  for (const verdict of [[], ['GETS THROUGH'], ['FIXED']]) {
+    const read = runTeach(course, ['reader', page, ...verdict], true);
+    assert.equal(read.status, 0, read.stderr);
+  }
+  claimsFixture(teachGate, ws, page, 'PASS');
+  const published = runTeach(course, ['publish', ws, name], true);
+  assert.equal(published.status, 0, published.stderr);
+  const out = join(dirname(ws), 'copy');
+  const exported = runTeach(course, ['export', ws, '--out', out], true);
+  assert.equal(exported.status, 0, exported.stdout + exported.stderr);
+  assert.ok(existsSync(join(out, name)));
+  assert.equal(existsSync(join(ws, 'learning-records')), false);
+});
+
 test('teach learner prints an absolute vault for a relative argument', (t) => {
   const course = workspace(t, null, { mission: MISSION });
   statement(course);
@@ -501,7 +604,7 @@ test('teach learner reports an empty Background without printing personal text',
   statement(course);
   const { status, stdout, stderr } = learner(course);
   assert.equal(status, 1, stderr);
-  assert.match(stdout, /^open Background\n(ok [^\n]+\n){4}open the learner confirmed this mission\nnext: .*Background/);
+  assert.match(stdout, /^open Background\n(ok [^\n]+\n){4}open this mission is confirmed\nnext: .*Background/);
   assert.doesNotMatch(stdout + stderr, /small tool|few options|some code|installed/);
 });
 
@@ -531,7 +634,7 @@ test('teach learner cannot borrow length from a different statement', (t) => {
   entry(course.vault, 'sources', '2026-01-03-other', `source_url: "file://${course.ws}/MISSION.md"\n`, 'unrelated '.repeat(30));
   const { status, stdout } = learner(course);
   assert.equal(status, 1);
-  assert.match(stdout, /^ok one active statement[^\n]*\nopen stored text.*\nopen exactly one active statement for this mission\nopen the learner confirmed this mission\nnext: .*too short/m);
+  assert.match(stdout, /^ok one active statement[^\n]*\nopen stored text.*\nopen exactly one active statement for this mission\nopen this mission is confirmed\nnext: .*too short/m);
 });
 
 for (const [problem, mission, body, reason] of [
@@ -580,7 +683,7 @@ test('mission confirmation waits for item 7 without quoting the mission', (t) =>
   statement(course);
   const { status, stdout, stderr } = learner(course);
   assert.equal(status, 1);
-  assert.match(stdout, /open the learner confirmed this mission\nnext: .*item 7.*teach learner <workspace> --confirm/);
+  assert.match(stdout, /open this mission is confirmed\nnext: .*item 7.*teach learner <workspace> --confirm/);
   assert.doesNotMatch(stdout + stderr, /small tool|few options|some code|docker/);
 });
 
@@ -588,8 +691,10 @@ test('mission confirmation refuses a short statement without appending', (t) => 
   const course = workspace(t, null, { mission: MISSION });
   bind(course);
   statement(course, undefined, STATEMENT);
-  writeFileSync(join(course.ws, '.research-vault-ledger.jsonl'), '{}\n');
+  const ledger = join(course.ws, '.research-vault-ledger.jsonl');
+  writeFileSync(ledger, '{}\n');
   const result = learner(course, ['--confirm']);
+  assert.equal(readFileSync(ledger, 'utf8'), '{}\n');
   assert.equal(result.status, 1);
   assert.match(result.stdout, /next: .*too short/);
 });
@@ -655,9 +760,9 @@ for (const [part, word, mission = MISSION] of [
   test(`mission confirmation reopens on a change to ${part}`, (t) => {
     const course = workspace(t, null, { mission });
     confirm(course);
-    assert.match(learner(course).stdout, /^ok the learner confirmed this mission$/m);
+    assert.match(learner(course).stdout, /^ok this mission is confirmed$/m);
     writeFileSync(join(course.ws, 'MISSION.md'), changed(mission, word, 'different'));
-    assert.match(learner(course).stdout, /^open the learner confirmed this mission$/m);
+    assert.match(learner(course).stdout, /^open this mission is confirmed$/m);
   });
 }
 

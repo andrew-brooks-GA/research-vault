@@ -52,7 +52,7 @@ There is no `RESOURCES.md`. Trusted sources are vault `source` entries (communit
 
 Read a file when its step comes, not before.
 
-1. **Mission.** When a person asks for help writing a profile, when `MISSION.md` is missing, vague or a draft, and before a change of the mission or of the lessons the path plans, read [LEARNER-INTERVIEW.md](LEARNER-INTERVIEW.md). Before an interviewed learner's lesson 1, `teach learner <workspace>` must exit 0; when it does not, follow item 7 of that file or, with no learner present, stop there and never confirm the mission yourself.
+1. **Mission.** When a person asks for help writing a profile, when `MISSION.md` is missing, vague or a draft, and before a change of the mission or of the lessons the path plans, read [LEARNER-INTERVIEW.md](LEARNER-INTERVIEW.md). Before lesson 1, require `teach learner <workspace>` to exit 0. The learner or the author of a fixed course confirms in item 7. Wait for their yes.
 2. **Evidence.** Before you plan, capture or probe for a lesson, read [PROBE-EVIDENCE.md](PROBE-EVIDENCE.md). An interview's own searches and captures come before this step.
 3. **A lesson, from its choice to its publication.** Follow [SHORT-FORMAT.md](SHORT-FORMAT.md), including [Open and hand over](SHORT-FORMAT.md#open-and-hand-over) to open it or give the learner a copy.
 4. **What the learner shows or tells you.** Follow Learner records below.

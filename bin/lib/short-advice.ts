@@ -140,12 +140,12 @@ export function learnerChecks(mission: string, statements: readonly { id: string
     { name: 'Background', holds: has('Background') && !tool, next: tool ? "move the tool marked “have run it” to Tools tried" : 'write a line under Background in MISSION.md' },
     { name: 'Why and success', holds: !missing.length, next: `write a line under ${missing.join(' and ')} in MISSION.md` },
     { name: 'one active statement holds all mission lines', holds: matching.length > 0,
-      next: `after the learner's yes to the mission (item 7), capture the learner's statement${absent ? ` (missing: a line under ${absent})` : ''}` },
+      next: `after the yes to the mission (item 7), capture the learner's statement${absent ? ` (missing: a line under ${absent})` : ''}` },
     { name: `stored text of at least ${MIN_BODY_CHARS} characters`, holds: matching.some(({ text }) => text.length >= MIN_BODY_CHARS),
       next: `the matching statement is too short for gate evidence, capture at least ${MIN_BODY_CHARS} characters` },
     { name: 'exactly one active statement for this mission', holds: activeCount === 1,
       next: 'retire the extra learner statements', matchingIds: new Set(matching.map(({ id }) => id)) },
-    { name: 'the learner confirmed this mission', holds: confirmed,
+    { name: 'this mission is confirmed', holds: confirmed,
       next: "ask the interview's last question (item 7), then on yes run teach learner <workspace> --confirm" },
   ];
 }

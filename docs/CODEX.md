@@ -44,6 +44,10 @@ Use `$research` for the orchestration entry point. The other explicit aliases ar
 
 The nine full workflow skills retain their research names. Codex-generated instructions resolve CLI and asset paths to the installation and use the host's question dialog or conversational questions. The Codex research skill and alias use the sequential unprotected flow. They call for the [unprotected web research warning](../SECURITY.md#research-and-web-pages) before any web request and again in the final answer, and ask once for consent when a user is present. The pinned package omits the Desk server. Its copy of `.claude-plugin/plugin.json` still names that server, and the installer writes no Codex registration for it. The installer creates no Codex agent for any of the four protected run roles. The teaching skill includes the short lesson format, its examples and assets. The start line in “Open and hand over” uses the installed launcher. The learner interview remains in the parent conversation.
 
+Use the installed [research-vault-short-reader agent](../agents/short-reader.md) with the prompt from `teach reader <page>`. The short reader has no `host review` role. If the current session cannot start the agent, ask the user to start it with that prompt in a new Codex session. Record the last line of the agent's reply. The author never gives the verdict.
+
+For existing short courses, follow the [upgrade steps](REFERENCE.md#upgrading-short-courses-to-show-definitions).
+
 There is no automatic interception guarantee for hosted web search. Search the vault explicitly before web research. The generated instructions and session hook repeat this requirement.
 
 The CLI commands `export` and `embed` omit entries labelled private and entries that depend on them. `teach export` refuses when a copied page or `GLOSSARY.md` cites one by ID or address, including in code. The `--include-private` flag allows these entries. See [Private entries](REFERENCE.md#private-entries).

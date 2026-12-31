@@ -1277,7 +1277,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/codex-review.ts', 'bin/lib/codex-claims-skill.ts', 'the native fallback uses the runner’s evidence heading', 'Evidence (claims may rest ONLY on these vault entries):'],
   ['bin/commands/host.ts', 'bin/lib/codex-claims-skill.ts', 'the skill uses the review time limit option', '--timeout'],
   ['bin/commands/gate.ts', 'bin/lib/codex-claims-skill.ts', 'the native fallback uses the reply format without a fence', '--bare'],
-  ['skills/research-teach/SKILL.md', 'skills/research-teach/LEARNER-INTERVIEW.md', 'the steps send a session without a recorded confirmation to the interview item', /item 7 of that file|^7\. .*`teach learner <workspace>` to exit 0/m],
+  ['skills/research-teach/SKILL.md', 'skills/research-teach/LEARNER-INTERVIEW.md', 'the steps send a session without a recorded confirmation to the interview item', 'item 7'],
   ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', 'the steps run the learner check before lesson 1', 'learner <workspace>'],
   ['bin/commands/teach.ts', 'skills/research-teach/SKILL.md', 'the serving precautions name the state file that the server refuses when it is a link', '.teach-serve.json'],
   ['bin/lib/host-install.ts', 'test/host-install.test.mjs', 'the manifest shape refusal message', 'invalid Codex installation manifest'],
@@ -1973,17 +1973,25 @@ export const COUPLINGS: Coupling[] = [
   ...['docs/REFERENCE.md', 'test/short-advice.test.mjs'].map<Coupling>((file) =>
     ['bin/lib/short-advice.ts', file, 'the tie rule when both statements match', 'the higher subject version']),
   ['bin/lib/short-advice.ts', 'test/short-advice.test.mjs', 'a screened command is withheld', 'cannot be printed safely'],
-  ['bin/lib/short-advice.ts', 'test/short-advice.test.mjs', 'the capture step waits for the yes', 'after the learner\'s yes'],
-  ['bin/lib/short-advice.ts', 'test/short-advice.test.mjs', 'the last check names the confirmation', 'the learner confirmed this mission'],
+  ['bin/lib/short-advice.ts', 'test/short-advice.test.mjs', 'the capture step waits for the yes', 'after the yes'],
+  ['bin/lib/short-advice.ts', 'test/short-advice.test.mjs', 'the last check names the confirmation', 'this mission is confirmed'],
   ['bin/lib/short-advice.ts', 'test/short-advice.test.mjs', 'the Background repair names where the tool goes', 'to Tools tried'],
   ...['docs/REFERENCE.md', 'test/short-advice.test.mjs'].map<Coupling>((file) =>
     ['bin/lib/teach-lint.ts', file, 'the event and digest for the learner parts of a mission', 'learner-confirmed']),
   ...['skills/research-teach/MISSION-FORMAT.md', 'docs/REFERENCE.md'].map<Coupling>((file) =>
     ['skills/research-teach/LEARNER-INTERVIEW.md', file, 'the Floor heading for tools the learner has run', '### Tools tried']),
   ['skills/research-teach/LEARNER-INTERVIEW.md', 'bin/lib/short-advice.ts', 'Background excludes the tool answers from item 5', 'have run it'],
-  ...['bin/lib/short-advice.ts', 'skills/research-teach/SHORT-FORMAT.md', 'docs/REFERENCE.md'].map<Coupling>((file) =>
+  ...['bin/lib/short-advice.ts', 'docs/REFERENCE.md'].map<Coupling>((file) =>
     ['skills/research-teach/LEARNER-INTERVIEW.md', file, 'the last interview item asks for mission confirmation', /item 7|^7\. .*Do you confirm this mission/m]),
   ['bin/lib/stored-body.ts', 'test/short-advice.test.mjs', 'the tests put a matching body at the gate threshold and one character below', '200'],
+  ['bin/lib/stored-body.ts', 'skills/research-teach/LEARNER-INTERVIEW.md', 'the statement must be long enough for gate evidence', '200'],
+  ['bin/lib/short-advice.ts', 'docs/REFERENCE.md', 'the last learner check names the confirmation', 'this mission is confirmed'],
+  ['bin/lib/short-advice.ts', 'test/short-course.test.mjs', 'the course test reads the open confirmation line', 'this mission is confirmed'],
+  ['skills/research-teach/LEARNER-INTERVIEW.md', 'test/short-advice.test.mjs', 'the tests execute the statement recipes and exercise the fixed course route', 'Learner statement'],
+  ['bin/lib/host-install.ts', 'test/host-install.test.mjs', 'the generated adapter tells a session how to hand the short reader over', 'The short reader has no `host review` role.'],
+  ['bin/lib/host-install.ts', 'docs/CODEX.md', 'the short reader dispatch and its fallback', 'The short reader has no `host review` role.'],
+  ['bin/commands/teach.ts', 'skills/research-teach/SHORT-FORMAT.md', 'an unchanged page accepts FIXED only after GETS THROUGH', 'GETS THROUGH'],
+
   ['bin/commands/teach.ts', 'test/short-reader.test.mjs', 'the tests read why teach reader refused', 'changed after its prompt was printed'],
   ...['bin/commands/capture.ts', 'test/capture.test.mjs', 'docs/REFERENCE.md', 'skills/research-teach/PROBE-EVIDENCE.md',
     'skills/research-capture/SKILL.md', 'skills/research-orchestrate/workflow', 'CHANGELOG.md'].map<Coupling>(endpoint =>

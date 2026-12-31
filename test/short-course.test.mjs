@@ -314,7 +314,7 @@ test('CLI teach learner does not confirm an older profile\'s mission that has no
   const { ws, ledger, askConfirm } = workspace(t, { mission: PROFILE_MISSION, path: PROFILE_PATH, published: false });
   const { status, stdout } = askConfirm();
   assert.equal(status, 1);
-  assert.match(stdout, /^open Background\n(ok [^\n]+\n){4}open the learner confirmed this mission\n/);
+  assert.match(stdout, /^open Background\n(ok [^\n]+\n){4}open this mission is confirmed\n/);
   assert.equal(ledger(), '');
   assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), PROFILE_MISSION);
 });

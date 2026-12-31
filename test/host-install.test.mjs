@@ -57,14 +57,16 @@ test('source scan: check-writing recipes name their agent in source and generate
   const { files } = installationFiles(project(t));
   const skills = ['verify', 'authoring', 'capture', 'librarian', 'claims-gate']
     .map(name => `skills/research-${name}/SKILL.md`);
-  skills.push('skills/research-teach/LEARNER-INTERVIEW.md');
+  const interview = 'skills/research-teach/LEARNER-INTERVIEW.md';
+  skills.push(interview);
   const source = name => readFileSync(join(REPO_ROOT, name), 'utf8');
   const generated = name => files.get(`.agents/${name}`).toString();
   const checkRecipe = /\bverify --id .*--method\b|\bcapture --fill .*--ack-data-egress\b/;
-  const recipes = body => [...body.matchAll(/`([^`\n]+)`/g)].map(match => match[1]).filter(command => checkRecipe.test(command));
+  const recipes = body => [...body.matchAll(/`([^`\n]+)`/g)].map(match => match[1])
+    .filter(command => checkRecipe.test(command));
   for (const name of skills) {
     for (const [body, actor] of [[source(name), 'claude'], [generated(name), 'codex']]) {
-      const commands = recipes(body);
+      const commands = recipes(body).filter(command => name !== interview || !/--method human-spot-check\b/.test(command));
       assert.ok(commands.length, name);
       for (const command of commands) assert.match(command, new RegExp(`--by-id ${actor}\\b`), name);
     }
@@ -597,6 +599,14 @@ test('the installed short format dispatches the native short reader', t => {
   assert.doesNotMatch(skill, /lesson-reader/);
   const agent = readFileSync(join(root, '.codex/agents/research-vault-short-reader.toml'), 'utf8');
   assert.match(agent, /^name = "research-vault-short-reader"$/m);
+});
+
+test('the generated Codex adapter tells a session that cannot dispatch the short reader how to hand it over', t => {
+  const { files } = installationFiles(project(t));
+  const skill = files.get('.agents/skills/research-teach/SHORT-FORMAT.md').toString();
+  assert.ok(skill.includes('The short reader has no `host review` role.'));
+  assert.ok(skill.includes('If this session cannot start the agent, stop at that step and ask the user to start it in a new Codex session with the printed prompt.'));
+  assert.ok(skill.includes('Record the last line of its reply. Never give the verdict yourself.'));
 });
 
 test('Codex install leaves out the long lesson reader', t => {
