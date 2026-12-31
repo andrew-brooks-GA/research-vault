@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-31
+
+This release removes the long lesson format. Short lessons stay as they are. If you have a workspace with long lessons, read "Leaving the long lesson format" in `docs/REFERENCE.md` before you update. It also adds an interface through which any project can use the vault.
+
+### Added
+
+- `research-vault api v1 <operation>` answers JSON from standard input with JSON, for any project. The operations are `search`, `read`, `check` and `capture`. Without an operation it prints their definitions. Within `v1`, optional inputs, output keys and operations may be added; any other change gets a new version.
+- The plugin registers a second MCP server, `vault`, with the same four operations as tools. Another host can start it with `node <plugin>/mcp/vault.mjs v1`.
+- `capture` of this interface saves an item that an agent read through another MCP server, such as a message or a page, as a source with its server, its address or id, and its text. It adds sources only: it cannot overwrite, delete, verify or record a verdict.
+- An entry can carry `private: true`; items saved through the interface do. `export` and `embed` leave out such entries and every entry that rests on one, and print how many. `teach export` refuses a page that cites one. `--include-private` takes them in.
+
+### Changed
+
+- `refresh`, `capture --fill` and `verify --quotes` never fetch the address of an item that was read through an MCP server. They name the server to read it from.
+- The stored text of such an item counts as evidence when it is not empty, so a short message is no longer listed as `no-body`.
+- The claims gate has its own lists of the folders where it looks for the images and scripts of a page. No recorded verdict changes.
+- `teach serve` writes only its state file and refuses every method but GET and HEAD.
+- The secret check of a course looks for token shapes only, since labs no longer declare values.
+
+### Removed
+
+- Long lessons, reference documents, labs, checked tasks, quizzes, brands and recordings of a teaching workspace, with their guides, assets and store. `research-teach` teaches with short lessons only. There is no converter.
+- `teach attempt`, `teach cast`, `teach check`, `teach progress`, `teach readme` and `teach serve --labs`, with the flags that only long lessons used. The five verbs say that they were removed and exit 2.
+- `teach serve` and `teach export` leave out long pages. A short page that links to one is refused. `teach lint` names old folders that still hold pages.
+- The claims gate adds only the numbered pages of `short/` by itself. Name reference documents or the `README.md` of a workspace in `gates.globs` to have them reviewed. An existing verdict of a supported document stays while its reviewed inputs do.
+- The fit gate, with `gate rubric` and `gate fit`, its hooks and its reader.
+- `host review codex --role lesson-reader`. Codex reviews claims only.
+- The list of teaching workspaces at the start of a session.
+
+### Fixed
+
+- `teach path candidates` counts what short lessons cite.
+
 ## [0.31.0] - 2026-12-31
 
 ### Claims gate
