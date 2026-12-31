@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs, { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { run } from '../bin/commands/gate.ts';
 import { runCodexReview } from '../bin/lib/codex-review.ts';
 import { LEDGER_FILENAME } from '../bin/lib/gate-ledger.ts';
 import { planRound, prepareRound, roundAttempts } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { claimsFixture, fixtureVault, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
+import { claimsFixture, fixtureVault, REPO_ROOT, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const evidenceLine = '<!-- evidence-file: source facts.md -->\n';
 const facts = 'The fixture switch is on.\n';
@@ -597,3 +599,43 @@ test('Codex refuses an unknown extra id before starting a review', t => {
   assert.equal(started, false);
   assert.deepEqual(vaultSnapshot(fixture.parent), before);
 });
+
+for (const signal of ['SIGTERM', 'SIGKILL']) {
+  test(`a whole Codex review with repository evidence removes its working folder after ${signal}`,
+    { timeout: 15_000, skip: process.platform === 'win32' }, async t => {
+      const { parent, root, draft, vault, ledger } = setup(t);
+      const bin = join(parent, 'bin');
+      const ready = join(bin, 'codex.ready');
+      const out = join(parent, 'review.json');
+      mkdirSync(bin);
+      writeFileSync(join(bin, 'codex'), `#!/bin/sh
+printf '%s\\n' "$PWD" "$$" > "$0.pending"
+mv "$0.pending" "$0.ready"
+exec sleep 20
+`, { mode: 0o755 });
+      const child = spawn(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'),
+        'host', 'review', 'codex', '--draft', draft, '--out', out, '--vault', vault], {
+        cwd: root, env: testEnv({ PATH: `${bin}:${process.env.PATH}`, TMPDIR: parent }), stdio: ['ignore', 'ignore', 'inherit'],
+      });
+      const exited = once(child, 'exit');
+      let reviewer;
+      try {
+        for (const deadline = Date.now() + 5_000; !existsSync(ready) && Date.now() < deadline;) await delay(20);
+        assert.ok(existsSync(ready), 'the reviewer started');
+        const [folder, pid] = readFileSync(ready, 'utf8').trimEnd().split('\n');
+        reviewer = Number(pid);
+        assert.ok(existsSync(join(folder, 'review-copy', 'sources', 'repository-file-1.md')));
+        assert.equal(child.kill(signal), true);
+        assert.deepEqual(await exited, [null, signal]);
+        for (const deadline = Date.now() + 5_000; existsSync(folder) && Date.now() < deadline;) await delay(20);
+        assert.equal(existsSync(folder), false, 'the temporary review folder survived the CLI');
+        assert.equal(existsSync(out), false);
+        assert.equal(existsSync(ledger), false);
+      } finally {
+        child.kill('SIGKILL');
+        if (reviewer) {
+          try { process.kill(reviewer, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+        }
+      }
+    });
+}

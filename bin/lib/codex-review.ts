@@ -21,6 +21,7 @@ import { evidenceFileProblems, REVIEW_COPY, writeReviewCopy } from './evidence-f
 import type { EvidenceFile } from './gate-contract.ts';
 import { replyDestination } from './reply-transcript.ts';
 import { walkEntries } from './fsutil.ts';
+import { onParentExit } from './parent-exit.ts';
 import { loadSchema } from './schema.ts';
 import { isPlainName, screenName } from './screen.ts';
 import { errorCode, isRecord, parseJson } from './unknowns.ts';
@@ -224,6 +225,7 @@ function partOutput(folder: string, number: number, code: string | undefined): s
 
 export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = spawnSync }: { spawn?: ReviewSpawn | undefined } = {}): ReviewReport {
   const cwd = mkdtempSync(join(tmpdir(), 'research-vault-review-'));
+  let cancelCleanup: (() => void) | undefined;
   try {
     const reviewVault = join('replies' in options ? resolve(options.replies) : cwd, REVIEW_COPY);
     const request = reviewRequest(gate, { ...options, reviewVault });
@@ -231,7 +233,10 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
     const out = 'replies' in options ? partOutput(resolve(options.replies), options.part, request.round.reply.code)
       : reviewOutput(resolve(options.out));
     const unusable = part ? out : `${out}.unusable.txt`;
-    if (request.files.length && !part) writeReviewCopy(request.vaultPath, reviewVault, request.files);
+    if (request.files.length && !part) {
+      cancelCleanup = onParentExit("require('node:fs').rmSync(process.argv[1], { recursive: true, force: true })", [cwd]);
+      writeReviewCopy(request.vaultPath, reviewVault, request.files);
+    }
     if (request.files.length && !lstatSync(reviewVault, { throwIfNoEntry: false })?.isDirectory()) {
       throw new Error(`this folder has no ${REVIEW_COPY}. Run gate evidence --parts with a new folder`);
     }
@@ -279,5 +284,8 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
     }
     writeFileSync(out, JSON.stringify(report, null, JSON_INDENT) + '\n', { flag: 'wx' });
     return report;
-  } finally { rmSync(cwd, { recursive: true, force: true }); }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+    cancelCleanup?.();
+  }
 }

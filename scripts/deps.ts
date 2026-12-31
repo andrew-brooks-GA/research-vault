@@ -1243,6 +1243,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/node-floor.mjs', 'SECURITY.md', 'the compile cache folder that a hook launcher turns on', 'compile-cache'],
   ['bin/lib/node-floor.mjs', 'SECURITY.md', 'a cache set by the caller takes precedence over the launcher cache folder', 'NODE_COMPILE_CACHE'],
   ['SECURITY.md', 'test/codex-review.test.mjs', 'the inventory states that the Codex review has no plugin network gate', 'does not gate the review'],
+  ...['docs/CODEX.md', 'SECURITY.md'].map<Coupling>(file =>
+    ['bin/lib/codex-review.ts', file, 'whole reviews of repository evidence remove their temporary folder on process exit']),
   ['bin/lib/codex-review.ts', 'docs/CODEX.md', 'the Codex executable and report write and cleanup order'],
   ['bin/commands/host.ts', 'docs/CODEX.md', 'the installation and review CLI contract, including the review exit statuses and report notice', 'Codex review report: '],
   ['bin/commands/host.ts', 'docs/REFERENCE.md', 'the host command reference, including the review exit statuses'],

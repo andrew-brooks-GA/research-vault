@@ -1,10 +1,11 @@
 // teach replay: runs a short page's own commands, in order, in a clean container of the image the page's opening
 // names, and compares what each prints with the output the page shows. Nothing is run outside a container.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { onParentExit } from './parent-exit.ts';
 
 // One command of a page with what the page says it prints: `output` is null when no <pre class="out"> follows it in
 // its step; `silent` and `varies` are the author's marks (data-silent on the command, data-varies on the output).
@@ -35,11 +36,6 @@ const STATUS_NAME = 'replay_status';
 const HEX = 16;
 const CODE_POINT_DIGITS = 4;
 const IMAGE_ID = /^(?:sha256:)?[0-9a-f]{64}$/;
-
-// Run by a second Node process, whose standard input ends when this one does, however it ends.
-function removeAtEnd(timeoutMs: number): string {
-  return `process.stdin.resume().on('end', () => require('node:child_process').spawnSync('docker', process.argv.slice(1), { timeout: ${timeoutMs}, killSignal: 'SIGKILL' }))`;
-}
 
 // The container the page's first command opens, or null when that command is anything else.
 export function replayRoute(command: string): ReplayRoute | null {
@@ -123,8 +119,10 @@ export const dockerRun: ReplayRun = (route, script, { network, timeoutMs, cleanu
   if (!Number.isInteger(cleanupTimeoutMs) || cleanupTimeoutMs < 1) throw new Error('cleanupTimeoutMs must be a whole number of milliseconds, 1 or more');
   const name = `rv-replay-${randomUUID()}`;
   const deadline = Date.now() + timeoutMs;
-  const guard = spawn(process.execPath, ['-e', removeAtEnd(cleanupTimeoutMs), ...REMOVE, name], { detached: true, windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
-  guard.on('error', () => { /* The run goes on without a guard; the removal below is still tried. */ });
+  const cancelCleanup = onParentExit(
+    `require('node:child_process').spawnSync('docker', process.argv.slice(1), { timeout: ${cleanupTimeoutMs}, killSignal: 'SIGKILL' })`,
+    [...REMOVE, name],
+  );
   const docker = (args: readonly string[], limit: number) => spawnSync('docker', args, { encoding: 'utf8', timeout: Math.max(1, limit), killSignal: 'SIGKILL' });
   const step = (args: readonly string[]) => docker(args, deadline - Date.now());
   const failure = (result: ReturnType<typeof docker>, what: string): string => (result.stderr ?? '').trim() || result.error?.message || `${what} failed`;
@@ -151,7 +149,7 @@ export const dockerRun: ReplayRun = (route, script, { network, timeoutMs, cleanu
     outcome = { output: '', problem: caught instanceof Error ? caught.message : String(caught) };
   }
   const removed = docker([...REMOVE, name], cleanupTimeoutMs);
-  guard.kill();
+  cancelCleanup();
   const gone = removed.status === 0 || /No such container/i.test(removed.stderr ?? '');
   return gone ? outcome : { output: outcome.output, problem: `${outcome.problem ? `${outcome.problem}; ` : ''}the container ${name} could not be removed (${failure(removed, 'docker rm')})` };
 };
