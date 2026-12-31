@@ -6,6 +6,7 @@
 // Classify citations against the manifest's entries (checkCitations).
 // Stdlib-only, no parsing dependency.
 import { compareText } from './ordering.ts';
+import type { EvidenceFileType } from './gate-contract.ts';
 import { isHostWithin } from './blocklist.ts';
 import { normalizeUrl, normalizeUrlSafe } from './ids.ts';
 import { staleness, supersededReason } from './stale.ts';
@@ -80,6 +81,41 @@ export function hasProseLine(text: string, line: string): boolean {
   return splitCode(text).prose.split('\n').includes(line);
 }
 
+type EvidenceFileDeclaration = { type: EvidenceFileType; path: string } | { invalid: string };
+// A line outside code that names a file of the repository. The whole line is taken out before the rest is read, since
+// the path can hold an id, a code span or an image. What looks like such a line and is none is reported.
+const EVIDENCE_FILE_CANDIDATE = /^[ \t]*<!--[ \t]*evidence-file[^\n]*$/gim;
+const EVIDENCE_FILE = /^\s*<!--\s*evidence-file:\s*(source|snippet|experiment)\s+((?:(?!-->)[^\n])+?)\s*-->\s*$/;
+const EVIDENCE_FILE_PLACE = /^\0evidence-file (\d+)\0$/;
+
+function readEvidenceFileLine(line: string): EvidenceFileDeclaration {
+  const [, word, rawPath] = EVIDENCE_FILE.exec(line) ?? [];
+  const type = (['source', 'snippet', 'experiment'] satisfies EvidenceFileType[]).find(known => known === word);
+  const path = rawPath?.trim();
+  return type && path ? { type, path } : { invalid: line.trim() };
+}
+
+function splitText(text: string) {
+  const candidates: string[] = [];
+  const marked = text.replace(EVIDENCE_FILE_CANDIDATE, line => `\0evidence-file ${candidates.push(line) - 1}\0`);
+  const { prose, code } = splitCode(marked);
+  if (!candidates.length && !/<!--\s*evidence-file/i.test(prose)) return { prose, code, declarations: [] };
+  const found = new Map<string, EvidenceFileDeclaration>();
+  const kept = prose.split('\n').map(line => {
+    const index = EVIDENCE_FILE_PLACE.exec(line)?.[1];
+    const candidate = index === undefined ? undefined : candidates[Number(index)];
+    if (candidate === undefined && !/<!--\s*evidence-file/i.test(line)) return line;
+    const declaration = candidate === undefined ? { invalid: line.trim() } : readEvidenceFileLine(candidate);
+    found.set(JSON.stringify(declaration), declaration);
+    return candidate === undefined ? line : '';
+  });
+  return { prose: kept.join('\n'), code: code.replace(/\0evidence-file (\d+)\0/g, (_, index) => candidates[Number(index)] ?? ''), declarations: [...found.values()] };
+}
+
+export function evidenceFileDeclarations(text: string): EvidenceFileDeclaration[] {
+  return /<!--\s*evidence-file/i.test(text) ? splitText(text).declarations : [];
+}
+
 function extractAll(text: string) {
   const seen = new Set<string>();
   const out: Citation[] = [];
@@ -96,7 +132,7 @@ function extractAll(text: string) {
 
 // citations: found in prose. skipped: found only inside code, so a caller can surface them.
 export function extractCitationsDetailed(text: string): { citations: Citation[]; skipped: Citation[] } {
-  const { prose, code } = splitCode(text);
+  const { prose, code } = splitText(text);
   const citations = extractAll(prose);
   const cited = new Set(citations.map((proseCitation: Citation) => `${proseCitation.type} ${proseCitation.value}`));
   const skipped = extractAll(code).filter((codeCitation: Citation) => !cited.has(`${codeCitation.type} ${codeCitation.value}`));

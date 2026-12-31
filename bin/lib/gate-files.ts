@@ -49,6 +49,9 @@ function match(root: string, file: string, globs: readonly string[]): boolean {
 // gates.exclude takes a file out of gates.globs only: a workspace page and a code file with a link stay gated.
 const isExcluded = (repoRoot: string, file: string, cfg: GateConfig | null | undefined) => match(repoRoot, file, cfg?.gates?.exclude ?? []);
 
+const isGatedProse = (repoRoot: string, file: string, cfg: GateConfig | null | undefined) =>
+  match(repoRoot, file, cfg?.gates?.globs ?? []) && !isExcluded(repoRoot, file, cfg);
+
 export type GateFileSetup = {
   workspace: {
     find: (repoRoot: string, vaultPath: string) => string[];
@@ -282,12 +285,18 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
     });
   }
 
+  // What the gate reviews as a draft: workspace pages and gates.globs, without linked code.
+  function gatedDraftRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | undefined) {
+    const workspaces = findWorkspaces(repoRoot, vaultPath);
+    return (file: string) => workspaces.some((ws: string) => match(ws, file, workspace.globs)) || isGatedProse(repoRoot, file, cfg);
+  }
+
   // gatedFiles's rule for one file (absolute, under repoRoot) whose content `read()` returns, read only for a code.globs
   // match: what gate staged applies to the index.
   function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | undefined) {
-    const workspaces = findWorkspaces(repoRoot, vaultPath);
+    const isDraft = gatedDraftRule(repoRoot, vaultPath, cfg);
     return (file: string, read: () => Buffer) => (
-      workspaces.some((ws: string) => match(ws, file, workspace.globs)) || (match(repoRoot, file, cfg?.gates?.globs ?? []) && !isExcluded(repoRoot, file, cfg))
+      isDraft(file)
       || (matchesCodePath(repoRoot, file, cfg) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol))
     );
   }
@@ -312,5 +321,5 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
     return gatedSelections(repoRoot, vaultPath, cfg).map(({ file }) => file);
   }
 
-  return { codeLang, findWorkspaces, gatedFiles, gatedSelections, stagedGates, workingCodeContext };
+  return { codeLang, findWorkspaces, gatedDraftRule, gatedFiles, gatedSelections, stagedGates, workingCodeContext };
 }

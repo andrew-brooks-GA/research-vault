@@ -133,3 +133,9 @@ test('a URL with two ok active candidates takes the latest id', () => {
   const [row] = checkCitations([{ type: 'url', value: url }], entries, schema, '2026-03-01');
   assert.equal(row.id, '2026-02-01-page');
 });
+
+test('a date-prefixed id in a repository evidence path does not count as a citation', () => {
+  assert.deepEqual(extractCitationsDetailed('<!-- evidence-file: source 2026-01-02-case/facts.md -->\nSee 2026-01-03-other.\n'), {
+    citations: [{ type: 'id', value: '2026-01-03-other' }], skipped: [],
+  });
+});

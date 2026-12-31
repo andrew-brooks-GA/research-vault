@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdirSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tmpVault, fixtureVault, put, codeRepo, testEnv } from './helpers.mjs';
+import { tmpVault, fixtureVault, put, codeRepo, testEnv, vaultSnapshot } from './helpers.mjs';
 import { reviewRequest, runCodexReview } from '../bin/lib/codex-review.ts';
 import { coreGate } from '../bin/lib/gate.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -82,6 +82,20 @@ test('fresh Codex review declares exact evidence and preserves policy, without w
   assert.equal(report.configuredModel, 'gpt-6.1-sol');
   assert.equal(report.role, 'claims-reviewer');
   assert.equal(existsSync(join(options.root, '.research-vault-ledger.jsonl')), false);
+});
+
+test('Codex refuses repository evidence before starting a review', t => {
+  const options = setup(t);
+  writeFileSync(options.draft, '# Claim\n\n<!-- evidence-file: source facts.md -->\n');
+  writeFileSync(join(options.root, 'facts.md'), 'Repository facts.\n');
+  const before = vaultSnapshot(options.root);
+  let started = false;
+  assert.throws(() => runCodexReview(teachGate, options, { spawn: () => {
+    started = true;
+    return response('');
+  } }), { message: "this draft names files of its repository; add --parts '<new folder>'" });
+  assert.equal(started, false);
+  assert.deepEqual(vaultSnapshot(options.root), before);
 });
 
 test('the Codex claims child is asked for only a bare JSON reply', t => {

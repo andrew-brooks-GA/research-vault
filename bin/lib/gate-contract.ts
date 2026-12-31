@@ -45,8 +45,11 @@ export type GateCut = {
   ranges: readonly GateRange[];
   markdown?: true;
   evidenceImages?: readonly GateEvidenceImage[];
+  evidenceFiles?: { files: readonly EvidenceFile[]; problems: readonly string[] };
 };
 
+export type EvidenceFileType = 'source' | 'snippet' | 'experiment';
+export type EvidenceFile = { id: string; type: EvidenceFileType; path: string; file: string; sha256: string; bytes: Buffer };
 export type GateEvidenceImage = { path: string; file: string; bytes: Buffer };
 export type GateFormatProvider = (draft: GateDraft) => GateCut | undefined;
 

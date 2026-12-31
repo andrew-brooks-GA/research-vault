@@ -3,6 +3,7 @@
 import { resolve, dirname, join, relative } from 'node:path';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { evidenceFileDeclarations } from '../lib/citations.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
@@ -261,6 +262,9 @@ function evidencePolicy(
   const { cwd, absoluteFile, repoRoot, vaultPath, now } = context;
   const prepared = prepareRound(teachGate, repoRoot, absoluteFile, vaultPath, now);
   if (prepared.review.replayLimited) return refusal(`gate: ${REPLAY_LIMIT_REASON}; run gate next for the draft`);
+  if (!prepared.code && evidenceFileDeclarations(prepared.review.content.toString('utf8')).length) {
+    return refusal("gate: this draft names files of its repository; add --parts '<new folder>'");
+  }
   const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
   if (round.finalProblem) return refusal(`gate: ${round.finalProblem}`);
   if (parts) return partsPolicy(parts, json, context, prepared, round);
