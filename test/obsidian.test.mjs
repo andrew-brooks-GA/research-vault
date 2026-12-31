@@ -11,7 +11,7 @@ import { buildManifest } from '../bin/lib/manifest.ts';
 import { escapePathControls, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { codeNote, entryNote, moc } from '../bin/lib/obsidianview.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
-import { REPO_ROOT, tmpVault, put, codeRepo, testEnv, parseArgs } from './helpers.mjs';
+import { REPO_ROOT, tmpVault, put, codeRepo, testEnv, parseArgs, vaultSnapshot } from './helpers.mjs';
 
 const NOW = new Date('2026-06-01');
 
@@ -131,7 +131,7 @@ test('obsidian run uses the default folder with an empty --out=', async t => {
 
   assert.equal(await result, 0);
   assert.ok(existsSync(join(vault, '_obsidian', 'MOC.md')));
-  assert.match(stdout.mock.calls[0]?.arguments[0] ?? '', / _obsidian\/\n$/);
+  assert.equal(stdout.mock.calls[0]?.arguments[0], `wrote Obsidian view for 1 entries → ${join(vault, '_obsidian')}/\n`);
 });
 
 test('obsidianView rejects an invalid Date through the manifest before writing', t => {
@@ -232,6 +232,40 @@ function viewLink(t, target, path, type = 'file') {
   }
   return true;
 }
+
+const obsidianCli = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+function runView(cwd, vault, out) {
+  const result = spawnSync(process.execPath, [obsidianCli, 'obsidian', '--vault', vault, '--out', out], {
+    cwd, env: testEnv(), encoding: 'utf8', timeout: 20000,
+  });
+  assert.ifError(result.error);
+  return result;
+}
+
+test('obsidian --out writes to an absolute path inside the vault', t => {
+  const { root, vault, out, id } = viewFixture(t);
+  const result = runView(root, vault, out);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(readdirSync(out).sort(), ['.obsidian', `${id}.md`, 'MOC.md']);
+  assert.equal(result.stdout, `wrote Obsidian view for 1 entries → ${out}/\n`);
+});
+
+test('obsidian --out prints the full destination for a relative path', t => {
+  const { root, vault } = viewFixture(t);
+  const result = runView(root, 'research', 'views/local');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `wrote Obsidian view for 1 entries → ${join(vault, 'views', 'local')}/\n`);
+});
+
+test('obsidian --out refuses an absolute path outside the vault without writing', t => {
+  const { root, vault, outside } = viewFixture(t);
+  const before = vaultSnapshot(root);
+  const result = runView(root, vault, outside);
+  assert.deepEqual(vaultSnapshot(root), before);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, `error: obsidian refused: --out must be inside the vault (got ${outside})\n`);
+});
 
 function unchanged(folder, file) {
   const names = readdirSync(folder).sort();

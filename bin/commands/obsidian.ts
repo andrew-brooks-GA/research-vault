@@ -6,7 +6,7 @@ import { entryNote, codeNote, moc, graphSettings } from '../lib/obsidianview.ts'
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { codeFiles, extractCodeLinks, langFor } from '../lib/codelinks.ts';
 import { assertVaultFolder, resolveVault } from '../lib/resolve.ts';
-import { assertInsideVault, escapePathControls, isInside, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { assertInsideVault, displayPath, escapePathControls, isInside, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { textFlag } from '../lib/args.ts';
@@ -59,7 +59,7 @@ function codeNotes(vaultPath: string, schema: ReturnType<typeof loadSchema>): Co
 }
 
 export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { now = new Date() }: { now?: Date | undefined } = {}): { entries: number; code: number; out: string } {
-  const out = join(vaultPath, outDir);
+  const out = resolve(vaultPath, outDir);
   if (!isInside(vaultPath, out)) throw new Error(`obsidian refused: --out must be inside the vault (got ${escapePathControls(outDir)})`);
   if (resolve(out) === resolve(vaultPath)) throw new Error('obsidian refused: --out must not be the vault root');
   for (const folder of ENTRY_FOLDERS) if (mayBeInside(join(vaultPath, folder), out)) throw new Error(`obsidian refused: --out must not be inside canonical folder ${folder}`);
@@ -92,7 +92,7 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
     assertInsideOutput(vaultPath, out, graph);
     writeFileSync(graph, JSON.stringify(graphSettings(), null, JSON_INDENT) + '\n', 'utf8');
   }
-  return { entries: manifest.entries.length, code: code.length, out: outDir };
+  return { entries: manifest.entries.length, code: code.length, out };
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
@@ -100,6 +100,6 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
   assertVaultFolder(vaultPath);
   const view = obsidianView(vaultPath, textFlag(args, 'out') || '_obsidian', { now });
-  process.stdout.write(`wrote Obsidian view for ${view.entries} entries${view.code ? ` and ${view.code} code file(s)` : ''} → ${view.out}/\n`);
+  process.stdout.write(`wrote Obsidian view for ${view.entries} entries${view.code ? ` and ${view.code} code file(s)` : ''} → ${displayPath(view.out)}/\n`);
   return EXIT_OK;
 }
