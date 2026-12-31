@@ -13,7 +13,6 @@ import { join, relative } from 'node:path';
 import vm from 'node:vm';
 import { fixtureVault, REPO_ROOT, testEnv } from './helpers.mjs';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { recordShort, replayKey, serveShort, shortState, shortSubject } from '../bin/lib/short-checks.ts';
 import { shortBlocks } from '../bin/lib/short-lesson.ts';
 import { createServer } from '../bin/lib/teach-server.ts';
@@ -302,7 +301,7 @@ test('CLI teach publish records a page whose checks hold, and leaves it and a co
 
 // GET a path of a server over the workspace, closed with the test.
 async function server(t, { ws, vault }) {
-  const { server: http } = createServer(ws, { schema: loadTeachSchema(REPO_ROOT), vaultPath: vault });
+  const http = createServer(ws, { vaultPath: vault });
   t.after(() => http.close());
   http.listen(0, '127.0.0.1');
   await once(http, 'listening');
@@ -380,33 +379,6 @@ test('teach serve sends / to the course page in a course of short lessons only',
   assert.deepEqual(await get('/'), { status: 303, text: '', location: '/short/index.html' });
 });
 
-// Adds a page of the long format, which passed its claims review.
-function addLong({ ws }, file = 'lessons/0001-long.html') {
-  mkdirSync(join(ws, file, '..'), { recursive: true });
-  writeFileSync(join(ws, file), '<!doctype html><html><head><title>Long</title></head><body><h1>Long</h1></body></html>\n');
-  claimsFixture(teachGate, ws, join(ws, file), 'PASS');
-}
-
-for (const file of ['lessons/0001-long.html', 'drafts/0001-long.html', 'reference/sheet.html']) {
-  test(`teach serve keeps the lesson index at / beside ${file}`, SERVE, async (t) => {
-    const made = course(t, READING);
-    addLong(made, file);
-    const { status, text } = await (await server(t, made))('/');
-    assert.equal(status, 200);
-    assert.match(text, /<h1>Lessons<\/h1>/);
-  });
-}
-
-test('the lesson index links the short course page when there is one', SERVE, async (t) => {
-  const made = course(t, READING);
-  addLong(made);
-  const get = await server(t, made);
-  assert.match((await get('/')).text, /<a href="\/short\/index\.html">Short lessons<\/a>/);
-  assert.equal((await get('/short/index.html')).status, 200);
-  rmSync(join(made.ws, 'short', 'index.html'));
-  assert.ok(!(await get('/')).text.includes('Short lessons'));
-});
-
 test('CLI teach export writes nothing while a short page has a check that does not hold', CLI, (t) => {
   const { root, ws, pass } = course(t, HANDS_ON);
   pass.claims();
@@ -461,21 +433,8 @@ test('CLI teach export of a course of short lessons only opens at the course pag
   const { root, ws, pass } = course(t, READING);
   pass.claims();
   writeFileSync(join(ws, 'README.md'), '# About\n');
-  claimsFixture(teachGate, ws, join(ws, 'README.md'), 'PASS');
   assert.equal(cli(['export', ws, '--out', join(root, 'out')]).status, 0);
   assert.match(readFileSync(join(root, 'out', 'index.html'), 'utf8'), /url=short\/index\.html/);
-});
-
-test('CLI teach export of a course with long and short lessons keeps the lesson index and its files', CLI, (t) => {
-  const made = course(t, READING);
-  made.pass.claims();
-  addLong(made);
-  assert.equal(cli(['export', made.ws, '--out', join(made.root, 'out')]).status, 0);
-  assert.deepEqual(copied(made.root), ['assets/lesson.css', 'assets/quiz.js', 'assets/reading.html', 'assets/short.css', 'assets/short.js',
-    'index.html', 'lessons/0001-long.html', 'progress.html', 'short/0001-page.html', 'short/index.html', 'sources.html']);
-  const read = (file) => readFileSync(join(made.root, 'out', file), 'utf8');
-  assert.match(read('index.html'), /<a href="short\/index\.html">Short lessons<\/a>/);
-  assert.ok(!read('sources.html').includes('example-source'));
 });
 
 test('CLI teach export finds the script tag past a > in an attribute and without quotes', CLI, (t) => {

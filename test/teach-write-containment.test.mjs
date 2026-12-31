@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import fs, { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +11,6 @@ import { run as runTeach } from '../bin/commands/teach.ts';
 import { assertInsideWorkspaceFolder, VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 import { fixRecordFrontmatter, fixRecordFrontmatters, previousTaskAttempt, supersedeRecord, writeAttempt, writeRecord } from '../bin/lib/teach.ts';
-import { createServer } from '../bin/lib/teach-server.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
 import { testEnv } from './helpers.mjs';
 
@@ -106,7 +104,8 @@ async function withServe(root, ws, verify, onExit = '') {
     if (process.platform === 'win32') child.send('stop');
     else child.kill('SIGTERM');
     assert.deepEqual(await closed, [0, null], stderr);
-    assert.equal(stderr, '');
+    // These fixtures also exercise the attempt writer, so the server sees one retired folder.
+    assert.equal(stderr, 'the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n');
   } finally {
     clearTimeout(timer);
     if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -114,21 +113,6 @@ async function withServe(root, ws, verify, onExit = '') {
   }
 }
 
-function fetchPath(port, path, body) {
-  return new Promise((resolve, reject) => {
-    const headers = body === undefined ? undefined : {
-      Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),
-    };
-    const req = request({ host: '127.0.0.1', port, path, method: body === undefined ? 'GET' : 'POST', headers }, (res) => {
-      let text = '';
-      res.setEncoding('utf8').on('data', (chunk) => { text += chunk; });
-      res.on('error', reject);
-      res.on('end', () => resolve({ status: res.statusCode, text }));
-    });
-    req.on('error', reject);
-    req.end(body);
-  });
-}
 
 for (const dangling of [false, true]) {
   test(`serve refuses a ${dangling ? 'dangling' : 'file'} link at the state name`, (t) => {
@@ -172,26 +156,6 @@ test('serve exit removes a substituted state name and preserves its target', asy
   });
   assert.equal(lstatSync(file, { throwIfNoEntry: false }), undefined);
   assert.deepEqual(snapshot(outside), before);
-});
-
-test('POST /attempt refuses an outside attempts folder and keeps serving', async (t) => {
-  const { ws, outside } = fixture(t);
-  link(t, outside, join(ws, 'attempts'), 'dir');
-  const before = snapshot(outside);
-  const { server } = createServer(ws, { schema: SCHEMA, now: () => NOW });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address();
-  try {
-    const response = await fetchPath(port, '/attempt', JSON.stringify(ANSWERS));
-    assert.deepEqual(snapshot(outside), before);
-    assert.equal(response.status, 500);
-    assert.equal(response.text, ATTEMPT_ERROR + '\n');
-    assert.equal(response.text.includes(outside), false);
-    assert.equal((await fetchPath(port, '/lessons/' + LESSON + '.html')).status, 200);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
 });
 
 test('teach attempt add refuses an outside attempts folder', (t) => {
@@ -369,25 +333,6 @@ test('serve exit continues to later handlers if state cleanup fails', async (t) 
   }, onExit);
   assert.ok(lstatSync(file).isDirectory());
   assert.equal(readFileSync(marker, 'utf8'), 'later exit ran');
-});
-
-test('POST /attempt refuses a workspace redirected after listening', async (t) => {
-  const { root, ws, outside } = fixture(t);
-  const alias = join(root, 'workspace-link');
-  link(t, ws, alias, 'dir');
-  mkdirSync(join(outside, 'lessons'));
-  const lesson = join('lessons', LESSON + '.html');
-  writeFileSync(join(outside, lesson), readFileSync(join(ws, lesson)));
-  await withServe(root, alias, async ({ port }) => {
-    assert.equal((await fetchPath(port, '/lessons/' + LESSON + '.html')).status, 200);
-    rmSync(alias, { recursive: true });
-    link(t, outside, alias, 'dir');
-    const response = await fetchPath(port, '/attempt', JSON.stringify(ANSWERS));
-    assert.deepEqual(response, { status: 500, text: '.: workspace location changed or cannot be resolved\n' });
-    assert.equal(existsSync(join(outside, 'attempts')), false);
-    assert.equal(existsSync(join(ws, 'attempts')), false);
-  });
-  assertLink(alias);
 });
 
 test('writeAttempt refuses an attempt link to another workspace folder', (t) => {
@@ -745,19 +690,4 @@ test('workspace folder assertion refuses a directory nested at a different works
   mkdirSync(dir);
   assert.throws(() => assertInsideWorkspaceFolder(ws, dir), { message: ATTEMPT_ERROR });
   assert.deepEqual(readdirSync(dir), []);
-});
-
-test('POST /attempt refuses a server whose original workspace location was unavailable', async (t) => {
-  const { root } = fixture(t);
-  const ws = join(root, 'missing');
-  const { server } = createServer(ws, { schema: SCHEMA });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  try {
-    const response = await fetchPath(server.address().port, '/attempt', JSON.stringify(ANSWERS));
-    assert.deepEqual(response, { status: 500, text: '.: workspace location changed or cannot be resolved\n' });
-    assert.equal(existsSync(ws), false);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
 });

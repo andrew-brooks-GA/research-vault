@@ -1,12 +1,13 @@
 // The short lesson format (SHORT-FORMAT.md): pages live in a workspace's short/ folder, which the fit
 // gate does not read. teach lint checks their shape here; short-checks.ts says whether a page may be shown.
 import { accessSync, constants, lstatSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { decodeHtmlEntities, isHtmlTextBlock } from './extract.ts';
 import { attrOf, HTML_EXT, LESSON_ID_RE, lessonIdOf, openingTags } from './lesson-format.ts';
 import { shellQuote } from './host-install.ts';
+import { retiredPath } from './serve-file.ts';
 import { screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { REDACTED, secretSafe, type SecretValues } from './secrets.ts';
 import { replays, type ShortBlock } from './short-replay.ts';
@@ -240,6 +241,24 @@ export function shortRouteFindings(source: string, workspace?: string): ShortFin
   return found;
 }
 
+function shortAddresses(elements: Iterable<{ attrs: string }>): Set<string> {
+  return new Set(Array.from(elements).flatMap(({ attrs }) => [attrOf(attrs, 'href'), attrOf(attrs, 'src')])
+    .filter((address) => address !== null));
+}
+
+function retiredShortLink(address: string): ShortFinding | null {
+  const local = decodeHtmlEntities(address).trim();
+  if (/^[a-z][a-z0-9+.-]*:|^\/\/|^#|^$/i.test(local)) return null;
+  let path: string;
+  try { path = decodeURIComponent(local.replace(/[?#].*/s, '')); } catch { return null; }
+  if (!retiredPath(posix.resolve('/', SHORT_DIR, path))) return null;
+  return { code: 'SHORT_LINK_RETIRED', message: `${safeText(address, [])} belongs to the long lesson format and is not served or exported; move what the page needs to assets/` };
+}
+
+export function retiredShortLinks(source: string): ShortFinding[] {
+  return Array.from(shortAddresses(openingTags(source)), retiredShortLink).filter((finding) => finding !== null);
+}
+
 // The findings for one short page. `pageExists` answers whether a relative address of the page names a file.
 export function shortLessonFindings(source: string, pageExists: (address: string) => boolean, workspace?: string, values: SecretValues = []): ShortFinding[] {
   const html = source.replace(COMMENT, '');
@@ -264,10 +283,12 @@ export function shortLessonFindings(source: string, pageExists: (address: string
   for (const [name, pattern] of [['pre', PRE], ['details', DETAILS], ['figure', FIGURE]] as const) {
     if (elements.filter((element) => element.name === name).length !== (html.match(pattern) ?? []).length) add('SHORT_NESTING', `a <${name}> stands inside another one or is not closed`);
   }
-  const addresses = elements.flatMap(({ attrs }) => [attrOf(attrs, 'href'), attrOf(attrs, 'src')]).filter((address: string | null) => address !== null);
-  for (const address of new Set(addresses)) {
-    if (/^[a-z][a-z0-9+.-]*:|^#|^$/i.test(address)) continue;
-    if (!pageExists(address.replace(/[?#].*$/, ''))) add('SHORT_LINK_DANGLING', `${safeText(address, values)} names no file`);
+  for (const address of shortAddresses(elements)) {
+    const retired = retiredShortLink(address);
+    if (retired) findings.push(retired);
+    else if (!/^[a-z][a-z0-9+.-]*:|^#|^$/i.test(address) && !pageExists(address.replace(/[?#].*$/, ''))) {
+      add('SHORT_LINK_DANGLING', `${safeText(address, values)} names no file`);
+    }
   }
   const body = html.replace(/^[\s\S]*?<body\b[^>]*>/i, '');
   if (textOf(without(body, SECTION, SCRIPT))) add('SHORT_OUTSIDE_STEPS', 'the page has text outside its steps; everything a learner reads is in a <section data-step>');

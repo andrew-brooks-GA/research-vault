@@ -1,6 +1,6 @@
 // research-teach workspace verbs: record, attempt, lint and next (spec 12 "Workspace store").
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync, unlinkSync, realpathSync, statSync, lstatSync, mkdirSync, renameSync, rmdirSync } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import nodePath, { basename, join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OUTSIDE_PROJECT_VAULT, resolveVault, type VaultRoot } from '../lib/resolve.ts';
@@ -10,8 +10,8 @@ import { TYPE_FOLDER, walkEntries } from '../lib/fsutil.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { csvList, textFlag } from '../lib/args.ts';
 import { errorCode, isRecord } from '../lib/unknowns.ts';
-import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, progress, missionPrefs, listedPages, taskSummary, previousTaskAttempt } from '../lib/teach.ts';
-import { progressText, readmeDraft, lessonIndex } from '../lib/teach-pages.ts';
+import { writeRecord, supersedeRecord, writeAttempt, importAttempts, RESULTS_MAX, fixRecordFrontmatters, teachIndex, missionPrefs, listedPages, taskSummary, previousTaskAttempt, LONG_LESSONS_NOTICE, retiredLessonFolders } from '../lib/teach.ts';
+import { ASSET_DIR } from '../lib/serve-file.ts';
 import { exportWorkspace, writeExport } from '../lib/teach-export.ts';
 import { createServer } from '../lib/teach-server.ts';
 import { LESSON_ID_RE, LESSON_NUMBER_DIGITS, DRAFTS_DIR, DRAFT_PATH_UNASSIGNED, builtLessonPath, LESSONS_DIR, lessonPage, lessonNumberOf, publishedPagePath, readPath } from '../lib/lesson-format.ts';
@@ -32,10 +32,8 @@ import type { ReadLedger } from '../lib/gate-ledger.ts';
 import { appendLedgerRow, ledgerReader } from '../lib/gate-ledger.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { fitSubject, lessonFits } from '../lib/fit.ts';
-import { readLabs, secretHits } from '../lib/labs.ts';
 import { REDACTED } from '../lib/secrets.ts';
-import { readBrand } from '../lib/brand.ts';
-import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInside, isInsideWorkspaceFolder, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
+import { assertInsideWorkspaceFolder, displayPath, escapePathControls, isInside, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { retirementSteps } from '../lib/short-advice.ts';
 import { screenName, screenText, WORKSPACE_TEXT_MAX } from '../lib/screen.ts';
 import { storedTexts, lintWorkspace, proseMetrics, pathFringe, pathCandidates, missionFloor, pathEdges, lessonUses, commandTools, parseLesson, topicSlug } from '../lib/lesson.ts';
@@ -54,12 +52,9 @@ type PathUse = Pick<ReturnType<typeof pathEdges>[number]['proposals'][number], '
 type ExportResult = ReturnType<typeof exportWorkspace>;
 type CheckedTask = Awaited<ReturnType<typeof checkTask>>;
 type AnsweredRequirement = Parameters<typeof answeredAttempt>[0][number];
-type ServerResult = ReturnType<typeof createServer>;
-type SecretHit = ReturnType<typeof secretHits>[number];
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const LAB_OPEN_TOKEN_BYTES = 32;
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | readme [workspace] | replay <short page> [--network] [--store] | serve [--labs] [workspace] | status <short page>';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>';
 
 const usage = () => { process.stderr.write(USAGE + '\n'); return EXIT_ERROR; };
 const out = (text: string) => process.stdout.write(text + '\n');
@@ -440,11 +435,15 @@ function readmeLine(ws: string, args: Args) {
   }
 }
 
-// Spec 48: `teach export`. Exit 2 before any work on a bad --out or no vault; every check runs before the first
-// write, so a refusal (exit 1) leaves nothing behind.
-function exportCopy(ws: string, args: Args, now: Date) {
+function warnLongLessons(ws: string): void {
+  for (const _ of retiredLessonFolders(ws)) process.stderr.write(LONG_LESSONS_NOTICE + '\n');
+}
+
+// Run every check before the first write.
+function exportCopy(ws: string, args: Args) {
   const target = textFlag(args, 'out');
   if (target === undefined) return usage();
+  warnLongLessons(ws);
   const dir = resolve(target);
   const shownDir = displayPath(dir);
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws });
@@ -452,16 +451,16 @@ function exportCopy(ws: string, args: Args, now: Date) {
   if (!existsSync(vaultPath)) return refuse(`no vault at ${displayPath(vaultPath)}`);
   if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return refuse(`--out ${shownDir} is a symlink`);
   if (mayBeInside(vaultPath, dir)) return refuse(`--out ${shownDir} is inside the vault`);
-  for (const folder of ['lessons', 'reference', 'assets', 'brand', SHORT_DIR]) if (mayBeInside(join(ws, folder), dir)) return refuse(`--out ${shownDir} is inside the workspace's ${folder}/`);
+  for (const folder of [LESSONS_DIR, 'reference', ASSET_DIR, 'brand', SHORT_DIR]) if (mayBeInside(join(ws, folder), dir)) return refuse(`--out ${shownDir} is inside the workspace's ${folder}/`);
   const st = statSync(dir, { throwIfNoEntry: false });
   if (st && !(st.isDirectory() && readdirSync(dir).length === 0)) return refuse(`--out ${shownDir} exists and is not an empty directory`);
-  const exported: ExportResult = exportWorkspace(ws, { vaultPath, entries: buildManifest(vaultPath, now).entries, skipUngated: args['skip-ungated'] === true, now });
+  const exported: ExportResult = exportWorkspace(ws, { vaultPath, skipUngated: args['skip-ungated'] === true });
   if (exported.lines.length) out(exported.lines.join('\n'));
   if (exported.code) {
     if (exported.error) process.stderr.write(exported.error + '\n');
     return exported.code;
   }
-  try { writeExport(dir, exported.files, exported.executable); } catch (caught) {
+  try { writeExport(dir, exported.files); } catch (caught) {
     return refuse(`cannot write under ${shownDir} (${readError(caught)}); removed what this run wrote`);
   }
   out(`wrote ${exported.files.size} files to ${shownDir}`);
@@ -643,12 +642,8 @@ function edges(ws: string) {
   return EXIT_OK;
 }
 
-// Runs until killed: the returned promise settles only when the server closes. Spec 49 D4: with --labs, an invalid
-// labs/labs.json exits 2, and the lab address is printed once, here, and nowhere else. D6: a lesson or reference page
-// that holds a declared env value gets one warning line. D5: with --labs, SIGINT, SIGTERM and SIGHUP run the Stop
-// sequence on every running lab group before exiting (a second signal exits at once), and exit sends each SIGKILL.
-// Spec 50 D4: an invalid brand/brand.json gets one line at start, and the pages are served unbranded.
-async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Record<string, unknown>>, vaultPath: string | undefined, labs: boolean): Promise<number> {
+// Runs until killed: the returned promise settles only when the server closes.
+async function serve(ws: string, vaultPath: string | undefined): Promise<number> {
   const name = '.teach-serve.json';
   const stateError = `${name}: cannot use as a regular workspace state file`;
   const invalidState = () => Object.assign(new Error(stateError), { code: VAULT_PATH_OUTSIDE });
@@ -666,22 +661,8 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     throw invalidState();
   };
   try { checkState(); } catch { return refuseState(); }
-  if (readBrand(ws).problems.length) process.stderr.write('brand: brand/brand.json is invalid; run teach lint\n');
-  if (labs) {
-    let manifest;
-    try { ({ labs: manifest } = readLabs(ws)); } catch {
-      process.stderr.write('teach serve: labs/labs.json is invalid; run teach lint\n');
-      return EXIT_ERROR;
-    }
-    const { lessons, reference } = lessonIndex(ws);
-    const pages = [...lessons, ...reference].flatMap(({ path }: Pick<typeof reference[number], 'path'>): SecretHit[] => {
-      const file = join(ws, path);
-      return isInsideWorkspaceFolder(ws, dirname(file), file) ? [[path.slice(1), readFileSync(file, 'utf8')]] : [];
-    });
-    for (const [pagePath, name] of secretHits(pages, manifest, process.env)) process.stderr.write(`warning: ${screenName(pagePath)} holds the value of ${name}\n`);
-  }
-  const openToken = labs ? randomBytes(LAB_OPEN_TOKEN_BYTES).toString('hex') : undefined;
-  const { server, stopLabs, killLabs }: ServerResult = createServer(ws, { schema: teachSchema, titles, vaultPath, labs, openToken, log: out });
+  warnLongLessons(ws);
+  const server = createServer(ws, { vaultPath });
   await new Promise<void>((ok: (value: void | PromiseLike<void>) => void, fail: (reason: unknown) => void) => { server.once('error', fail); server.listen(0, '127.0.0.1', ok); });
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('serve: expected a TCP listener');
@@ -703,21 +684,8 @@ async function serve(ws: string, teachSchema: TeachSchema, titles: Readonly<Reco
     // Check the directory holding the name. Unlink the name even if it has become a link.
     try { if (realpathSync.native(root) === root) unlinkSync(file); } catch { /* allow the remaining exit handlers to run */ }
   });
-  if (labs) {
-    let stopping = false;
-    for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-      process.on(sig, () => {
-        if (stopping) process.exit(EXIT_OK);
-        stopping = true;
-        Promise.resolve(stopLabs?.()).finally(() => process.exit(EXIT_OK));
-      });
-    }
-    process.on('exit', () => { killLabs?.(); });
-  } else {
-    for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(EXIT_OK)); // exit handler removes the file
-  }
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(EXIT_OK)); // exit handler removes the file
   out(`serving ${displayPath(ws)} at http://127.0.0.1:${port}/`);
-  if (labs) out(`labs: open http://127.0.0.1:${port}/labs/open?t=${openToken}`);
   await new Promise<void>((ok: (value: void | PromiseLike<void>) => void) => server.on('close', ok));
   return EXIT_OK;
 }
@@ -771,21 +739,12 @@ export function publishLesson(ws: string, selector: string, vaultPath: string): 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const [, verb, sub, ...rest] = args._;
+  if (verb === 'progress' || verb === 'readme') {
+    process.stderr.write(`teach ${verb}: removed with the long lesson format; see "Leaving the long lesson format" in docs/REFERENCE.md\n`);
+    return EXIT_ERROR;
+  }
   const teachSchema = loadTeachSchema(PLUGIN_ROOT);
 
-  if (verb === 'progress') {
-    const ws = workspace(sub);
-    if (!ws) return usage();
-    process.stdout.write(progressText(progress(ws)));
-    return EXIT_OK;
-  }
-  // Issue 66: the README's lesson map and lab list on stdout; nothing is written.
-  if (verb === 'readme') {
-    const ws = workspace(sub);
-    if (!ws) return usage();
-    process.stdout.write(readmeDraft(ws));
-    return EXIT_OK;
-  }
   if (verb === 'lint' || verb === 'next') {
     const ws = workspace(sub);
     if (!ws) return usage();
@@ -898,22 +857,19 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (verb === 'export') {
     const ws = workspace(sub, true);
     if (!ws) return usage();
-    return exportCopy(ws, args, now);
+    return exportCopy(ws, args);
   }
   if (verb === 'serve') {
     const ws = workspace(sub, true);
     if (!ws) return usage();
-    // Vault titles for the footnote rendering; a missing vault just leaves ids as titles.
-    let titles = {};
     let vaultPath: string | undefined;
     try {
       ({ path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd: ws, workspaceDir: ws }));
-      if (existsSync(vaultPath)) titles = Object.fromEntries(buildManifest(vaultPath, now).entries.map((entry: ReturnType<typeof buildManifest>['entries'][number]) => [entry.id, entry.title ?? entry.id]));
     } catch (err) {
       if (errorCode(err) === OUTSIDE_PROJECT_VAULT) throw err;
-      // Serve without titles when the vault cannot otherwise be read.
+      // With no vault the server names that as the reason why it shows no lesson page.
     }
-    return serve(ws, teachSchema, titles, vaultPath, args.labs === true);
+    return serve(ws, vaultPath);
   }
   return usage();
 }

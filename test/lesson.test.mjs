@@ -10,8 +10,6 @@ import { REPO_ROOT, fixtureVault, tmpVault, put, testEnv, watchFileOpens } from 
 import { buildManifest } from '../bin/lib/manifest.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
 import { checkCitations } from '../bin/commands/check.ts';
-import { lessonIndex } from '../bin/lib/teach-pages.ts';
-import { exportPage } from '../bin/lib/teach-export.ts';
 import {
   lessonClass, parseLesson, lintLesson, lintStore, lintWorkspace, proseMetrics, QUIZ_MIN_ITEMS, QUIZ_SPREAD_MAX, MAX_INTRODUCES, readPath, missionFloor, pathFringe, lintPath,
   lintPathTerms, pathCandidates, topicSlug, pathEdges, lessonUses, taughtTools, missionKnownTools, SHAPES, FIGURE_VIEWBOX_MAX, FIGURE_LABEL_MIN, FIGURE_LABEL_MAX,
@@ -1252,6 +1250,15 @@ test('WARN_LAB_BYPASSED: an own environment: line in the lesson PLAN.md silences
   assert.equal(labFindings(dir).length, 1);
 });
 
+test('WARN_LAB_BYPASSED: an own environment note leaves another lesson subject to the binding', (t) => {
+  const dir = labWs({
+    'evidence/0003/run.sh': BYPASS, 'evidence/0003/PLAN.md': 'own environment: reason\n',
+    'evidence/0004/run.sh': BYPASS,
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(labFindings(dir).map(({ file }) => file), ['evidence/0004/run.sh']);
+});
+
 test('WARN_LAB_BYPASSED: a uses string only in an echo line does not put the file on the lab', () => {
   const dir = labWs({ 'evidence/0003/run.sh': BYPASS + 'echo using lab/lib.sh\n' });
   assert.equal(labFindings(dir).length, 1);
@@ -1541,12 +1548,6 @@ test('complete commands match brackets outside the withheld part literally', (t)
   assert.deepEqual(lint(), []);
 });
 
-test('export rewrites the fixed followup sentence with whitespace runs and literal punctuation', () => {
-  const html = '<p>You can ask follow-up questions in the\n terminal.</p><p>You can ask follow-up questions in the terminal!</p>';
-  assert.equal(exportPage(html, 'index.html', { key: 'test', index: { lessons: [] }, year: 2026 }),
-    '<p>You can ask your instructor follow-up questions.</p><p>You can ask follow-up questions in the terminal!</p>');
-});
-
 test('taughtTools ignores data-teaches inside a title and reads a real data-teaches', (t) => {
   const { ws, html, save } = editLesson(t, 'lessons/0004-tool-fxctl.html');
   save(html.replace('data-teaches="fxctl"', `title="example data-teaches='fxctl'"`));
@@ -1575,15 +1576,6 @@ test('lint ignores data-shape inside a title and reads a real data-shape', (t) =
   save(html.replace('<body ', '<body data-shape="lab" '));
   assert.deepEqual(lint().filter((f) => f.code === 'LESSON_SHAPE_UNKNOWN'),
     [{ code: 'LESSON_SHAPE_UNKNOWN', file: rel, message: 'data-shape lab is not one of concept, tool, diagnose, project, task', warning: false }]);
-});
-
-test('lessonIndex ignores data-shape inside a title and reads a real data-shape', (t) => {
-  const { ws, html, save } = editLesson(t, 'lessons/0004-tool-fxctl.html');
-  const shape = () => lessonIndex(ws).lessons.find((lesson) => lesson.id === '0004-tool-fxctl').shape;
-  save(html.replace('data-shape="tool"', `title="example data-shape='tool'"`));
-  assert.equal(shape(), null);
-  save(html);
-  assert.equal(shape(), 'tool');
 });
 
 test('cast lint ignores data-cast inside a title and checks a real data-cast', (t) => {
@@ -1848,7 +1840,7 @@ test('pathCandidates merges uncited and linked reasons for an entry', () => {
 
 // A script in a served page can use the lab routes, so lint names every one that is not the plugin's.
 const ownScript = (dir, rel = 'lessons/0001-good.html') => lintFile(dir, rel).filter((finding) => finding.code === 'WARN_LESSON_OWN_SCRIPT').map((finding) => finding.message);
-const OWN_SCRIPT_TAIL = '; read it before you serve this page with --labs';
+const OWN_SCRIPT_TAIL = '; read it before you show this page';
 const addToPage = (dir, markup, rel = 'lessons/0001-good.html') => {
   const page = readFileSync(join(dir, rel), 'utf8');
   assert.ok(page.includes('</body>'));

@@ -6,17 +6,16 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv } from './helpers.mjs';
+import { assertVaultUntouched, fixtureVault, outsideVaultRepo, put, testEnv, vaultSnapshot } from './helpers.mjs';
 import { runFitFixtureNode } from './fit-fixture.mjs';
-import { footnoteCitations, progress, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
-import { progressHtml, progressText } from '../bin/lib/teach-pages.ts';
+import { progress, teachIndex, workspaceKey } from '../bin/lib/teach.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'research-vault.mjs');
 const FIX = join(ROOT, 'test', 'fixtures', 'teach');
 const VAULT = fixtureVault();
 const TODAY = new Date().toISOString().slice(0, 10);
-const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | progress [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | readme [workspace] | replay <short page> [--network] [--store] | serve [--labs] [workspace] | status <short page>\n';
+const USAGE = 'usage: research-vault teach record add|supersede ... | attempt add ... | attempt import <file> [workspace] | cast check <file> [--needle <value>]... | cast transcript <file> | check [--dry-run] [--hints] <N> [workspace] | course [workspace] | export [workspace] --out <dir> [--skip-ungated] | learner <workspace> [--confirm] | lint [--fix] [--prose] [workspace] | next [workspace] | path candidates [--topic a,b] [workspace] | path edges [workspace] | publish <workspace> <lesson id or number> | publish <workspace> short/<page> | reader <short page> [GETS THROUGH|STALLS|FIXED] | replay <short page> [--network] [--store] | serve [workspace] | status <short page>\n';
 
 const copyFixture = () => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-')));
@@ -24,7 +23,7 @@ const copyFixture = () => {
   return dir;
 };
 const cli = (args, cwd = ROOT) => spawnSync(process.execPath, [BIN, 'teach', ...args], {
-  cwd, encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: VAULT }),
+  cwd, encoding: 'utf8', env: testEnv({ RESEARCH_VAULT_PATH: VAULT }), timeout: 10000,
 });
 const attemptFiles = (ws) => readdirSync(join(ws, 'attempts')).sort();
 
@@ -195,18 +194,6 @@ test('teach attempt add --answered screens a long requirements problem without t
   assert.deepEqual(readdirSync(join(ws, 'evidence', '0001')), ['requirements.json']);
   assert.equal(readFileSync(file, 'utf8'), contents);
   assert.equal(readFileSync(join(ws, 'MISSION.md'), 'utf8'), '## Success looks like\n\n- One\n');
-});
-
-test('teach readme screens a hidden character in a lab cost', (t) => {
-  const ws = screenWorkspace(t, 'labs');
-  const command = { script: 'labs/run.sh', sha256: '306c6ca7407560340797866e077e053627ad409277d1b9da58106fce4cf717cb' };
-  writeFileSync(join(ws, 'labs', 'run.sh'), '#!/bin/sh\nexit 0\n');
-  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({
-    version: 1, labs: { demo: { cost: 'On\u200bce', timeout: 60, up: command, down: command } },
-  }));
-  const r = screenCli(ws, ['readme']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.split('\n').find((line) => line.includes('labs/labs.json: demo')), '|  | labs/labs.json: demo | Once; env: none |  |');
 });
 
 test('teach lint screens a reference filename in violations, warnings and prose lines', (t) => {
@@ -394,30 +381,6 @@ test('teach path edges screens the built prefixes and each value in a proposal',
   assert.equal(r.status, 0, r.stderr);
   assert.equal(r.stdout, `edges for ${ws} | built a b-, c d- | proposals 1\n` +
     '2. Two | lesson: c d-two\n  after: 1 | c d-two uses "fx ctl" | line 1 introduces it (a b-one)\n');
-});
-
-test('teach readme screens the project title and marks a multiline lab directory name in its cell', (t) => {
-  const ws = screenWorkspace(t, 'lessons/files/0001-lab\n## Labs');
-  writeFileSync(join(ws, 'PATH.md'), '1. Project: One\u0085## Labs | lesson: 0001-one\n');
-  writeFileSync(join(ws, 'lessons', '0001-one.html'), '<title>One</title>');
-  const r = screenCli(ws, ['readme']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, [
-    '## Lesson map', '', '| Group | Lessons | What it builds |', '|---|---|---|',
-    '| Project: One ## Labs | 0001-one |  |', '',
-    '## Labs', '', "| Lesson | Files | Needs on the learner's machine | Fallback |", '|---|---|---|---|',
-    '| 0001-one | lessons/files/"0001-lab ## Labs" [name screened]/ |  |  |', '',
-  ].join('\n'));
-});
-
-test('teach readme prints a Project title longer than 300 code points in full', (t) => {
-  const ws = screenWorkspace(t, 'lessons');
-  const title = 'Build ' + 'x'.repeat(310);
-  writeFileSync(join(ws, 'PATH.md'), `1. Project: ${title} | lesson: 0001-one\n`);
-  writeFileSync(join(ws, 'lessons', '0001-one.html'), '<title>One</title>');
-  const r = screenCli(ws, ['readme']);
-  assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.stdout.split('\n').filter((line) => line.startsWith('| Project: ')), [`| Project: ${title} | 0001-one |  |`]);
 });
 
 test('CLI teach lint on the good lesson exits 0 with lint: clean', () => {
@@ -644,8 +607,9 @@ test('teach record add with a title of only non-ASCII letters writes record 0001
 });
 
 // R-57: the workspace key stays what it was at b8dc71c, so a results file exported before the change still imports.
-test('a workspace folder named with no ASCII word keeps the key "" and imports a results file exported with it', () => {
+test('a workspace folder named with no ASCII word keeps the key "" and imports a results file with it', (t) => {
   const ws = join(realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-key-'))), '日本語');
+  t.after(() => rmSync(dirname(ws), { recursive: true, force: true }));
   cpSync(FIX, ws, { recursive: true });
   assert.equal(workspaceKey(ws), '');
   const file = join(dirname(ws), 'results.json');
@@ -729,11 +693,11 @@ function nextWithMovingClock(t) {
 for (const [verb, flags] of [
   ['lint', []],
   ['path candidates', ['--topic', 'fx']],
-  ['progress', []],
   ['export', ['--out', 'site', '--skip-ungated']],
 ]) {
   test(`teach ${verb} reads the clock once`, (t) => {
-    const ws = screenWorkspace(t);
+    const ws = screenWorkspace(t, ...(verb === 'export' ? ['short'] : []));
+    if (verb === 'export') writeFileSync(join(ws, 'short', 'index.html'), '<title>Course</title>');
     const { log } = runWithMovingClock(ws, ws, [...verb.split(' '), ...flags]);
     assert.equal(readFileSync(log, 'utf8'), 'read\n');
   });
@@ -947,38 +911,11 @@ test('SessionStart prints no workspace line for a course with old and short less
   assert.match(result.stdout, /^research-vault: \d+ entries; \d+ stale; .* \(project\)\n$/);
 });
 
-test('CLI teach progress prints every attempt per lesson with first, latest and best', () => {
+test('CLI teach attempt add --result records a project run', (t) => {
   const ws = copyFixture();
-  const r1 = cli(['progress', ws]);
-  assert.equal(r1.status, 0);
-  assert.equal(r1.stdout, '| lesson | attempts | first | latest | best |\n|---|---|---|---|---|\n' +
-    '| 0001-good | 1 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 |\n' +
-    '| 0002-bad | 0 | none | none | none |\n| 0003-review-good | 0 | none | none | none |\n' +
-    '| 0004-tool-fxctl | 0 | none | none | none |\n| 0005-diagnose-fx | 0 | none | none | none |\n| 0006-project-fx | 0 | none | none | none |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
-    'attempts: 1\nrecords: 1 active (understanding 1)\nreview-failed: none\n');
-  assert.equal(cli(['attempt', 'add', '--lesson', '0001-good', '--answers', '0,1,3', ws]).status, 0);
-  const r2 = cli(['progress', ws]);
-  assert.match(r2.stdout, new RegExp(`\\| 0001-good \\| 2 \\| 2/3 on 2026-01-01 \\| 3/3 on ${TODAY} \\| 3/3 on ${TODAY} \\|`));
-  assert.match(r2.stdout, /attempts: 2/);
-});
-
-test('CLI teach attempt add --result records a project run; progress and /progress show pass or fail (spec 22 D3)', () => {
-  const ws = copyFixture();
-  const r = cli(['attempt', 'add', '--lesson', '0006-project-fx', '--result', 'fail', ws]);
-  assert.equal(r.status, 0, r.stderr);
-  const id = /^recorded (a-\d{8}-\d{6}-0006): fail$/.exec(r.stdout.trim())[1];
-  assert.equal(readFileSync(join(ws, 'attempts', `${id}.md`), 'utf8'),
-    `---\ntype: attempt\ndate: ${TODAY}\nlesson: 0006-project-fx\nresult: fail\ntotal: 1\nwrong: [0]\nrecords: []\n---\n`);
-  assert.equal(cli(['attempt', 'add', '--lesson', '0006-project-fx', '--result', 'pass', ws]).status, 0);
-  assert.match(cli(['progress', ws]).stdout, new RegExp(`\\| 0006-project-fx \\| 2 \\| fail on ${TODAY} \\| pass on ${TODAY} \\| pass on ${TODAY} \\|`));
-  const html = progressHtml(progress(ws, { now: new Date() }));
-  assert.match(html, /<td><a href="\/lessons\/0006-project-fx.html">Project: Predict, then run<\/a><\/td><td>2<\/td><td><b>fail<\/b>/);
-  assert.match(html, /0006-project-fx.html">Project: Predict, then run<\/a>: <b>fail<\/b><\/li>/, 'a failed run lists no missed item');
-  // Neither or both forms is usage; a result other than pass or fail is an error.
-  assert.equal(cli(['attempt', 'add', '--lesson', '0006-project-fx', '--result', 'pass', '--answers', '0', ws]).status, 2);
-  const bad = cli(['attempt', 'add', '--lesson', '0006-project-fx', '--result', 'maybe', ws]);
-  assert.equal(bad.status, 2);
-  assert.match(bad.stderr, /^error: result must be pass or fail: maybe/);
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  assert.equal(cli(['attempt', 'add', ws, '--lesson', '0006-project-fx', '--result', 'pass']).status, 0);
+  assert.ok(teachIndex(ws).attempts.some(({ lesson, result }) => lesson === '0006-project-fx' && result === 'pass'));
 });
 
 test('teach lint --prose keeps the first line and the exit code and adds one prose line per prose block (spec 39 D1)', () => {
@@ -1075,35 +1012,6 @@ test('teach lint warns on a README link into evidence/ or the vault and a vault 
   assert.equal(r.status, 0);
 });
 
-test('teach readme prints one map row per Project: group with reviews marked and the lab folders, and writes nothing (issue 66)', () => {
-  const ws = copyFixture();
-  const path = join(ws, 'PATH.md');
-  writeFileSync(path, readFileSync(path, 'utf8').replace('| lesson: 0003-review-good\n', '| lesson: 0003-review-good\n10. Project: Use fx | after: 1, 2\n'));
-  mkdirSync(join(ws, 'lessons', 'files', '0004-lab'), { recursive: true });
-  writeFileSync(join(ws, 'lessons', 'files', '0004-lab', 'run.sh'), 'echo hi\n');
-  const snapshot = () => readdirSync(ws, { recursive: true }).sort().map((f) => {
-    const s = statSync(join(ws, f));
-    return [f, s.mtimeMs, s.isFile() ? readFileSync(join(ws, f), 'utf8') : null];
-  });
-  const before = snapshot();
-  const r = cli(['readme', ws]);
-  assert.equal(r.stderr, '');
-  assert.equal(r.status, 0);
-  assert.equal(r.stdout, [
-    '## Lesson map', '',
-    '| Group | Lessons | What it builds |', '|---|---|---|',
-    '| Project: Use fx | 0001-good, 0002-bad, 0003-review-good (review) |  |',
-    '| Project: Predict, then run | 0004-tool-fxctl, 0005-diagnose-fx, 0006-project-fx |  |',
-    '| (no Project: line) | 0007-task-fx |  |', '',
-    '## Labs', '',
-    '| Lesson | Files | Needs on the learner\'s machine | Fallback |', '|---|---|---|---|',
-    '| 0004-tool-fxctl | lessons/files/0004-lab/ |  |  |',
-  ].join('\n') + '\n');
-  assert.deepEqual(snapshot(), before);
-  rmSync(join(ws, 'lessons', 'files'), { recursive: true });
-  assert.match(cli(['readme', ws]).stdout, /\n## Labs\n\nNo lesson ships files under `lessons\/files\/`\.\n$/);
-});
-
 // Issue 66 part 2: the readme: line teach next prints after fringe: complete, by gate status's rule and ledger.
 test('teach next prints readme: missing, ungated or ok after fringe: complete, and no readme: line while a line is untaken (issue 66)', () => {
   const ws = copyFixture();
@@ -1164,23 +1072,10 @@ test('S-13: teach lint takes a name of an Object.prototype member as any other n
   for (const name of S13_NAMES) assert.equal(s13Teach(t, name, 'lint'), plain, name);
 });
 
-test('S-13: teach progress takes a name of an Object.prototype member as any other name', t => {
-  const plain = s13Teach(t, 'plainname', 'progress');
-  assert.match(plain, /records: 3 active \(understanding 2, NAME 1\)\\nreview-failed: NAME\\n/);
-  for (const name of S13_NAMES) assert.equal(s13Teach(t, name, 'progress'), plain, name);
-});
-
 test('S-13: teach path candidates takes a topic or an entry type named after an Object.prototype member as any other name', t => {
   const plain = s13Teach(t, 'plainname', 'path', 'candidates', '--topic', 'plainname');
   assert.match(plain, /2026-01-02-typed \[NAME\] Typed entry \| uncited/);
   for (const name of S13_NAMES) assert.equal(s13Teach(t, name, 'path', 'candidates', '--topic', name), plain, name);
-});
-
-test('S-13: the footnote titles take a cited id named after an Object.prototype member as an id with no title', () => {
-  const run = name => footnoteCitations(`<p><a data-cite="${name}">x</a></p>`, { '2026-01-01-fx-doc': 'Doc' }).replaceAll(name, 'NAME');
-  const plain = run('plainname');
-  assert.match(plain, /title="NAME">\[1\]<\/a>/);
-  for (const name of S13_NAMES) assert.equal(run(name), plain, name);
 });
 
 test('S-13: a learning record whose id names an Object.prototype member and that no attempt names has no evidence', t => {
@@ -1217,62 +1112,6 @@ test('S-18: progress leaves out an attempt file whose total, wrong or a task lis
   assert.ok(!p.lessons.some((l) => l.kind === 'task'), 'no task row from a task attempt with a number in passed');
 });
 
-test('S-18: progressHtml escapes the missed-items text', () => {
-  const a = { id: 'a-20260101-120000-0001', date: '2026-01-01', score: 2, total: 3, wrong: ['<b id=s18>'] };
-  const html = progressHtml({ lessons: [{ id: '0001-good', title: 'T', class: 'lesson', attempts: [a], first: a, latest: a, best: a }],
-    attempts: 1, records: { active: 0, byKind: {} }, reviewFailed: [] });
-  assert.ok(!html.includes('<b id=s18'));
-  assert.ok(html.includes('<small>(missed item &lt;b id=s18&gt;1)</small>'));
-});
-
-test('S-18: teach progress text screens an attempt\'s lesson: it cannot add a line or hide text', t => {
-  const esc = String.fromCharCode(27);
-  const ws = s18Workspace(t, { 'a-20260102-120000-0001': `date: 2026-01-02\nlesson: "x${esc}[8m\\n| forged | 9 | 9/9 | 9/9 | 9/9 |"\ntotal: 1\nwrong: []\nrecords: []` });
-  const text = progressText(progress(ws, { now: new Date('2026-02-01T00:00:00Z') }));
-  assert.ok(!text.includes(esc));
-  assert.ok(!text.split('\n').some((l) => l.startsWith('| forged')));
-  assert.ok(text.includes('| x[8m | forged | 9 | 9/9 | 9/9 | 9/9 | | 1 | 1/1 on 2026-01-02 |'));
-});
-
-// The starting commit's page and text (e29a049) for valid attempts of every kind: two missed items, a project run,
-// a task check and an answer, beside the fixture's quiz attempt.
-test('S-18: progress of valid attempts reads as before the change, page and text', t => {
-  const ws = s18Workspace(t, {
-    'a-20260102-120000-0003': 'date: 2026-01-02\nlesson: 0003-review-good\ntotal: 3\nwrong: [0, 2]\nrecords: []',
-    'a-20260103-120000-0006': 'date: 2026-01-03\nlesson: 0006-project-fx\nresult: fail\ntotal: 1\nwrong: [0]\nrecords: []',
-    'a-20260104-120000-0004': 'date: 2026-01-04\nlesson: 0004-tool-fxctl\ntotal: 3\nwrong: [1, 2]\nrecords: []\npassed: [a-exists]\nfailed: [gone]\nunreached: [b-text]\ntested: []',
-    'a-20260105-120000-0004': 'date: 2026-01-05\nlesson: 0004-tool-fxctl\ntotal: 1\nwrong: [0]\nrecords: []\ntested: []\nanswered: [b-text]',
-  });
-  const p = progress(ws, { now: new Date('2026-02-01T00:00:00Z') });
-  const html = progressHtml(p);
-  const row = (href, title, n, cells) => `<tr><td><a href="/lessons/${href}.html">${title}</a></td><td>${n}</td>${cells}</tr>`;
-  const none = '<td>none</td><td>none</td><td>none</td>';
-  assert.equal(html.slice(html.indexOf('<section data-block="progress">')),
-    '<section data-block="progress"><table class="progress"><thead><tr><th>lesson</th><th>attempts</th><th>first</th><th>latest</th><th>best</th></tr></thead><tbody>' +
-    row('0001-good', 'What fx returns', 1, '<td><b>2/3</b> <small>2026-01-01</small></td>'.repeat(3)) +
-    row('0002-bad', 'A bad lesson', 0, none) +
-    row('0003-review-good', 'Review: what fx returns', 1, '<td><b>1/3</b> <small>2026-01-02</small></td>'.repeat(3)) +
-    row('0004-tool-fxctl', 'The fxctl tool', 0, none) +
-    row('0004-tool-fxctl', 'The fxctl tool', 2, '<td></td><td><b>answered b-text</b> <small>2026-01-05</small></td><td></td>') +
-    row('0005-diagnose-fx', 'Reading what fx printed', 0, none) +
-    row('0006-project-fx', 'Project: Predict, then run', 1, '<td><b>fail</b> <small>2026-01-03</small></td>'.repeat(3)) +
-    row('0007-task-fx', 'Predict and check fx on 8', 0, none) +
-    '</tbody></table>\n<p>5 attempts; 1 active learning record (understanding 1). Review failed: none.</p></section>\n' +
-    '<section data-block="timeline"><ol class="timeline">' +
-    '<li><small>2026-01-01</small> <a href="/lessons/0001-good.html">What fx returns</a>: <b>2/3</b> <small>(missed item 2)</small></li>' +
-    '<li><small>2026-01-02</small> <a href="/lessons/0003-review-good.html">Review: what fx returns</a>: <b>1/3</b> <small>(missed items 1, 3)</small></li>' +
-    '<li><small>2026-01-03</small> <a href="/lessons/0006-project-fx.html">Project: Predict, then run</a>: <b>fail</b></li>' +
-    '<li><small>2026-01-04</small> <a href="/lessons/0004-tool-fxctl.html">The fxctl tool</a>: <b>ok a-exists; failed gone; not reached b-text</b></li>' +
-    '<li><small>2026-01-05</small> <a href="/lessons/0004-tool-fxctl.html">The fxctl tool</a>: <b>answered b-text</b></li>' +
-    '</ol></section>\n</body></html>\n');
-  assert.equal(progressText(p), '| lesson | attempts | first | latest | best |\n|---|---|---|---|---|\n' +
-    '| 0001-good | 1 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 | 2/3 on 2026-01-01 |\n| 0002-bad | 0 | none | none | none |\n' +
-    '| 0003-review-good | 1 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 | 1/3 on 2026-01-02 |\n| 0004-tool-fxctl | 0 | none | none | none |\n' +
-    '| 0004-tool-fxctl | 2 |  | answered b-text on 2026-01-05 |  |\n| 0005-diagnose-fx | 0 | none | none | none |\n' +
-    '| 0006-project-fx | 1 | fail on 2026-01-03 | fail on 2026-01-03 | fail on 2026-01-03 |\n| 0007-task-fx | 0 | none | none | none |\n\n' +
-    'attempts: 5\nrecords: 1 active (understanding 1)\nreview-failed: none\n');
-});
-
 test('S-18: progress leaves out an attempt file with a negative total', t => {
   const ws = s18Workspace(t, { 'a-20260102-120000-0001': 'date: 2026-01-02\nlesson: 0009-s18\ntotal: -1\nwrong: []\nrecords: []' });
   const p = progress(ws, { now: new Date('2026-02-01T00:00:00Z') });
@@ -1296,26 +1135,35 @@ test('S-18: progress leaves out an attempt file whose wrong list holds 1.5 (read
   assert.ok(!p.lessons.some((l) => l.id === '0009-s18'), 'no row for the attempt\'s lesson');
 });
 
-test('S-18: teach progress text screens a project\'s result in a table cell: it cannot add a line or hide text', t => {
-  const esc = String.fromCharCode(27);
-  const ws = s18Workspace(t, { 'a-20260102-120000-0006': `date: 2026-01-02\nlesson: 0006-project-fx\nresult: "fail${esc}[8m\\n| forged | 9 |"\ntotal: 1\nwrong: [0]\nrecords: []` });
-  const text = progressText(progress(ws, { now: new Date('2026-02-01T00:00:00Z') }));
-  assert.ok(!text.includes(esc));
-  assert.ok(!text.split('\n').some((l) => l.startsWith('| forged')));
-  assert.ok(text.includes('| 0006-project-fx | 1 | fail[8m | forged | 9 | on 2026-01-02 |'));
+
+for (const verb of ['progress', 'readme']) {
+  test(`teach ${verb} reports its removal and leaves workspace names and bytes`, { timeout: 10000 }, (t) => {
+    const ws = copyFixture();
+    t.after(() => rmSync(ws, { recursive: true, force: true }));
+    const before = vaultSnapshot(ws);
+    const result = cli([verb, ws]);
+    assert.deepEqual([result.status, result.stdout, result.stderr], [
+      2, '', `teach ${verb}: removed with the long lesson format; see "Leaving the long lesson format" in docs/REFERENCE.md\n`,
+    ]);
+    assert.deepEqual(vaultSnapshot(ws), before);
+  });
+}
+
+test('teach serve --labs is an unknown option and creates no state file', { timeout: 10000 }, (t) => {
+  const ws = copyFixture();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const before = vaultSnapshot(ws);
+  const result = spawnSync(process.execPath, [BIN, 'teach', 'serve', ws, '--labs'], {
+    env: testEnv({ RESEARCH_VAULT_PATH: VAULT }), encoding: 'utf8', timeout: 4000,
+  });
+  assert.deepEqual([result.status, result.stdout, result.stderr], [2, '', 'research-vault teach: unknown option --labs\n']);
+  assert.deepEqual(vaultSnapshot(ws), before);
 });
 
-test('S-18: teach progress text screens the review-failed line: an id cannot add a line or hide text', () => {
-  const esc = String.fromCharCode(27);
-  const text = progressText({ lessons: [], attempts: 0, records: { active: 1, byKind: {} }, reviewFailed: [`r${esc}[8m\nreview-failed: none`] });
-  assert.ok(!text.includes(esc));
-  assert.equal(text.split('\n').filter((l) => l.startsWith('review-failed:')).length, 1);
-  assert.ok(text.endsWith('\nreview-failed: r[8m review-failed: none\n'));
-});
-
-test('S-18: teach progress text prints a valid value longer than 300 characters whole', () => {
-  const a = { id: 'a-20260101-120000-0001', date: '2026-01-01', result: 'r'.repeat(400), total: 1, wrong: [] };
-  const text = progressText({ lessons: [{ id: '0006-project-fx', title: 'T', class: 'project', attempts: [a], first: a, latest: a, best: a }],
-    attempts: 1, records: { active: 0, byKind: {} }, reviewFailed: [] });
-  assert.ok(text.includes(`| 0006-project-fx | 1 | ${'r'.repeat(400)} on 2026-01-01 |`));
+test('teach path edges proposes a prerequisite for a term in an unbuilt title', { timeout: 10000 }, (t) => {
+  const ws = screenWorkspace(t);
+  writeFileSync(join(ws, 'PATH.md'), '1. First term | terms: fox | after: floor\n2. A fox in the title | after: floor\n');
+  const result = cli(['path', 'edges', ws]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^  after: 1 \| title names "fox" \| line 1 introduces it \(untaken\)$/m);
 });

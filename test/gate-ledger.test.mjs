@@ -11,7 +11,7 @@ import { inspectLedger, LEDGER_FILENAME, readLedgerState } from '../bin/lib/gate
 import { shortState, shortSubject } from '../bin/lib/short-checks.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
 import { exportWorkspace } from '../bin/lib/teach-export.ts';
-import { fixtureVault, gateReplyText, testEnv, tmpVault, vaultSnapshot, watchFileOpens } from './helpers.mjs';
+import { fixtureVault, gateReplyText, REPO_ROOT, testEnv, tmpVault, vaultSnapshot, watchFileOpens } from './helpers.mjs';
 
 const LOCK = '.research-vault-ledger.lock';
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -261,15 +261,17 @@ test('gate staged opens the ledger once for three staged drafts of one binding',
   }), 1);
 });
 
-test('teach export opens the ledger once for a workspace with three lessons', async t => {
+test('teach export opens the ledger once for a course with three lessons', async t => {
   const ctx = fixture(t);
-  const html = '<html><head><title>Lesson</title></head><body><p>Read.</p></body></html>\n';
-  lessons(ctx, 3, html);
-  for (const index of [1, 2, 3]) passedDraft(ctx, `lessons/000${index}-lesson.html`, html);
+  const html = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'short-examples', 'reading.html'), 'utf8');
+  mkdirSync(join(ctx.root, 'short'));
+  writeFileSync(join(ctx.root, 'MISSION.md'), '# Mission\n');
+  writeFileSync(join(ctx.root, 'short', 'index.html'), '<title>Course</title>');
+  for (const index of [1, 2, 3]) passedDraft(ctx, `short/000${index}-lesson.html`, html);
   assert.equal(await ledgerOpens(t, ctx.ledger, () => {
-    const result = exportWorkspace(ctx.root, { vaultPath: ctx.vault, entries: [] });
+    const result = exportWorkspace(ctx.root, { vaultPath: ctx.vault });
     assert.equal(result.code, 0, JSON.stringify(result.lines));
-    assert.ok(result.files.has('lessons/0003-lesson.html'));
+    assert.ok(result.files.has('short/0003-lesson.html'));
   }), 1);
 });
 

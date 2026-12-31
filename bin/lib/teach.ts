@@ -10,7 +10,7 @@ import { isAllowedValue } from './validate.ts';
 import { slugify } from './ids.ts';
 import { assertInsideWorkspaceFolder, isInside, isInsideWorkspaceFolder } from './containment.ts';
 import { grade } from '../../skills/research-teach/assets/quiz.js';
-import { LESSON_ID_RE, LESSONS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
+import { LESSON_ID_RE, LESSONS_DIR, DRAFTS_DIR, builtLessonPath, RECORD_ID_RE, extractCites, lessonItems, uniq, HTML_EXT, LESSON_NUMBER_DIGITS, lessonIdOf, lessonNumberOf } from './lesson-format.ts';
 import { show } from './escape.ts';
 import { errorCode, isIntegerInRange, isRecord, parseJson } from './unknowns.ts';
 import { EXIT_OK, EXIT_FAIL } from './exit-codes.ts';
@@ -101,7 +101,6 @@ export type Progress = {
 };
 
 export { LESSON_ID_RE, RECORD_ID_RE, extractCites };
-export { serveFile, navHtml, footnoteCitations, labStepsHtml } from './serve-file.ts';
 
 export const ATTEMPT_BODY_MAX: number = 4096;
 
@@ -130,6 +129,15 @@ export function listedPages(ws: string, dir: string, nameMatches: (name: string)
     if (!nameMatches(filename)) return false;
     const file = join(dir, filename);
     return isInside(dir, file) && statSync(file, { throwIfNoEntry: false })?.isFile();
+  });
+}
+
+export const LONG_LESSONS_NOTICE: string = 'the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others';
+
+export function retiredLessonFolders(ws: string): string[] {
+  return [LESSONS_DIR, DRAFTS_DIR].filter((folder) => {
+    try { return listedPages(ws, join(ws, folder), (name) => /\.html$/i.test(name)).length > 0; }
+    catch { return false; }
   });
 }
 

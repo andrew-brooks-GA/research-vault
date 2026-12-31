@@ -1,20 +1,17 @@
-// `teach serve`: host, origin, content-type, body-size and path limits (spec 12 "Serving and recording").
+// `teach serve`: course routes and the loopback boundary. Attempt import still has its own CLI.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, chmodSync, renameSync, symlinkSync, rmSync, realpathSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, existsSync, writeFileSync, chmodSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir, networkInterfaces } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { request, Server } from 'node:http';
+import { request } from 'node:http';
 import { connect } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { fixtureVault, testEnv } from './helpers.mjs';
-import { importAttempts, ATTEMPT_BODY_MAX } from '../bin/lib/teach.ts';
-import { createServer } from '../bin/lib/teach-server.ts';
+import { fixtureVault, testEnv, vaultSnapshot } from './helpers.mjs';
+import { importAttempts } from '../bin/lib/teach.ts';
 import { resultsFile } from '../skills/research-teach/assets/quiz.js';
-import { footnoteCitations } from '../bin/lib/teach.ts';
-import { markdownHtml } from '../bin/lib/teach-pages.ts';
 import { loadTeachSchema } from '../bin/lib/schema.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,29 +26,6 @@ const copyFixture = () => {
   return dir;
 };
 const attempts = (ws) => readdirSync(join(ws, 'attempts')).length;
-
-for (const [mode, options, helpers] of [
-  ['without labs returns undefined helpers beside the server', {}, ['undefined', 'undefined']],
-  ['with labs returns lab helpers beside the server', { labs: true }, ['function', 'function']],
-]) {
-  test(`createServer ${mode}`, { timeout: 5000 }, (t) => {
-    const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-server-')));
-    t.after(() => rmSync(ws, { recursive: true, force: true }));
-    const result = createServer(ws, { schema: SCHEMA, openToken: 'a'.repeat(64), ...options });
-    const names = ['stopLabs', 'killLabs'];
-    assert.ok(result.server instanceof Server);
-    assert.deepEqual(Object.keys(result).sort(), ['killLabs', 'server', 'stopLabs']);
-    assert.deepEqual(names.map((name) => typeof result[name]), helpers);
-    assert.deepEqual(names.filter((name) => Object.hasOwn(result.server, name)), []);
-  });
-}
-
-async function start(ws) {
-  const { server } = createServer(ws, { schema: SCHEMA, now: () => NOW });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  return { server, port: server.address().port };
-}
 
 // node:http rather than fetch: fetch will not send a caller-chosen Host header.
 // `body` is a string; `chunked` sends it without a Content-Length.
@@ -75,26 +49,6 @@ function req(port, { method = 'GET', path = '/', headers = {}, body, chunked = f
   });
 }
 
-const json = (port, body, headers = {}) => req(port, {
-  method: 'POST', path: '/attempt', body,
-  headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json', ...headers },
-});
-
-for (const [kind, body] of [['null', 'null'], ['a number', '3'], ['a list', '[]'], ['text', '"try"']]) {
-  test(`POST /attempt rejects ${kind} with its body-shape message and leaves attempts unchanged`, { timeout: 5000 }, async (t) => {
-    const ws = realpathSync(copyFixture());
-    t.after(() => rmSync(ws, { recursive: true, force: true }));
-    const { server, port } = await start(ws);
-    t.after(() => { server.closeAllConnections(); server.close(); });
-    const dir = join(ws, 'attempts');
-    const snapshot = () => readdirSync(dir).sort().map((name) => [name, readFileSync(join(dir, name))]);
-    const before = snapshot();
-    const { status, text } = await json(port, body);
-    assert.deepEqual([status, text], [400, 'body must be {"lesson": "<id>", "answers": [integers]}\n']);
-    assert.deepEqual(snapshot(), before);
-  });
-}
-
 for (const [kind, body, lines] of [
   ['malformed JSON', '{', ['file: not JSON']],
   ...[['null', 'null'], ['a number', '3'], ['a list', '[]'], ['text', '"try"']].map(([kind, body]) => [kind, body, [
@@ -114,214 +68,6 @@ for (const [kind, body, lines] of [
     assert.deepEqual(readdirSync(ws), []);
   });
 }
-
-test('serves a lesson and the glossary; returns 404 for NOTES.md, a record, an attempt and ../ escape', async () => {
-  const ws = copyFixture();
-  // Every refused path exists on disk, so a 404 means refused, not missing.
-  writeFileSync(join(ws, 'NOTES.md'), '# Notes\n\nSuccess looks like a private note.\n');
-  writeFileSync(join(ws, '.teach-serve.json'), '{"port":1,"pid":1}\n');
-  writeFileSync(join(ws, 'lessons', '.hidden.html'), '<p>Success looks like a dotfile</p>\n');
-  const { server, port } = await start(ws);
-  try {
-    const served = {
-      '/lessons/0001-good.html': 'text/html; charset=utf-8',
-      '/GLOSSARY.md': 'text/markdown; charset=utf-8',
-      '/reference/good.html': 'text/html; charset=utf-8',
-    };
-    const hidden = [
-      '/NOTES.md', '/MISSION.md', '/learning-records/0001-known.md', '/attempts/a-20260101-120000-0001.md',
-      '/lessons/../MISSION.md', '/lessons/%2e%2e/MISSION.md', '/lessons/..%2fMISSION.md', '/../../etc/passwd',
-      '/evidence/0001/PLAN.md', '/lessons', '/lessons/', '/lessons/0001-good.html%00.png', '/.teach-serve.json',
-      '/lessons/.hidden.html',
-    ];
-    let ok = 0;
-    for (const [p, type] of Object.entries(served)) {
-      const r = await req(port, { path: p });
-      console.log(`GET ${p} -> ${r.status}`);
-      assert.equal(r.status, 200, p);
-      assert.equal(r.headers['content-type'], type);
-      assert.equal(r.headers['x-content-type-options'], 'nosniff');
-      if (p === '/lessons/0001-good.html') assert.equal(r.text, footnoteCitations(readFileSync(join(ws, 'lessons', '0001-good.html'), 'utf8')), 'a lesson is served with its citations rendered as footnotes');
-      ok++;
-    }
-    let notFound = 0;
-    for (const p of hidden) {
-      const r = await req(port, { path: p });
-      console.log(`GET ${p} -> ${r.status}`);
-      assert.equal(r.status, 404, p);
-      assert.ok(!r.text.includes('Success looks like') && !r.text.includes('type: attempt'), p);
-      notFound++;
-    }
-    const root = await req(port, { path: '/' });
-    console.log(`GET / -> ${root.status} ${JSON.stringify(root.text)}`);
-    assert.equal(root.status, 200);
-    assert.equal(root.headers['content-type'], 'text/html; charset=utf-8');
-    for (const p of ['/lessons/0001-good.html', '/lessons/0002-bad.html', '/lessons/0003-review-good.html', '/reference/good.html']) assert.ok(root.text.includes(`href="${p}"`), p);
-    assert.ok(root.text.includes('What fx returns'), 'index links carry the lesson title');
-    assert.ok(!root.text.includes('Success looks like') && !root.text.includes('learning-records') && !root.text.includes('.hidden'));
-    const idx = await req(port, { path: '/lessons.json' });
-    assert.equal(idx.headers['content-type'], 'application/json');
-    const parsed = JSON.parse(idx.text);
-    assert.deepEqual(parsed.lessons.map((l) => l.id), ['0001-good', '0002-bad', '0003-review-good', '0004-tool-fxctl', '0005-diagnose-fx', '0006-project-fx', '0007-task-fx']);
-    assert.equal(parsed.lessons[0].title, 'What fx returns');
-    assert.equal(parsed.lines, 9);
-    assert.deepEqual(parsed.lessons[4], { id: '0005-diagnose-fx', title: 'Reading what fx printed', path: '/lessons/0005-diagnose-fx.html', line: 8, shape: 'diagnose', project: 'Project: Predict, then run' });
-    assert.deepEqual(parsed.reference.map((r) => r.path), ['/reference/good.html']);
-    const page = await req(port, { path: '/lessons/0001-good.html' });
-    assert.ok(page.text.includes('class="cite" href="#src-2026-01-01-fx-doc" title="2026-01-01-fx-doc">[1]</a>'), 'inline citations render as numbered footnotes');
-    assert.ok(page.text.includes('id="src-2026-01-01-fx-doc">[1] 2026-01-01-fx-doc</a>'), 'the sources block carries the anchor id and number');
-    assert.ok(!/<a data-cite="2026-01-01-fx-snippet">2026-01-01-fx-snippet<\/a>/.test(page.text), 'no raw id link text outside the sources block');
-    const prog = await req(port, { path: '/progress' });
-    assert.equal(prog.status, 200);
-    assert.equal(prog.headers['content-type'], 'text/html; charset=utf-8');
-    assert.ok(prog.text.includes('<b>2/3</b>') && prog.text.includes('2026-01-01') && prog.text.includes('href="/lessons/0001-good.html"'), 'progress page shows the attempt');
-    const progJson = JSON.parse((await req(port, { path: '/progress.json' })).text);
-    assert.equal(progJson.attempts, 1);
-    assert.equal(progJson.lessons.find((l) => l.id === '0001-good').best.score, 2);
-    const bad = await req(port, { path: '/lessons/%E0%A4%A' });
-    console.log(`GET /lessons/%E0%A4%A -> ${bad.status}`);
-    assert.equal(bad.status, 400);
-    const head = await req(port, { method: 'HEAD', path: '/lessons/0001-good.html' });
-    assert.equal(head.status, 200);
-    assert.equal(head.text, '');
-    const put = await req(port, { method: 'PUT', path: '/lessons/0001-good.html', body: 'x' });
-    console.log(`PUT -> ${put.status}`);
-    assert.equal(put.status, 405);
-    console.log(`served ${ok}/${Object.keys(served).length}, refused ${notFound}/${hidden.length}`);
-  } finally {
-    server.close();
-  }
-});
-
-test('every request without the exact Host is 403, GET included', async () => {
-  const ws = copyFixture();
-  const { server, port } = await start(ws);
-  try {
-    const good = await req(port, { path: '/lessons/0001-good.html' });
-    console.log(`Host 127.0.0.1:${port} GET -> ${good.status}`);
-    assert.equal(good.status, 200);
-    const before = attempts(ws);
-    for (const host of [`localhost:${port}`, 'evil.example', '127.0.0.1', `127.0.0.1:${port + 1}`, `127.0.0.1:${port}.evil`, undefined]) {
-      const g = await req(port, { path: '/lessons/0001-good.html', headers: { Host: host } });
-      const p = await json(port, JSON.stringify({ lesson: '0003-review-good', answers: [0, 2, 1] }), { Host: host });
-      console.log(`Host ${host} GET -> ${g.status}, POST -> ${p.status}`);
-      assert.equal(g.status, 403);
-      assert.equal(p.status, 403);
-      assert.ok(!g.text.includes('<html'));
-    }
-    console.log(`attempts before ${before}, after ${attempts(ws)}`);
-    assert.equal(attempts(ws), before);
-  } finally {
-    server.close();
-  }
-});
-
-test('POST /attempt with a valid body writes exactly one attempt and replies id, score, total, wrong', async () => {
-  const ws = copyFixture();
-  const { server, port } = await start(ws);
-  try {
-    const before = attempts(ws);
-    const r = await json(port, JSON.stringify({ lesson: '0003-review-good', answers: [0, 1, 1] }), {
-      'Content-Type': 'application/json; charset=utf-8',
-    });
-    console.log(`POST valid -> ${r.status} ${r.text}`);
-    console.log(`attempts before ${before}, after ${attempts(ws)}`);
-    assert.equal(r.status, 200);
-    assert.equal(r.headers['content-type'], 'application/json');
-    assert.deepEqual(JSON.parse(r.text), { id: 'a-20261026-090000-0003', score: 2, total: 3, wrong: [1] });
-    assert.equal(attempts(ws), before + 1);
-    const text = readFileSync(join(ws, 'attempts', 'a-20261026-090000-0003.md'), 'utf8');
-    assert.match(text, /lesson: 0003-review-good/);
-    assert.match(text, /wrong: \[1\]/);
-  } finally {
-    server.close();
-  }
-});
-
-test('POST /attempt rejects foreign Origin, wrong Content-Type, oversized body (413 or 403 per spec: 403), malformed JSON (400), unknown lesson (400), out-of-range answers (400), and writes zero files', async () => {
-  const ws = copyFixture();
-  const { server, port } = await start(ws);
-  try {
-    const valid = JSON.stringify({ lesson: '0003-review-good', answers: [0, 2, 1] });
-    const big = JSON.stringify({ lesson: '0003-review-good', answers: [0, 2, 1], pad: 'x'.repeat(ATTEMPT_BODY_MAX) });
-    const cases = [
-      ['foreign Origin', 403, () => json(port, valid, { Origin: 'http://evil.example' })],
-      ['localhost Origin', 403, () => json(port, valid, { Origin: `http://localhost:${port}` })],
-      ['no Origin', 403, () => json(port, valid, { Origin: undefined })],
-      ['text/plain', 403, () => json(port, valid, { 'Content-Type': 'text/plain' })],
-      ['form', 403, () => json(port, valid, { 'Content-Type': 'application/x-www-form-urlencoded' })],
-      ['no Content-Type', 403, () => json(port, valid, { 'Content-Type': undefined })],
-      ['oversized, Content-Length', 403, () => json(port, big)],
-      ['oversized, chunked', 403, () => req(port, {
-        method: 'POST', path: '/attempt', body: big, chunked: true,
-        headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' },
-      })],
-      ['wrong path', 404, () => req(port, { method: 'POST', path: '/attempts', body: valid,
-        headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' } })],
-      ['wrong method', 405, () => req(port, { method: 'PUT', path: '/attempt', body: valid,
-        headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' } })],
-      ['malformed JSON', 400, () => json(port, '{"lesson": "0003-review-good", "answers": [0, 2,')],
-      ['array body', 400, () => json(port, '[]')],
-      ['answers not an array', 400, () => json(port, JSON.stringify({ lesson: '0003-review-good', answers: '0,2,1' }))],
-      ['unknown lesson', 400, () => json(port, JSON.stringify({ lesson: '0009-nope', answers: [0, 2, 1] }))],
-      ['lesson path escape', 400, () => json(port, JSON.stringify({ lesson: '../MISSION', answers: [0] }))],
-      ['out-of-range answer', 400, () => json(port, JSON.stringify({ lesson: '0003-review-good', answers: [0, 2, 9] }))],
-      ['too few answers', 400, () => json(port, JSON.stringify({ lesson: '0003-review-good', answers: [0, 2] }))],
-      ['non-integer answer', 400, () => json(port, JSON.stringify({ lesson: '0003-review-good', answers: [0, 2, 1.5] }))],
-    ];
-    const before = attempts(ws);
-    for (const [name, want, send] of cases) {
-      const r = await send();
-      console.log(`${name} -> ${r.status}${r.error ? ` (${r.error})` : ''} ${r.text ?? ''}`.trim());
-      assert.equal(r.status, want, name);
-    }
-    console.log(`attempts before ${before}, after ${attempts(ws)}`);
-    assert.equal(attempts(ws), before);
-    // Positive control: the same server, the same valid body, writes one.
-    const ok = await json(port, valid);
-    console.log(`control -> ${ok.status}; attempts ${attempts(ws)}`);
-    assert.equal(ok.status, 200);
-    assert.equal(attempts(ws), before + 1);
-  } finally {
-    server.close();
-  }
-});
-
-async function rejectedAttempt(t, lesson, answers) {
-  const ws = copyFixture();
-  t.after(() => rmSync(ws, { recursive: true, force: true }));
-  const snapshot = () => readdirSync(join(ws, 'attempts')).sort().map((file) => [file, readFileSync(join(ws, 'attempts', file))]);
-  const before = snapshot();
-  const { server, port } = await start(ws);
-  try {
-    const r = await req(port, {
-      method: 'POST', path: '/attempt', body: JSON.stringify({ lesson, answers }), signal: AbortSignal.timeout(5000),
-      headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' },
-    });
-    assert.deepEqual(snapshot(), before);
-    return r;
-  } finally {
-    server.close();
-  }
-}
-
-test('POST /attempt reports an invalid lesson id with 400 and the validation message', { timeout: 10000 }, async (t) => {
-  const r = await rejectedAttempt(t, '../MISSION', [0]);
-  assert.equal(r.status, 400);
-  assert.equal(r.text, 'invalid lesson id: ../MISSION\n');
-});
-
-test('POST /attempt reports a missing lesson with 400 and the validation message', { timeout: 10000 }, async (t) => {
-  const r = await rejectedAttempt(t, '0009-nope', [0]);
-  assert.equal(r.status, 400);
-  assert.equal(r.text, 'no lesson: 0009-nope\n');
-});
-
-test('POST /attempt reports out-of-range answers with 400 and the validation message', { timeout: 10000 }, async (t) => {
-  const r = await rejectedAttempt(t, '0003-review-good', [0, 2, 9]);
-  assert.equal(r.status, 400);
-  assert.equal(r.text, 'answers must be one in-range integer per quiz item (3 items)\n');
-});
 
 // Spec 48 Tests item 2, on a workspace built here: two lessons with quizzes, the directory named learn-ws (its key).
 const quizLesson = (ws, id, correct) => writeFileSync(join(ws, 'lessons', `${id}.html`),
@@ -518,79 +264,6 @@ test('importAttempts skips a quiz when the base attempt has unparseable frontmat
   assert.equal(readFileSync(base, 'utf8'), malformed);
 });
 
-test('teach attempt import writes what POST /attempt writes at the same clock, skips a second import, and reports changed lessons (spec 48)', async () => {
-  const ws = importWorkspace();
-  const one = { lesson: '0001-one', answers: [0, 0], at: AT, total: 2, wrong: [1] };
-  const two = { lesson: '0002-two', answers: [2, 2, 1], at: '2026-10-26T21:00:05.001Z', total: 3, wrong: [2] };
-  const r = importCli(resultsAt(ws, 'r.json', resultsFile('learn-ws', [one, two])), ws);
-  console.log(r.stdout);
-  assert.equal(r.stderr, '');
-  assert.equal(r.stdout, 'recorded a-20261026-205700-0001: 1/2\nrecorded a-20261026-210005-0002: 2/3\n');
-  assert.equal(r.status, 0);
-
-  // The same answers posted to teach serve with its clock fixed at `at` write the same bytes.
-  const ws2 = importWorkspace();
-  const { server } = createServer(ws2, { schema: SCHEMA, now: () => new Date(AT) });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  try {
-    const p = await json(server.address().port, JSON.stringify({ lesson: one.lesson, answers: one.answers }));
-    assert.equal(p.status, 200);
-  } finally { server.close(); }
-  assert.deepEqual(files(ws2), ['a-20261026-205700-0001.md']);
-  assert.equal(readFileSync(join(ws, 'attempts', 'a-20261026-205700-0001.md'), 'utf8'), readFileSync(join(ws2, 'attempts', 'a-20261026-205700-0001.md'), 'utf8'));
-
-  // A second import of the same file writes nothing.
-  const again = importCli(join(dirname(ws), 'r.json'), ws);
-  assert.equal(again.stdout, 'skipped a-20261026-205700-0001: already recorded\nskipped a-20261026-210005-0002: already recorded\n');
-  assert.equal(again.status, 0);
-  assert.equal(files(ws).length, 2);
-
-  // atSecond(a, s): a copy of the attempt at second s of 2026-10-25T22:00. An answer out of range for the current lesson: changed, the other attempt written, exit 1.
-  const atSecond = (a, s) => ({ ...a, at: `2026-10-25T22:00:0${s}.000Z` });
-  const out = importCli(resultsAt(ws, 'out.json', resultsFile('learn-ws', [atSecond({ ...one, answers: [0, 9] }, 1), atSecond(two, 2)])), ws);
-  assert.equal(out.stdout, 'changed 0001-one: browser 1/2, now -/2\nrecorded a-20261025-220002-0002: 2/3\n');
-  assert.equal(out.status, 1);
-
-  // A changed quiz (item 1's answer is now 0): changed with both scores, the other attempt written, exit 1.
-  quizLesson(ws, '0001-one', [0, 0]);
-  const ch = importCli(resultsAt(ws, 'ch.json', resultsFile('learn-ws', [atSecond(one, 3), atSecond(two, 4)])), ws);
-  assert.equal(ch.stdout, 'changed 0001-one: browser 1/2, now 2/2\nrecorded a-20261025-220004-0002: 2/3\n');
-  assert.equal(ch.status, 1);
-  assert.equal(files(ws).length, 4);
-
-  // Structural errors write nothing: a non-integer answer, another workspace, a later `at`, extra keys, not JSON.
-  const n = files(ws).length;
-  const refused = [
-    [resultsFile('learn-ws', [atSecond(two, 5), atSecond({ ...one, answers: [0, 1.5] }, 6)]), 'attempt 2: answers is not an array of non-negative integers\n'],
-    [resultsFile('other-ws', [atSecond(two, 7)]), 'file: workspace "other-ws" is not this workspace\'s "learn-ws"\n'],
-    [resultsFile('learn-ws', [{ ...two, at: '2999-01-01T00:00:00.000Z' }]), 'attempt 1: at "2999-01-01T00:00:00.000Z" is later than this machine\'s clock\n'],
-    [JSON.stringify({ format: 'research-vault-attempts', version: 1, workspace: 'learn-ws', attempts: [{ ...atSecond(two, 8), x: 1 }], note: '' }),
-      'file: keys must be exactly format, version, workspace, attempts\nattempt 1: keys must be exactly lesson, answers, at, total, wrong\n'],
-    [JSON.stringify({ format: 'research-vault-attempts', version: 2, workspace: 'learn-ws', attempts: [] }),
-      'file: version 2 is not 1\nfile: attempts is not a non-empty array\n'],
-    [resultsFile('learn-ws', [{ ...atSecond(two, 9), lesson: '0009-gone' }, { ...atSecond(two, 9), lesson: '<b>', at: 'yesterday' }]),
-      'attempt 1: no lesson "0009-gone"\nattempt 2: lesson "<b>" is not a lesson id\nattempt 2: at "yesterday" is not a toISOString time\n'],
-    ['{"format": ', 'file: not JSON\n'],
-  ];
-  for (const [text, want] of refused) {
-    const x = importCli(resultsAt(ws, 'bad.json', text), ws);
-    assert.equal(x.stdout, want);
-    assert.equal(x.status, 1);
-  }
-  assert.equal(files(ws).length, n);
-
-  // Exit 2: no file argument, a file that cannot be read, a file over 1 MiB.
-  assert.equal(spawnSync(process.execPath, [BIN, 'teach', 'attempt', 'import'], { env: testEnv(), encoding: 'utf8', cwd: ws }).status, 2);
-  const missing = importCli(join(dirname(ws), 'nope.json'), ws);
-  assert.equal(missing.status, 2);
-  assert.match(missing.stderr, /^teach attempt import: cannot read .*nope\.json \(ENOENT\)\n$/);
-  const big = importCli(resultsAt(ws, 'big.json', ' '.repeat(1024 * 1024 + 1)), ws);
-  assert.equal(big.status, 2);
-  assert.match(big.stderr, /is over 1 MiB\n$/);
-  assert.equal(files(ws).length, n);
-});
-
 // Review of spec 48 commit 1: every attempt is decided before the first write, a value too deep to print is named,
 // a lesson with no quiz that parses is a changed lesson, and characters JSON.stringify leaves raw are escaped.
 test('teach attempt import: a deeply nested value, a lesson with no quiz that parses, and escaped characters (spec 48)', () => {
@@ -654,131 +327,15 @@ test('serve writes and removes .teach-serve.json', async () => {
   assert.equal(existsSync(file), false);
 });
 
-test('GET /assets/reading.html serves the copied reading page as html without footnoting, and 404s when the workspace lacks it (spec 38)', async () => {
-  const ws = copyFixture();
-  const { server, port } = await start(ws);
-  try {
-    const missing = await req(port, { path: '/assets/reading.html' });
-    assert.equal(missing.status, 404);
-    mkdirSync(join(ws, 'assets'), { recursive: true });
-    cpSync(join(ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), join(ws, 'assets', 'reading.html'));
-    const r = await req(port, { path: '/assets/reading.html' });
-    assert.equal(r.status, 200);
-    assert.equal(r.headers['content-type'], 'text/html; charset=utf-8');
-    assert.equal(r.text.replace(/<nav class="lesson-nav">.*?<\/nav>/, ''), readFileSync(join(ws, 'assets', 'reading.html'), 'utf8'), 'served as it is, not footnoted, apart from the navigation bar');
-  } finally { server.close(); }
-});
-
-test('every html page teach serve returns carries the navigation bar or loads quiz.js (issue 61)', async () => {
-  const ws = copyFixture();
-  mkdirSync(join(ws, 'assets'), { recursive: true });
-  cpSync(join(ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), join(ws, 'assets', 'reading.html'));
-  const { server, port } = await start(ws);
-  try {
-    const { lessons, reference } = JSON.parse((await req(port, { path: '/lessons.json' })).text);
-    const paths = ['/', '/progress', '/assets/reading.html', ...[...lessons, ...reference].map((e) => e.path)];
-    for (const path of paths) {
-      const r = await req(port, { path });
-      assert.equal(r.status, 200, path);
-      const bars = (r.text.match(/class="lesson-nav"/g) ?? []).length;
-      assert.equal(bars, /<script[^>]*quiz\.js/.test(r.text) ? 0 : 1, path);
-    }
-  } finally { server.close(); }
-});
-
-// Issue 66 part 2: GET / shows the workspace README above the lesson index, escaped, and is unchanged without one.
-test('GET / renders README.md above the lesson index with its HTML escaped, and is unchanged without one (issue 66)', async () => {
-  const ws = copyFixture();
-  const { server, port } = await start(ws);
-  try {
-    const before = (await req(port, { path: '/' })).text;
-    assert.ok(!before.includes('data-block="readme"'));
-    writeFileSync(join(ws, 'README.md'), [
-      '# Reading the fixture function', '', '## Lesson map', '| Group | Lessons | What it builds |', '|---|---|---|',
-      '| Project: Predict, then run | 0001-good, 0003-review-good (review) | Predicting what a function prints |', '',
-      'A <script>alert(1)</script> tag, [a bad link](javascript:alert(1)) and [the index](#top).', '',
-    ].join('\n'));
-    const r = await req(port, { path: '/' });
-    assert.equal(r.status, 200);
-    const at = (s) => { const i = r.text.indexOf(s); assert.ok(i !== -1, s); return i; };
-    assert.ok(at('<h1>Reading the fixture function</h1>') < at('<td>0001-good, 0003-review-good (review)</td>'));
-    assert.ok(at('<td>0001-good, 0003-review-good (review)</td>') < at('<h1>Lessons</h1>'));
-    assert.ok(at('<h1>Lessons</h1>') < at('<section data-block="index">'));
-    at('A &lt;script&gt;alert(1)&lt;/script&gt; tag');
-    at('<a href="#top">the index</a>');
-    assert.ok(!r.text.includes('<script>alert') && !r.text.includes('href="javascript'));
-    assert.equal(r.text.replace(/<section data-block="readme">[\s\S]*?<\/section>\n/, ''), before, 'only the README section is added');
-    // A symlinked README.md is not followed, and an unreadable one gives the page with no README.
-    renameSync(join(ws, 'README.md'), join(ws, 'target.md'));
-    symlinkSync(join(ws, 'target.md'), join(ws, 'README.md'));
-    assert.equal((await req(port, { path: '/' })).text, before, 'symlink');
-    if (process.getuid?.() !== 0) {
-      renameSync(join(ws, 'target.md'), join(ws, 'README.md'));
-      chmodSync(join(ws, 'README.md'), 0);
-      const u = await req(port, { path: '/' });
-      assert.equal(u.status, 200);
-      assert.equal(u.text, before, 'unreadable');
-    }
-  } finally { server.close(); }
-});
-
-test('markdownHtml: headings, lists, fenced and inline code, tables and links, every character escaped (issue 66)', () => {
-  assert.equal(markdownHtml([
-    '### Small', 'one', 'two', '', '- a `<b>`', '- [x](https://example.com/?a=1&b=2)', '', '```sh', '<i>raw</i>', '```',
-    '| h | i |', '|---|---|', '| [r](lessons/0001-good.html) | [m](mailto:a@b.c) |', '[d](data:text/html,x) [c](\x01javascript:alert(1))',
-  ].join('\n')), [
-    '<h3>Small</h3>', '<p>one two</p>',
-    '<ul><li>a <code>&lt;b&gt;</code></li><li><a href="https://example.com/?a=1&amp;b=2">x</a></li></ul>',
-    '<pre><code>&lt;i&gt;raw&lt;/i&gt;</code></pre>',
-    '<table><thead><tr><th>h</th><th>i</th></tr></thead><tbody><tr><td><a href="lessons/0001-good.html">r</a></td><td>[m](mailto:a@b.c)</td></tr></tbody></table>',
-    '<p>[d](data:text/html,x) [c](\x01javascript:alert(1))</p>',
-  ].join('\n'));
-});
-
-// Spec 49 D4: `teach serve --labs` prints the lab address once, after the serving line, and nowhere else.
-test('teach serve --labs prints the lab address once, reusable; .teach-serve.json and pages never hold t; an invalid labs.json exits 2', async () => {
-  const ws = copyFixture();
-  const file = join(ws, '.teach-serve.json');
-  const overrides = { RESEARCH_VAULT_PATH: fixtureVault() };
-  const child = spawn(process.execPath, [BIN, 'teach', 'serve', '--labs', ws], { env: testEnv(overrides), stdio: ['ignore', 'pipe', 'pipe'] });
-  let stdout = '';
-  child.stdout.setEncoding('utf8');
-  await new Promise((resolve, reject) => {
-    child.stdout.on('data', (c) => { stdout += c; if (stdout.split('\n').length > 2) resolve(); });
-    child.on('exit', (code) => reject(new Error(`serve exited ${code} before serving`)));
-  });
-  try {
-    const m = /^serving .+ at http:\/\/127\.0\.0\.1:(\d+)\/\nlabs: open http:\/\/127\.0\.0\.1:\1\/labs\/open\?t=([0-9a-f]{64})\n$/.exec(stdout);
-    console.log(stdout.replace(/t=[0-9a-f]{64}/, 't=<64 hex>').trim());
-    assert.ok(m, stdout);
-    const [, port, t] = m;
-    const saved = readFileSync(file, 'utf8');
-    assert.deepEqual(JSON.parse(saved), { port: Number(port), pid: child.pid });
-    assert.ok(!saved.includes(t));
-    for (const p of ['/', '/lessons/0001-good.html', '/lessons.json', '/progress']) assert.ok(!(await req(Number(port), { path: p })).text.includes(t), p);
-    const first = await req(Number(port), { path: `/labs/open?t=${t}` });
-    const second = await req(Number(port), { path: `/labs/open?t=${t}` });
-    assert.deepEqual([first.status, second.status, second.headers['set-cookie']], [303, 303, first.headers['set-cookie']]);
-  } finally {
-    child.kill('SIGTERM');
-    await once(child, 'exit');
-  }
-  mkdirSync(join(ws, 'labs'));
-  writeFileSync(join(ws, 'labs', 'labs.json'), '{"version": 2}');
-  const bad = spawnSync(process.execPath, [BIN, 'teach', 'serve', '--labs', ws], { env: testEnv(overrides), encoding: 'utf8', timeout: 10000 });
-  console.log(`invalid labs.json: exit ${bad.status} ${JSON.stringify(bad.stderr)}`);
-  assert.deepEqual([bad.status, bad.stdout, bad.stderr], [2, '', 'teach serve: labs/labs.json is invalid; run teach lint\n']);
-  assert.equal(existsSync(file), false);
-});
-
 // Start the CLI `teach serve` (no --labs) on `ws` and wait for its serving line; the port is the one it prints.
 // The child is stopped when test `t` ends, whether it passed, failed or timed out.
 async function serveCli(t, ws) {
   const child = spawn(process.execPath, [BIN, 'teach', 'serve', ws], {
-    env: testEnv({ RESEARCH_VAULT_PATH: fixtureVault() }), stdio: ['ignore', 'pipe', 'pipe'],
+    env: testEnv({ RESEARCH_VAULT_PATH: fixtureVault() }), stdio: ['ignore', 'pipe', 'pipe'], timeout: 8000, killSignal: 'SIGKILL',
   });
   t.after(() => stopCli(child));
-  let stdout = '';
+  let stdout = '', stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
   child.stdout.setEncoding('utf8');
   await new Promise((resolve, reject) => {
     child.stdout.on('data', (c) => { stdout += c; if (stdout.includes('\n')) resolve(); });
@@ -786,7 +343,7 @@ async function serveCli(t, ws) {
   });
   const m = /^serving .+ at http:\/\/127\.0\.0\.1:(\d+)\/\n$/.exec(stdout);
   assert.ok(m, stdout);
-  return { child, port: Number(m[1]) };
+  return { child, port: Number(m[1]), streams: () => ({ stdout, stderr }) };
 }
 const stopCli = async (child) => {
   if (child.exitCode !== null || child.signalCode !== null) return;
@@ -870,100 +427,137 @@ test('teach serve without --labs removes .teach-serve.json and exits 0 on SIGINT
   assert.deepEqual([code, signal, existsSync(file)], [0, null, false]);
 });
 
-// SECURITY.md, Lesson server, "Static reads from an allowlist": without --labs, each listed route answers,
-// and everything else is 404, labs/labs.json among them. Each request has a time limit of its own.
-test('the route list without --labs: each listed route answers as SECURITY.md says, and unlisted paths are 404', { timeout: 60000 }, async (t) => {
-  const ws = copyFixture();
-  mkdirSync(join(ws, 'brand'));
-  writeFileSync(join(ws, 'brand', 'mark.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
-  mkdirSync(join(ws, 'labs'));
-  writeFileSync(join(ws, 'labs', 'labs.json'), '{"version":1,"labs":{}}\n');
-  const { server, port } = await start(ws);
-  t.after(() => { server.closeAllConnections(); server.close(); });
-  const send = (opts) => req(port, { ...opts, signal: AbortSignal.timeout(5000) });
-  const post = (path, body) => send({ method: 'POST', path, body,
-    headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'application/json' } });
-  const html = 'text/html; charset=utf-8';
-  const listed = [
-    ['GET /', () => send({ path: '/' }), html],
-    ['GET /lessons.json', () => send({ path: '/lessons.json' }), 'application/json'],
-    ['GET /progress', () => send({ path: '/progress' }), html],
-    ['GET /progress.json', () => send({ path: '/progress.json' }), 'application/json'],
-    ['GET /lessons/0001-good.html', () => send({ path: '/lessons/0001-good.html' }), html],
-    ['HEAD /lessons/0001-good.html', () => send({ method: 'HEAD', path: '/lessons/0001-good.html' }), html],
-    ['GET /reference/good.html', () => send({ path: '/reference/good.html' }), html],
-    ['GET /assets/fxctl.cast', () => send({ path: '/assets/fxctl.cast' })],
-    ['GET /brand/mark.svg', () => send({ path: '/brand/mark.svg' })],
-    ['GET /GLOSSARY.md', () => send({ path: '/GLOSSARY.md' }), 'text/markdown; charset=utf-8'],
-    ['POST /attempt', () => post('/attempt', JSON.stringify({ lesson: '0003-review-good', answers: [0, 2, 1] })), 'application/json'],
-  ];
-  for (const [label, run, type] of listed) {
-    const r = await run();
-    console.log(`${label} -> ${r.status} ${r.headers?.['content-type']}`);
-    assert.equal(r.status, 200, label);
-    if (type) assert.equal(r.headers['content-type'], type, label);
-    if (type === 'application/json') JSON.parse(r.text);
-  }
-  const body = JSON.stringify({ lesson: '0003-review-good', answers: [0, 2, 1] });
-  const unlisted = [
-    ['GET /x', () => send({ path: '/x' })],
-    ['GET /progress.jsonx', () => send({ path: '/progress.jsonx' })],
-    ['GET /progress/', () => send({ path: '/progress/' })],
-    ['GET /lessons.json/x', () => send({ path: '/lessons.json/x' })],
-    ['GET /../MISSION.md', () => send({ path: '/../MISSION.md' })],
-    ['GET /MISSION.md', () => send({ path: '/MISSION.md' })],
-    ['GET /dividers/1.html', () => send({ path: '/dividers/1.html' })],
-    ['GET /labs/labs.json', () => send({ path: '/labs/labs.json' })],
-    ['GET /labs/open', () => send({ path: `/labs/open?t=${'0'.repeat(64)}` })],
-    ['GET /term/stream', () => send({ path: '/term/stream?lesson=0001-good' })],
-    ['GET /terminal/terminal.mjs', () => send({ path: '/terminal/terminal.mjs' })],
-    ['POST /progress', () => post('/progress', body)],
-    ['POST /progress.json', () => post('/progress.json', body)],
-    ['POST /', () => post('/', body)],
-    ['POST /lab/run', () => post('/lab/run', '{"lab":"demo"}')],
-    ['POST /term/input', () => post('/term/input?lesson=0001-good', '{"data":"x"}')],
-  ];
-  const before = attempts(ws);
-  for (const [label, run] of unlisted) {
-    const r = await run();
-    console.log(`${label} -> ${r.status}`);
-    assert.equal(r.status, 404, label);
-  }
-  assert.equal(attempts(ws), before, 'no unlisted route wrote an attempt');
-});
 
-test('S-18: GET /progress puts no markup from an attempt file\'s wrong list on the page', { timeout: 20000 }, async () => {
-  const ws = copyFixture();
-  writeFileSync(join(ws, 'attempts', 'a-20260102-120000-0001.md'),
-    '---\ntype: attempt\ndate: 2026-01-02\nlesson: 0001-good\ntotal: 3\nwrong: ["<b id=s18>"]\nrecords: []\n---\n');
-  const { server, port } = await start(ws);
-  try {
-    const r = await req(port, { path: '/progress', signal: AbortSignal.timeout(5000) });
-    assert.equal(r.status, 200);
-    assert.ok(!r.text.includes('<b id=s18'), 'the value is not markup on the page');
-    // The fixture's own attempt is still the one attempt shown, and the page ends whole.
-    assert.ok(r.text.includes('<td><a href="/lessons/0001-good.html">What fx returns</a></td><td>1</td><td><b>2/3</b> <small>2026-01-01</small></td>'));
-    assert.ok(r.text.includes('<li><small>2026-01-01</small> <a href="/lessons/0001-good.html">What fx returns</a>: <b>2/3</b> <small>(missed item 2)</small></li></ol></section>\n</body></html>\n'));
-    assert.ok(r.text.includes('<p>1 attempt; '));
-  } finally {
-    server.close();
-  }
-});
-
-test('GET / over a folder that cannot be read answers 500 without its path, and the server goes on', { timeout: 10000, skip: process.getuid === undefined || process.getuid() === 0 }, async (t) => {
-  const ws = realpathSync(copyFixture());
-  mkdirSync(join(ws, 'short'));
+// A course of one course page, an asset and a glossary. Every refused path below exists on disk, so a 404 means refused.
+function shortCourse(t) {
+  const ws = realpathSync(mkdtempSync(join(tmpdir(), 'rv-teach-serve-')));
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  for (const folder of ['short', 'assets', 'lessons', 'drafts', 'reference', 'brand', 'labs', 'learning-records']) mkdirSync(join(ws, folder));
+  writeFileSync(join(ws, 'MISSION.md'), '# Mission: x\n');
+  writeFileSync(join(ws, 'GLOSSARY.md'), '# Glossary\n');
+  writeFileSync(join(ws, 'NOTES.md'), 'private\n');
+  writeFileSync(join(ws, '.teach-serve.json'), '{"port":1,"pid":1}\n');
   writeFileSync(join(ws, 'short', 'index.html'), '<!DOCTYPE html><title>Course</title>');
-  mkdirSync(join(ws, 'drafts'), { recursive: true });
-  for (const folder of ['lessons', 'reference']) rmSync(join(ws, folder), { recursive: true, force: true });
-  chmodSync(join(ws, 'drafts'), 0);
-  t.after(() => { chmodSync(join(ws, 'drafts'), 0o700); rmSync(ws, { recursive: true, force: true }); });
-  const { server, port } = await start(ws);
-  t.after(() => { server.closeAllConnections(); server.close(); });
-  const signal = AbortSignal.timeout(5000);
-  const { status, text } = await req(port, { signal });
-  assert.deepEqual([status, text], [500, 'the server could not answer; a file or folder of the workspace may be unreadable\n']);
-  assert.equal((await req(port, { path: '/short/index.html', signal })).status, 200);
-  assert.equal((await req(port, { path: '/NOTES.md', signal })).status, 404);
-  assert.equal((await req(port, { headers: { Host: 'localhost' }, signal })).status, 403);
+  writeFileSync(join(ws, 'assets', 'a.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+  for (const file of ['lessons/0001-old.html', 'drafts/0002-old.html', 'reference/old.html', 'brand/mark.svg', 'labs/labs.json', 'learning-records/0001-r.md']) writeFileSync(join(ws, file), 'private\n');
+  return ws;
+}
+async function served(t, ws) {
+  const { port } = await serveCli(t, ws);
+  return (options) => req(port, { ...options, signal: AbortSignal.timeout(5000) });
+}
+
+test('teach serve answers each route that SECURITY.md lists', { timeout: 10000 }, async (t) => {
+  const send = await served(t, shortCourse(t));
+  for (const [path, type] of [['/short/index.html', 'text/html; charset=utf-8'], ['/assets/a.svg', 'image/svg+xml'], ['/GLOSSARY.md', 'text/markdown; charset=utf-8']]) {
+    const { status, headers } = await send({ path });
+    assert.deepEqual([status, headers['content-type'], headers['x-content-type-options']], [200, type, 'nosniff'], path);
+  }
+});
+
+test('teach serve sends no page of the removed long format and no other file of the workspace', { timeout: 10000 }, async (t) => {
+  const ws = shortCourse(t);
+  const send = await served(t, ws);
+  const before = vaultSnapshot(ws);
+  for (const path of ['/lessons/0001-old.html', '/drafts/0002-old.html', '/reference/old.html', '/brand/mark.svg', '/labs/labs.json', '/NOTES.md', '/MISSION.md', '/learning-records/0001-r.md', '/.teach-serve.json',
+    '/assets/../MISSION.md', '/assets/%2e%2e/MISSION.md', '/assets/..%2fMISSION.md', '/assets', '/assets/a.svg%00.png', '/progress', '/lessons.json', '/labs/open']) {
+    assert.deepEqual(await send({ path }).then(({ status, text }) => [status, text]), [404, 'not found\n'], path);
+  }
+  assert.deepEqual(vaultSnapshot(ws), before);
+});
+
+test('teach serve names the next command at / while there is no course page', { timeout: 10000 }, async (t) => {
+  const ws = shortCourse(t);
+  rmSync(join(ws, 'short', 'index.html'));
+  const { status, text } = await (await served(t, ws))({ path: '/' });
+  assert.deepEqual([status, text], [404, 'no course page; run teach course <workspace>\n']);
+});
+
+test('teach serve refuses every method but GET and HEAD and writes nothing', { timeout: 10000 }, async (t) => {
+  const ws = shortCourse(t);
+  const { port } = await serveCli(t, ws);
+  const send = (options) => req(port, { ...options, signal: AbortSignal.timeout(5000) });
+  const before = vaultSnapshot(ws);
+  for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH', 'TRACE']) {
+    const response = await send({ method, path: '/attempt', body: '{}' });
+    assert.deepEqual([response.status, response.text], [405, 'method not allowed\n'], method);
+  }
+  const response = await new Promise((resolve, reject) => {
+    const socket = connect({ host: '127.0.0.1', port });
+    socket.setTimeout(5000, () => socket.destroy(new Error('CONNECT response timed out')));
+    socket.on('error', reject);
+    socket.on('connect', () => socket.write(`CONNECT 127.0.0.1:${port} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n\r\n`));
+    let text = '';
+    socket.setEncoding('utf8').on('data', (chunk) => { text += chunk; });
+    socket.on('end', () => resolve(text));
+  });
+  assert.match(response, /^HTTP\/1\.1 405 /);
+  assert.deepEqual(vaultSnapshot(ws), before);
+});
+
+test('teach serve refuses a request without the exact Host', { timeout: 10000 }, async (t) => {
+  const { port } = await serveCli(t, shortCourse(t));
+  for (const host of [`localhost:${port}`, 'evil.example', '127.0.0.1', `127.0.0.1:${port + 1}`, `127.0.0.1:${port}.evil`, undefined]) {
+    const { status, text } = await req(port, { path: '/short/index.html', headers: { Host: host }, signal: AbortSignal.timeout(5000) });
+    assert.deepEqual([status, text], [403, 'forbidden\n'], String(host));
+  }
+});
+
+
+test('teach serve sends raw HTML from assets/', { timeout: 10000 }, async (t) => {
+  const ws = shortCourse(t);
+  const html = '<html><body><p>Asset</p></body></html>\n';
+  writeFileSync(join(ws, 'assets', 'plain.html'), html);
+  const result = await (await served(t, ws))({ path: '/assets/plain.html' });
+  assert.deepEqual([result.status, result.text], [200, html]);
+});
+
+test('teach serve HEAD sends headers with an empty body', { timeout: 10000 }, async (t) => {
+  const { port } = await serveCli(t, shortCourse(t));
+  const { status, text, headers } = await req(port, { method: 'HEAD', path: '/assets/a.svg', signal: AbortSignal.timeout(5000) });
+  assert.deepEqual([status, text, headers['content-type']], [200, '', 'image/svg+xml']);
+});
+
+test('teach serve checks the exact Host before refusing POST', { timeout: 10000 }, async (t) => {
+  const ws = shortCourse(t);
+  const { port } = await serveCli(t, ws);
+  const before = vaultSnapshot(ws);
+  const { status, text } = await req(port, {
+    method: 'POST', path: '/attempt', headers: { Host: 'foreign.example' }, body: '{}', signal: AbortSignal.timeout(5000),
+  });
+  assert.deepEqual([status, text], [403, 'forbidden\n']);
+  assert.deepEqual(vaultSnapshot(ws), before);
+});
+
+const NOTICE = 'the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n';
+
+test('teach serve sends the long lesson notice once per folder to stderr in old and mixed workspaces', { timeout: 20000 }, async (t) => {
+  for (const course of [false, true]) {
+    const ws = shortCourse(t);
+    if (!course) rmSync(join(ws, 'short', 'index.html'));
+    const { child, port, streams } = await serveCli(t, ws);
+    await stopCli(child);
+    assert.deepEqual(streams(), { stdout: `serving ${ws} at http://127.0.0.1:${port}/\n`, stderr: NOTICE.repeat(2) });
+  }
+});
+
+test('teach serve leaves out recordings and retired assets and still sends the course picture', { timeout: 10000 }, async (t) => {
+  const ws = shortCourse(t);
+  const retired = ['sample.CAST', 'asciinema-player.min.js', 'Asciinema-player.css', 'Quiz.js', 'lesson.css', 'reading.html'];
+  for (const name of retired) writeFileSync(join(ws, 'assets', name), 'retired bytes');
+  const pic = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  writeFileSync(join(ws, 'assets', 'pic.svg'), pic);
+  const send = await served(t, ws);
+  for (const name of retired) {
+    const { status, text } = await send({ path: '/assets/' + name });
+    assert.deepEqual([status, text], [404, 'not found\n'], name);
+  }
+  const { status, text } = await send({ path: '/assets/pic.svg' });
+  assert.deepEqual([status, text], [200, pic]);
+});
+
+test('teach serve takes the mixed workspace root to the course page', { timeout: 10000 }, async (t) => {
+  const send = await served(t, shortCourse(t));
+  const { status, headers, text } = await send({ path: '/' });
+  assert.deepEqual([status, headers.location, text], [303, '/short/index.html', '']);
 });

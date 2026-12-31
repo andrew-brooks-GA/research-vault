@@ -11,8 +11,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRequirements } from '../bin/lib/task-requirements.ts';
 import { parseChecker, checkTask, runChecker } from '../bin/lib/task.ts';
-import { idTimestamp, teachIndex, progress, workspaceKey, attemptOrder } from '../bin/lib/teach.ts';
-import { progressHtml } from '../bin/lib/teach-pages.ts';
+import { idTimestamp, teachIndex, workspaceKey, attemptOrder } from '../bin/lib/teach.ts';
 import { parseFrontmatter } from '../bin/lib/frontmatter.ts';
 import { lintWorkspace } from '../bin/lib/lesson.ts';
 import { loadSchema, loadTeachSchema } from '../bin/lib/schema.ts';
@@ -653,7 +652,7 @@ test('the answer: an unknown id, --answered with --result, and --answered with -
 });
 
 const FRACTION = /\d+\/\d+/;
-test('the views: teach next, teach progress, the progress page and the timeline show the summaries, never a fraction', () => {
+test('teach next shows task summaries, never a fraction', () => {
   const ws = copy();
   script(ws, 'setup.sh');
   check(ws, '1');
@@ -667,35 +666,7 @@ test('the views: teach next, teach progress, the progress page and the timeline 
   check(ws, '1');
   assert.equal(nextLine(ws, '| 0001-files'), `| 0001-files | understanding | 2026-01-01 | 0001-files | ok on ${TODAY} |`);
   assert.doesNotMatch(teach(ws, 'next').stdout, FRACTION);
-  const text = teach(ws, 'progress');
-  assert.equal(text.status, 0);
-  const rows = text.stdout.split('\n').filter((l) => l.startsWith('| 0001-files'));
-  assert.deepEqual(rows, ['| 0001-files | 0 | none | none | none |', `| 0001-files | 3 |  | ok a-exists, b-exists, b-text on ${TODAY} |  |`]);
-  assert.doesNotMatch(text.stdout, FRACTION);
-  const p = progress(ws, { now: new Date() });
-  assert.deepEqual(p.lessons.filter((l) => l.id === '0001-files').map((l) => [l.id, l.kind ?? null, l.attempts.length]), [['0001-files', null, 0], ['0001-files', 'task', 3]]);
-  const html = progressHtml(p);
-  assert.ok(html.includes(`<td><b>ok a-exists, b-exists, b-text</b> <small>${TODAY}</small></td>`), html);
-  for (const s of ['failed a-exists; not reached b-exists, b-text', 'ok a-exists; failed b-exists; not reached b-text']) assert.ok(html.includes(`<b>${s}</b>`), s);
-  assert.ok(!html.includes('missed item'));
-  assert.doesNotMatch(html, FRACTION);
-});
 
-test('the views: the quiz row of a lesson with a quiz and a task is unchanged by task attempts', () => {
-  const ws = withQuiz(copy());
-  teach(ws, 'attempt', 'add', '--lesson', '0001-files', '--answers', '1');
-  const quizRow = (s) => s.split('\n').filter((l) => l.startsWith('| 0001-files'))[0];
-  const before = teach(ws, 'progress').stdout;
-  const beforeHtml = progressHtml(progress(ws, { now: new Date() }));
-  half(ws);
-  check(ws, '1');
-  const after = teach(ws, 'progress').stdout;
-  assert.equal(quizRow(after), quizRow(before));
-  assert.match(quizRow(before), FRACTION);
-  const rowHtml = (h) => /<tr><td><a href="\/lessons\/0001-files\.html">[^]*?<\/tr>/.exec(h)[0];
-  assert.equal(rowHtml(progressHtml(progress(ws, { now: new Date() }))), rowHtml(beforeHtml));
-  assert.equal(teach(ws, 'attempt', 'add', '--lesson', '0001-files', '--answered', 'b-exists').stdout.includes('answered b-exists'), true);
-  assert.match(teach(ws, 'progress').stdout, new RegExp(`\\| 0001-files \\| 2 \\|  \\| answered b-exists on ${TODAY} \\|  \\|`));
 });
 
 test('the views: a stored id the requirements file no longer holds is printed as it is', () => {
@@ -703,8 +674,7 @@ test('the views: a stored id the requirements file no longer holds is printed as
   write(ws, 'attempts/a-20260101-120000-0001.md',
     '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-files\ntotal: 3\nwrong: [0]\nrecords: [0001-files]\npassed: [a-exists]\nfailed: [gone]\nunreached: []\ntested: [0001-files]\n---\n');
   assert.equal(nextLine(ws, '| 0001-files'), '| 0001-files | understanding | 2026-01-01 | 0001-files | failed on 2026-01-01 |');
-  assert.match(teach(ws, 'progress').stdout, /\| 0001-files \| 1 \|  \| ok a-exists; failed gone on 2026-01-01 \|  \|/);
-  assert.ok(progressHtml(progress(ws, { now: new Date() })).includes('<b>ok a-exists; failed gone</b>'));
+
 });
 
 test('teach lint is clean on a workspace that holds a check attempt and an answered attempt', () => {
@@ -749,14 +719,6 @@ test('recording: a failed attempt write exits 2 with nothing on stdout', () => {
   } finally { chmodSync(join(ws, 'attempts'), 0o755); }
 });
 
-test('the views: a hand-written task attempt with an empty summary does not break the progress page', () => {
-  const ws = copy();
-  write(ws, 'attempts/a-20260101-120000-0001.md', '---\ntype: attempt\ndate: 2026-01-01\nlesson: 0001-files\ntotal: 0\nwrong: []\nrecords: []\ntested: []\n---\n');
-  const html = progressHtml(progress(ws, { now: new Date() }));
-  assert.ok(html.includes('<b></b>'), html);
-  assert.ok(!html.includes('missed item'));
-});
-
 test('recording: the compare is per lesson; a second task with the same lists as the first is written', () => {
   const ws = copy();
   cpSync(join(ws, 'evidence', '0001'), join(ws, 'evidence', '0002'), { recursive: true });
@@ -777,14 +739,6 @@ test('recording: all three lists are compared; the same failed with another pass
   assert.equal(attemptFiles(ws).length, 2);
   assert.deepEqual([attemptAt(ws, 0).failed, attemptAt(ws, 0).passed, attemptAt(ws, 1).failed, attemptAt(ws, 1).unreached],
     [['a-exists'], ['b-exists', 'b-text'], ['a-exists'], ['b-exists', 'b-text']]);
-});
-
-test('the views: the progress page task row has empty first and best cells and the summary and date as the latest', () => {
-  const ws = copy();
-  solved(ws);
-  check(ws, '1');
-  const html = progressHtml(progress(ws, { now: new Date() }));
-  assert.ok(html.includes(`<td>1</td><td></td><td><b>ok a-exists, b-exists, b-text</b> <small>${TODAY}</small></td><td></td></tr>`), html);
 });
 
 test('the answer: --answered stores the ids in the file order', () => {
@@ -852,11 +806,7 @@ test('stored certification attempts lint clean, stay as they are and read as ord
   for (const [rel, text] of Object.entries(files)) write(ws, rel, text);
   const next = teach(ws, 'next').stdout;
   assert.ok(next.includes('| 0001-files | understanding | 2026-01-01 | 0001-files | ok on 2026-01-01 |'), next);
-  const shown = teach(ws, 'progress').stdout;
-  assert.ok(shown.includes('ok a-exists, b-exists, b-text on 2026-01-01') && shown.includes('failed c-exists; not reached c-text on 2026-01-01'), shown);
-  const html = progressHtml(progress(ws, { now: new Date() }));
-  assert.ok(html.includes('<b>failed c-exists; not reached c-text</b>'), html);
-  for (const view of [next, shown, html]) assert.doesNotMatch(view, /certif|3 of 5/);
+  assert.doesNotMatch(next, /certif|3 of 5/);
   const vault = fixtureVault();
   assert.deepEqual(lintWorkspace(ws, { workspaceDir: ws, vaultPath: vault, entries: buildManifest(vault).entries, schema: loadSchema(ROOT), teachSchema: loadTeachSchema(ROOT), now: '2026-10-26' }), []);
   for (const [rel, text] of Object.entries(files)) assert.equal(readFileSync(join(ws, rel), 'utf8'), text, rel);

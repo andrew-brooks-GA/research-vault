@@ -244,7 +244,7 @@ const READS = {
   related: '--depth 2 --direction in --format x --rel x',
   research: '--question x --slots 1 --store-text yes --live-check no',
   search: '--body x --cwd x --domain x --limit 5 --now x --semantic x --series x --sort x --text x --topic x --type x --ack-data-egress --include-superseded --json',
-  teach: '--answered x --answers 1 --body-file x --by x --kind x --lesson x --needle a --needle b --out x --reason x --result x --title x --topic x --dry-run --fix --hints --labs --prose --skip-ungated',
+  teach: '--answered x --answers 1 --body-file x --by x --kind x --lesson x --needle a --needle b --out x --reason x --result x --title x --topic x --dry-run --fix --hints --prose --skip-ungated',
   trust: '--revoke --show --yes',
   verify: '--answer-summary x --answered-by x --by-id x --id x --method x --notes x --quotes x --result x --run x --superseded-by x --json --stale --succession',
 };

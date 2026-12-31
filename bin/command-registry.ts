@@ -28,7 +28,7 @@ export const commandRegistry: readonly Command[] = [
   { name: 'check', load: () => import('./commands/check.ts'), options: ['cwd now', 'check json report'] },
   { name: 'gate', load: () => import('./commands/gate.ts'), options: ['cwd expect extra host observed out packet parts replies reply requested run', 'ack-scripts bare changed check final json manual'] },
   { name: 'teach', load: () => import('./commands/teach.ts'), options: ['answered answers body-file by kind lesson needle out reason result title topic',
-    'confirm dry-run fix hints labs network prose skip-ungated store'] },
+    'confirm dry-run fix hints network prose skip-ungated store'] },
   { name: 'embed', load: () => import('./commands/embed.ts'), options: ['cwd', 'ack-data-egress'] },
   { name: 'host', load: () => import('./commands/host.ts'), options: ['at cwd draft effort extra model out part replies role timeout', 'dry-run final without-hooks'] },
   { name: 'trust', load: () => import('./commands/trust.ts'), options: ['', 'revoke show yes'] },

@@ -13,7 +13,7 @@ import { isFitScratchPath } from './fit-store.ts';
 import { traverse } from './graph.ts';
 import { extractCites, LESSON_ID_RE, RECORD_ID_RE, FOLLOWUP, CONNECT_LEAD, lessonClass, lessonPage, lessonPathLine, builtLessonPath, DRAFT_PATH_UNASSIGNED, publishedPagePath, LESSONS_DIR, DRAFTS_DIR, lessonBodyAttr, lessonShape, openingTags, parseBlocks, blockSpans, parseQuiz, readPath, attrOf, attrNames, imgAttr, isProject, isReviewLesson, README_SECTIONS, uniq, lessonIdOf, lessonNumberOf, taskBlocksWithVisiblePre, taskRequirementsBlock, visibleLessonText } from './lesson-format.ts';
 import { escapeRegExp } from './escape.ts';
-import { imageTarget, PICTURE_DIRS, STATIC_DIRS } from './serve-file.ts';
+import { imageTarget } from './serve-file.ts';
 import { findSecrets, lineOf, secretExamples, secretSafe } from './secrets.ts';
 import { DECIMAL_RADIX, HEX_RADIX, MIB } from './units.ts';
 import { validateEntry, missionPrefs, isReadingCourse, listedPages, KNOWN_TOOLS_HEADING, missionKnownTools, readMissionList } from './teach.ts';
@@ -242,7 +242,7 @@ function quizScriptFindings(html: string, spans: readonly BlockSpan[], add: AddF
 }
 
 // --- Scripts that are not the plugin's ---
-// With --labs a script in a served page can use the lab routes, so each
+// Name scripts the learner may want to read before opening the page. Each
 // one that is not the plugin's shipped file is named. A lesson may still carry its own scripts.
 const SHIPPED_TEACH_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'skills', 'research-teach');
 // The type values a browser runs: none, module, importmap and the JavaScript MIME types of the HTML standard.
@@ -257,7 +257,9 @@ const scriptAddress = (value: string): boolean => /^javascript:/i.test(value
   .replace(/&#(\d+);?/g, (_reference: string, digits: string) => String.fromCodePoint(Math.min(Number.parseInt(digits, DECIMAL_RADIX), MAX_CODE_POINT)))
   .replace(/&(?:Tab|NewLine);/g, '').replace(/&colon;/g, ':')
   .replace(/[\p{Cc} ]/gu, ''));
-const OWN_SCRIPT_TAIL = '; read it before you serve this page with --labs';
+const OWN_SCRIPT_TAIL = '; read it before you show this page';
+const PICTURE_DIRS = ['lessons', 'reference', 'assets'];
+const STATIC_DIRS = [...PICTURE_DIRS, 'brand'];
 const OTHER_ADDRESS_RE = /^[a-z][a-z0-9+.-]*:|^\/\//i;
 
 function isShippedScript(ws: string, page: string, src: string): boolean {
@@ -1490,7 +1492,7 @@ export function lintWorkspace(workspaceDir: string, ctx: LintContext & { workspa
     }
     const body = pages.has(file) ? pages.get(file) : read(file);
     if (body === undefined) continue;
-    // A short page and the course page are served beside the lab routes too. lintLesson does this for the other pages.
+    // lintLesson checks scripts on the long pages separately.
     if (dirname(file) === SHORT_DIR && file.endsWith('.html')) {
       ownScriptFindings(body, workspaceDir, join(workspaceDir, file), (code, message) => findings.push({ code, file, message, warning: true }));
     }

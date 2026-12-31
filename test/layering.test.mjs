@@ -39,7 +39,6 @@ const teachingFiles = new Set([
   'bin/lib/task-requirements.ts',
   'bin/lib/task.ts',
   'bin/lib/teach-export.ts',
-  'bin/lib/teach-pages.ts',
   'bin/lib/teach-server.ts',
   'bin/lib/teach.ts',
   'bin/lib/lesson-gate.ts',

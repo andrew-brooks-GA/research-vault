@@ -671,9 +671,9 @@ test('course time advice quotes the promise on a safe page', (t) => {
 // Active content a page of short/ can hold beside the format's own script, and the lines teach lint gives it.
 const ACTIVE = '<p onclick="go()">x</p><img src="../assets/short.css" alt="" onerror="go()"><iframe srcdoc="<script>go()</script>"></iframe><a href="javascript:go()">y</a>';
 const ACTIVE_LINES = [
-  'an <iframe> with srcdoc, whose markup can hold a script; read it before you serve this page with --labs',
-  '2 event-handler attribute(s), the first onclick on <p>; read it before you serve this page with --labs',
-  '1 javascript: address(es), the first href on <a>; read it before you serve this page with --labs',
+  'an <iframe> with srcdoc, whose markup can hold a script; read it before you show this page',
+  '2 event-handler attribute(s), the first onclick on <p>; read it before you show this page',
+  '1 javascript: address(es), the first href on <a>; read it before you show this page',
 ];
 const ownScript = (ws) => lint(ws).filter(({ code }) => code === 'WARN_LESSON_OWN_SCRIPT').map(({ file, message, warning }) => ({ file, message, warning }));
 
@@ -695,4 +695,16 @@ test('teach lint gives a short page over 64 KiB one finding and does not check i
     { code: 'SHORT_LESSON_WORDS', file: PAGE, message: 'the page is over 64 KiB, the most a short page may have; move a picture to a file under assets/, or shorten recorded output. Its shape was not checked', warning: false },
   ]);
   assert.ok(Date.now() - started < 5000);
+});
+
+test('teach lint reports SHORT_LINK_RETIRED for a picture in reference', (t) => {
+  const address = '../reference/pic.svg';
+  const html = READING.replace('<figure class="pic">', `<figure class="pic"><img src="${address}" alt="Example">`);
+  const { ws } = workspace(t, html);
+  mkdirSync(join(ws, 'reference'));
+  writeFileSync(join(ws, 'reference', 'pic.svg'), '<svg/>');
+  assert.deepEqual(lint(ws).filter(({ code }) => code.startsWith('SHORT_LINK_')), [{
+    code: 'SHORT_LINK_RETIRED', file: PAGE, warning: false,
+    message: '../reference/pic.svg belongs to the long lesson format and is not served or exported; move what the page needs to assets/',
+  }]);
 });

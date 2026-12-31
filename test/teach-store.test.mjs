@@ -13,8 +13,6 @@ import {
   writeAttempt, teachIndex, fixRecordFrontmatter, missionPrefs, isReadingCourse, taskSummary,
   progress,
 } from '../bin/lib/teach.ts';
-import { footnoteCitations } from '../bin/lib/teach.ts';
-import { lessonIndex, indexHtml } from '../bin/lib/teach-pages.ts';
 
 // Copied from bin/lib/citations.ts (not exported there): the vault citation id pattern.
 const CITATION_RE = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/;
@@ -476,20 +474,6 @@ test('teachIndex uses the record filename when frontmatter has a different id', 
   assert.equal(Object.keys(rows[0])[0], 'id');
 });
 
-test('footnoteCitations numbers citations by their position in the sources list, titles them, and rewrites the sources block', () => {
-  const html = '<p>a <a data-cite="x">x</a> b <a data-cite="y">y</a> c <a data-cite="x">x</a></p>' +
-    '<section data-block="sources"><ul><li><a data-cite="y" href="https://e.org/y">y</a> (recommended read)</li><li><a data-cite="x">x</a></li></ul></section>' +
-    '<section data-block="followup"><p>f</p></section>';
-  const out = footnoteCitations(html, { x: 'X title', y: 'Y <title>' });
-  assert.ok(out.includes('<a data-cite="x" class="cite" href="#src-x" title="X title">[2]</a> b <a data-cite="y" class="cite" href="#src-y" title="Y &lt;title&gt;">[1]</a> c <a data-cite="x" class="cite" href="#src-x" title="X title">[2]</a>'), 'x is second in the sources list, y first');
-  assert.ok(out.includes('<a data-cite="y" href="https://e.org/y" id="src-y">[1] Y &lt;title&gt;</a> (recommended read)'), 'an existing href is kept');
-  assert.ok(out.includes('<a data-cite="x" href="#src-x" id="src-x">[2] X title</a>'));
-  assert.ok(out.endsWith('<section data-block="followup"><p>f</p></section>'), 'content after the sources block is untouched');
-  assert.equal(footnoteCitations('<p>no cites</p>'), '<p>no cites</p>');
-  assert.ok(footnoteCitations('<p><a data-cite="z">z</a></p>').includes('title="z">[1]</a>'), 'an unknown id keeps the id as its title');
-  assert.ok(footnoteCitations(html.replace('</p>', ' <a data-cite="w">w</a></p>')).includes('title="w">[3]</a>'), 'an id the sources list lacks numbers after the list');
-});
-
 test('writeAttempt merges the predict item as item 0 of the one attempt', () => {
   const dir = ws();
   cpSync(join(FIX, 'lessons', '0005-diagnose-fx.html'), join(dir, 'lessons', '0005-diagnose-fx.html'), { recursive: true });
@@ -501,43 +485,17 @@ test('writeAttempt merges the predict item as item 0 of the one attempt', () => 
   assert.equal(parseFrontmatter(readFileSync(r.path, 'utf8')).data.total, 4);
 });
 
-test('lessonIndex carries the PATH.md line count, each lesson line, shape and closing project; the index groups by project', () => {
-  const fx = lessonIndex(FIX);
-  const P = 'Project: Predict, then run'; // the fixture's line 9 closes every lesson's group (spec 22 D3)
-  assert.equal(fx.lines, 9);
-  assert.deepEqual(fx.lessons.map((l) => [l.id, l.line, l.shape, l.project]), [
-    ['0001-good', 1, null, P], ['0002-bad', 2, null, P], ['0003-review-good', 3, null, P],
-    ['0004-tool-fxctl', 7, 'tool', P], ['0005-diagnose-fx', 8, 'diagnose', P], ['0006-project-fx', 9, 'project', P],
-    ['0007-task-fx', null, 'task', null]]);
-  const dir = ws();
-  lesson(dir, '0001-a', [item(0)], 'A');
-  lesson(dir, '0002-b', [item(0)], 'B');
-  lesson(dir, '0003-c', [item(0)], 'C');
-  lesson(dir, '0004-d', [item(0)], 'D');
-  writeFileSync(join(dir, 'PATH.md'), '1. A | lesson: 0001-a\n2. B | after: 1 | lesson: 0002-b\n3. Project: build it | after: 2 | lesson: 0003-c\n4. D | after: 3 | lesson: 0004-d\n');
-  const idx = lessonIndex(dir);
-  assert.equal(idx.lines, 4);
-  assert.deepEqual(idx.lessons.map((l) => l.project), ['Project: build it', 'Project: build it', 'Project: build it', null]);
-  const html = indexHtml(dir);
-  assert.match(html, /<section data-block="index"><h2>Project: build it<\/h2><ol class="lesson-index"><li><a href="\/lessons\/0001-a.html">A<\/a> <small>0001-a<\/small><\/li><li>.*0003-c.*<\/ol><ol class="lesson-index"><li><a href="\/lessons\/0004-d.html">D<\/a>/);
-  assert.deepEqual(lessonIndex(ws()), { lines: null, lessons: [], reference: [] });
-  assert.match(indexHtml(FIX), /Reading what fx printed<\/a> <span class="lesson-shape">diagnose<\/span>/);
-});
-
 const READING_LABELS = [
   'before you start', 'why this lesson', 'first look', 'the model', 'what the evidence shows',
   'the output, read with me', 'check yourself', 'do it yourself', 'your task', 'what you saw',
   'say it back', 'sources', 'follow up', 'reference',
 ];
 
-test('the reading page links lesson.css and explains each block label; indexHtml links it before the index (spec 38)', () => {
+test('the reading page links lesson.css and explains each block label (spec 38)', () => {
   const page = readFileSync(join(REPO_ROOT, 'skills', 'research-teach', 'assets', 'reading.html'), 'utf8');
   assert.match(page, /<link rel="stylesheet" href="lesson.css">/);
   assert.match(page, /<h1>How to read a lesson<\/h1>/);
   for (const label of READING_LABELS) assert.ok(page.includes(`aria-label="${label}"`), label);
-  const html = indexHtml(FIX);
-  const readingLink = html.indexOf('<a href="/assets/reading.html">How to read a lesson</a>');
-  assert.ok(readingLink >= 0 && readingLink < html.indexOf('<section data-block="index">'));
 });
 
 test('lesson.css stacks fact above example from 1100px and gives the fact block its own colour (spec 41)', () => {

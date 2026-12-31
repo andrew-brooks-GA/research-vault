@@ -458,12 +458,12 @@ test('CLI gate record then status --check exits 0, after an edit exits 1', () =>
   assert.equal(gateCli(root, vault, 'status', 'docs/reply.md').code, 0, 'without --check a missing verdict exits 0');
 });
 
-test('S-12: after a PASS, an edit outside the blocks, a repeated block name or a change to a loaded script reopens a lesson page and keeps it out of the export', (t) => {
+test('S-12: after a PASS, an edit outside the blocks, a repeated block name or a change to a loaded script reopens a gated block page', (t) => {
   const root = tmpVault('rv-gate-s12-');
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
-  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }) + '\n');
-  const lesson = 'lessons/0001-x.html';
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault', gates: { globs: ['ws/handbook/*.html'] } }) + '\n');
+  const lesson = 'handbook/0001-x.html';
   const rel = `ws/${lesson}`;
   const page = join(root, rel);
   const asset = join(root, 'ws/assets/lesson.js');
@@ -480,33 +480,23 @@ ${sources}
   writeFileSync(page, html);
   writeFileSync(asset, script);
   const check = () => gateCli(root, vault, 'status', rel, '--check');
-  const exportTo = (out) => runCli(root, vault, 'teach', 'export', 'ws', '--out', out);
   const rec = reviewCli(root, vault, rel);
   assert.equal(rec.code, 0, rec.err);
   const passed = check();
   assert.equal(passed.code, 0, passed.err);
   assert.ok(passed.out?.startsWith(`${rel}: PASS @ `), passed.out);
-  const baselineOut = join(root, 'export-passed');
-  const baseline = exportTo(baselineOut);
-  assert.equal(baseline.code, 0, baseline.err);
-  assert.ok(existsSync(join(baselineOut, lesson)));
 
   const cases = [
     ['paragraph between blocks', html.replace(sources, `<p>A new claim.</p>\n${sources}`), script, 'rest'],
     ['second mission block', html.replace(sources, `<section data-block="mission"><p>Another claim.</p></section>\n${sources}`), script, 'mission#2, rest'],
     ['loaded script bytes', html, 'document.title = "Edited";\n', 'script:../assets/lesson.js'],
   ];
-  for (const [i, [edit, pageBytes, scriptBytes, units]] of cases.entries()) {
+  for (const [edit, pageBytes, scriptBytes, units] of cases) {
     writeFileSync(page, pageBytes);
     writeFileSync(asset, scriptBytes);
     const status = check();
     assert.equal(status.code, 1, `${edit}\n${status.out ?? ''}${status.err ?? ''}`);
     assert.equal(status.out?.replace(/ @ [0-9a-f]{12} /, ' '), `${rel}: none (changed units: ${units})\n`, edit);
-    const out = join(root, `export-${i}`);
-    const exported = exportTo(out);
-    assert.equal(exported.code, 1, `${edit}\n${exported.out ?? ''}${exported.err ?? ''}`);
-    assert.ok(exported.out?.split('\n').includes(`ungated ${lesson}`), `${edit}\n${exported.out}`);
-    assert.equal(existsSync(out), false, `${edit} wrote an export`);
   }
 });
 
