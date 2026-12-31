@@ -74,6 +74,8 @@ The read-only sandbox is not a file-read or tool allowlist. Evidence-only access
 
 The installed `$research-claims-gate` skill follows `gate next <draft>` through a whole review and recording. It uses the checked launcher and the model and effort chosen at installation. Pass `--final` to the host review when `gate next` calls for a final round. The claims report gives `reviewHash` and `outcome`. To record the reply, run `gate record <draft> --reply <report.json> --expect <reviewHash>` with the same `--extra` ids. The recorder uses a valid model and effort from the report as the requested settings unless you supply `--requested`. Without either, it records them as `unknown`.
 
+When `gate next` prints `--parts`, write the folder with that command and review each part with `host review codex --draft <draft> --part <n> --replies <folder>` and the same `--vault`, `--extra` and `--final`. The command saves the reply as `part-<n>-reply.md` and writes no report. It refuses a folder of an earlier round and an existing reply. Record the folder with `gate record <draft> --replies <folder>`. After an unusable reply, rename that file and review the part again; the other replies stay.
+
 `gate record --reply` takes a Codex claims report up to 16 MiB. A raw reply can be up to 262,144 bytes. The same limit applies to the report's `response` measured in UTF-8 bytes.
 
 The claims reviewer uses `unread` to list the draft, listed entries or listed images it tried to open and could not. When `unread` names files, with no blank name, and the round is the current one, the runner exits 2 and writes neither a report nor a saved reply. Check that the Codex CLI can read the files or use the native reviewer below.

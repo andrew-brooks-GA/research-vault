@@ -141,6 +141,18 @@ function bareOutsideInstructions(round: ReplyRound): string {
   return `- "outside" is for a statement ${place}. Describe the contradiction in "finding". Leave "outside" empty when you see none.`;
 }
 
+function outsideInstructions(round: ReplyRound, bare: boolean): string {
+  if (round.part) {
+    const location = bare ? ' Give its line number in "line" and use "unit": "".' : '';
+    return '- "outside" is for a statement on a line of no unit above that a listed or "contradiction only" entry contradicts, and for a statement on any line that another passage of the draft contradicts.' +
+      location + ' In "finding", quote both sides with the entry id or line number, in at most 250 characters. Leave it empty when you see none. It is not a review of those lines.';
+  }
+  if (bare) return bareOutsideInstructions(round);
+  return round.markdown
+    ? '- "outside" is for a statement on a line of no unit above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those lines.'
+    : '- "outside" is for a statement in one of the other units above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those units.';
+}
+
 function fencedReplyExample(round: ReplyRound): string[] {
   const outside = round.markdown
     ? { line: 1, finding: round.part ? '<both statements, with the entry id or line number>' : '<what a listed entry contradicts there>' }
@@ -183,11 +195,7 @@ export function replyInstructions(round: ReplyRound, form: ReplyForm = 'fenced')
     ] : fencedReplyExample(round)),
     `- "units" has each handle above (u1 to u<n>) exactly once. "result" is "${REVIEWED}" when the unit makes factual claims, with one item in "claims" for each; "${NO_CLAIMS}" when it makes none; "${NEEDS_EVIDENCE}" when it makes claims and its line says evidence:none, with those claims as "${UNSUPPORTED}".`,
     `- "verdict" is ${CLAIM_VERDICTS.slice(0, -1).join(', ')} or ${CONTRADICTED}. A supported claim names each entry it rests on by full id with the exact words that state it. Any other claim has a "fix".`,
-    bare ? bareOutsideInstructions(round) : round.part
-      ? '- "outside" is for a statement on a line of no unit above that a listed or "contradiction only" entry contradicts, and for a statement on any line that another passage of the draft contradicts. In "finding", quote both sides with the entry id or line number, in at most 250 characters. Leave it empty when you see none. It is not a review of those lines.'
-      : round.markdown
-        ? '- "outside" is for a statement on a line of no unit above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those lines.'
-        : '- "outside" is for a statement in one of the other units above that a listed entry contradicts. Leave it empty when you see none. It is not a review of those units.',
+    outsideInstructions(round, bare),
     ...(!bare ? [`- The verdict is ${PASS} only when every claim is supported, no unit needs evidence and "outside" is empty. Otherwise it is ${FAIL_AS_SENT}. Give no table.`] : []),
     '- If asked for a corrected copy of an unusable reply, keep the same round code and preserve the review findings.',
   ];

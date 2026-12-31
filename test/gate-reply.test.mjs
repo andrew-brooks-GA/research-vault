@@ -291,6 +291,17 @@ test('bare Markdown outside findings use a line and an empty unit field', () => 
   assert.match(replyInstructions({ ...ROUND, units: [FIRST] }, 'bare'), /line number in "line" and use "unit": ""/);
 });
 
+test('both part reply forms describe contradictions with other passages', () => {
+  const round = { ...ROUND, units: [FIRST], part: { number: 1, count: 2, contradictionOnly: new Set([OTHER]) } };
+  const rule = /and for a statement on any line that another passage of the draft contradicts\./;
+  for (const form of ['bare', 'fenced']) {
+    const prompt = replyInstructions(round, form);
+    assert.match(prompt, rule);
+    assert.match(prompt, /quote both sides with the entry id or line number, in at most 250 characters/);
+    if (form === 'bare') assert.match(prompt, /Give its line number in "line" and use "unit": ""\./);
+  }
+});
+
 test('bare page outside findings use a zero line and the other unit handle', () => {
   assert.match(replyInstructions(LESSON, 'bare'), /Use "line": 0 and give its handle in "unit"/);
 });

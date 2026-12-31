@@ -30,7 +30,7 @@ export const commandRegistry: readonly Command[] = [
   { name: 'teach', load: () => import('./commands/teach.ts'), options: ['answered answers body-file by kind lesson needle out reason result title topic',
     'confirm dry-run fix hints labs network prose skip-ungated store'] },
   { name: 'embed', load: () => import('./commands/embed.ts'), options: ['cwd', 'ack-data-egress'] },
-  { name: 'host', load: () => import('./commands/host.ts'), options: ['at cwd draft effort extra model out role timeout', 'dry-run final without-hooks'] },
+  { name: 'host', load: () => import('./commands/host.ts'), options: ['at cwd draft effort extra model out part replies role timeout', 'dry-run final without-hooks'] },
   { name: 'trust', load: () => import('./commands/trust.ts'), options: ['', 'revoke show yes'] },
   { name: 'research', load: () => import('./commands/research.ts'), options: ['question slots store-text live-check give-up', 'unless-verdict'] },
 ];

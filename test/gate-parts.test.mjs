@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { commandOptionTables, commandRegistry } from '../bin/command-registry.ts';
 import { parseArgs } from '../bin/lib/args.ts';
 import { run } from '../bin/commands/gate.ts';
@@ -9,7 +11,7 @@ import { LEDGER_FILENAME, ledgerRows } from '../bin/lib/gate-ledger.ts';
 import { cutParts } from '../bin/lib/gate-parts.ts';
 import { planRound, prepareRound, roundAttempts, roundHash } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { fixtureVault, put, tmpVault, vaultSnapshot } from './helpers.mjs';
+import { fixtureVault, put, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const FIRST = '2026-12-27-first-source';
 const SECOND = '2026-12-27-second-source';
@@ -35,7 +37,7 @@ async function cli(t, ...argv) {
 }
 
 function setup(t, { firstBytes = 620_000, secondBytes = 650_000, text = firstText + secondText } = {}) {
-  const root = tmpVault('rv-parts-');
+  const root = realpathSync(tmpVault('rv-parts-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
   const source = id => join(vault, 'sources', `${id}.md`);
@@ -724,6 +726,204 @@ function twiceFailed(fixture) {
     ])).row.verdict, 'FAIL-as-sent');
   }
 }
+
+const cliFile = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
+
+function partReviewer(fixture) {
+  const bin = join(fixture.root, 'bin');
+  const input = join(fixture.root, 'codex-input');
+  const events = join(fixture.root, 'codex-events');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'codex'), '#!/bin/sh\nset -e\n/bin/cat > "$RV_CODEX_INPUT"\n/bin/cat "$RV_CODEX_EVENTS"\n', { mode: 0o700 });
+  function run(flags, message = '') {
+    rmSync(input, { force: true });
+    writeFileSync(events, JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: message } }) +
+      '\n{"type":"turn.completed"}\n');
+    const result = spawnSync(process.execPath, [cliFile, 'host', 'review', 'codex', '--draft', fixture.draft, '--vault', fixture.vault, ...flags], {
+      cwd: fixture.root, env: testEnv({ PATH: bin, RV_CODEX_INPUT: input, RV_CODEX_EVENTS: events }), encoding: 'utf8', timeout: 30000,
+    });
+    assert.ifError(result.error);
+    return { ...result, input: existsSync(input) ? readFileSync(input, 'utf8') : undefined };
+  }
+  const flags = (number, extra) => ['--part', String(number), '--replies', fixture.folder, ...extra];
+  function cleanPart(number) {
+    const prompt = readFileSync(join(fixture.folder, `part-${number}-prompt.md`), 'utf8');
+    const round = /"round": "(r-[a-f0-9]{12})"/.exec(prompt)?.[1];
+    const units = [...prompt.matchAll(/^unit .* (u\d+) evidence:/gm)].map(([, unit]) => ({ unit, result: 'no-claims', claims: [] }));
+    assert.ok(round && units.length);
+    return { round, units, outside: [], unread: [] };
+  }
+  return { run, flags, cleanPart };
+}
+
+test('two ordinary Codex parts record one PASS from the exact last messages', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  for (const number of [1, 2]) {
+    const message = ' \r\n' + JSON.stringify(reviewer.cleanPart(number)) + '\n\t';
+    const result = reviewer.run(reviewer.flags(number, []), message);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(fixture.replyPath(number)), Buffer.from(message));
+    assert.match(result.input, /or the "contradiction only" list names it, and only to check for a contradiction\./);
+    assert.equal(result.stderr.split('\n').find(line => line.startsWith('Codex verdict ')),
+      `Codex verdict PASS for the ${number === 1 ? '3 units' : '1 unit'} asked in part ${number} of 2. gate record decides about the draft.`);
+  }
+  assert.equal(fixture.read(), undefined);
+  const recorded = await fixture.record();
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.deepEqual(fixture.rows().map(row => [row.verdict, row.parts]), [['PASS', 2]]);
+});
+
+test('two clean final Codex parts record one provisional round and gate next says decide', async t => {
+  const fixture = setup(t);
+  twiceFailed(fixture);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts('--final')).status, 0);
+  for (const number of [1, 2]) {
+    const result = reviewer.run(reviewer.flags(number, ['--final']), JSON.stringify(reviewer.cleanPart(number)));
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const recorded = await fixture.record('--final');
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.deepEqual(fixture.rows().slice(2).map(row => [row.event, row.final, row.parts, row.verdict]),
+    [['claims-provisional', true, 2, undefined]]);
+  assert.match((await fixture.command('next')).stdout, /^next: decide$/m);
+});
+
+test('a Codex part contradiction blocks the round despite the clean target part', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  const first = reviewer.cleanPart(1);
+  first.outside.push({ ...finding, unit: '' });
+  const contradicts = reviewer.run(reviewer.flags(1, []), JSON.stringify(first));
+  assert.equal(contradicts.status, 1, contradicts.stderr);
+  assert.match(contradicts.input, /another passage of the draft contradicts/);
+  const clean = reviewer.run(reviewer.flags(2, []), JSON.stringify(reviewer.cleanPart(2)));
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal((await fixture.record()).status, 0);
+  assert.deepEqual(fixture.rows().map(row => row.verdict), ['FAIL-as-sent']);
+  assert.equal(fixture.state().verdict, null);
+});
+
+test('a Codex part refuses a folder for the previous draft before starting a child', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  appendFileSync(fixture.draft, '\nThis statement was edited.\n');
+  const before = vaultSnapshot(fixture.folder);
+  const result = reviewer.run(reviewer.flags(1, []));
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr, 'error: this folder is not of the present round. Run gate evidence --parts with a new folder\n');
+  assert.equal(result.input, undefined);
+  assert.deepEqual(vaultSnapshot(fixture.folder), before);
+  assert.equal(fixture.read(), undefined);
+});
+
+test('a Codex part refuses an existing reply before starting a child', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  writeFileSync(fixture.replyPath(1), 'Earlier reply.\n');
+  const before = vaultSnapshot(fixture.folder);
+  const result = reviewer.run(reviewer.flags(1, []));
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr, `error: ${fixture.replyPath(1)} exists; rename the unusable reply first\n`);
+  assert.equal(result.input, undefined);
+  assert.deepEqual(vaultSnapshot(fixture.folder), before);
+  assert.equal(fixture.read(), undefined);
+});
+
+test('reviewing only the unusable Codex part preserves its sibling and the corrected round records', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  const usable = JSON.stringify(reviewer.cleanPart(1));
+  const unusable = ' {\r\n';
+  assert.equal(reviewer.run(reviewer.flags(1, []), usable).status, 0);
+  const rejected = reviewer.run(reviewer.flags(2, []), unusable);
+  assert.equal(rejected.status, 2, rejected.stderr);
+  assert.deepEqual(readFileSync(fixture.replyPath(2)), Buffer.from(unusable));
+  assert.equal(fixture.read(), undefined);
+  assert.equal((await fixture.record()).status, 1);
+  renameSync(fixture.replyPath(2), join(fixture.folder, 'unusable.md'));
+  const retried = reviewer.run(reviewer.flags(2, []), JSON.stringify(reviewer.cleanPart(2)));
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.deepEqual(readFileSync(fixture.replyPath(1)), Buffer.from(usable));
+  assert.equal((await fixture.record()).status, 0);
+  assert.deepEqual(fixture.rows().map(row => [row.event, row.verdict]), [['claims-unusable', undefined], ['claims', 'PASS']]);
+});
+
+test('a Codex part outside the cut reports its bounds without starting a child', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  const before = vaultSnapshot(fixture.folder);
+  const result = reviewer.run(reviewer.flags(3, []));
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr, 'error: --part 3: this round has 2 parts\n');
+  assert.equal(result.input, undefined);
+  assert.deepEqual(vaultSnapshot(fixture.folder), before);
+  assert.equal(fixture.read(), undefined);
+});
+
+test('Codex part options require a positive whole number and a folder and exclude out and the lesson reader', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  const out = join(fixture.root, 'out.json');
+  const before = vaultSnapshot(fixture.folder);
+  for (const flags of [
+    ['--part', '1'], ['--replies', fixture.folder], reviewer.flags(0, []), reviewer.flags(-1, []),
+    reviewer.flags(1.5, []), reviewer.flags(1, ['--out', out]), reviewer.flags(1, ['--role', 'lesson-reader']),
+  ]) {
+    const result = reviewer.run(flags);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /^usage: .*--part <n> --replies <folder>/);
+    assert.equal(result.input, undefined);
+    assert.equal(existsSync(out), false);
+    assert.deepEqual(vaultSnapshot(fixture.folder), before);
+    assert.equal(fixture.read(), undefined);
+  }
+});
+
+test('Codex parts only review Markdown drafts with headings', t => {
+  const fixture = setup(t, { text: 'No heading.\n' });
+  const reviewer = partReviewer(fixture);
+  const result = reviewer.run(reviewer.flags(1, []));
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr, 'error: only a Markdown draft with headings is reviewed in parts\n');
+  assert.equal(result.input, undefined);
+  assert.equal(existsSync(fixture.folder), false);
+  assert.equal(fixture.read(), undefined);
+});
+
+test('a Codex part saves no reply with another round code', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  const before = vaultSnapshot(fixture.folder);
+  const result = reviewer.run(reviewer.flags(1, []), JSON.stringify(reviewer.cleanPart(2)));
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr, 'error: unusable claims reply: the reply names a different round\n');
+  assert.ok(result.input);
+  assert.deepEqual(vaultSnapshot(fixture.folder), before);
+  assert.equal(fixture.read(), undefined);
+});
+
+test('a Codex part saves no oversized reply', async t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  assert.equal((await fixture.prompts()).status, 0);
+  const before = vaultSnapshot(fixture.folder);
+  const result = reviewer.run(reviewer.flags(1, []), 'é'.repeat(131_072) + '!');
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr, 'error: unusable claims reply: the reply exceeds 262144 bytes\n');
+  assert.ok(result.input);
+  assert.deepEqual(vaultSnapshot(fixture.folder), before);
+  assert.equal(fixture.read(), undefined);
+});
 
 async function prepareReplies(fixture, folder, final) {
   const output = await fixture.command('evidence', '--changed', '--parts', folder, '--json', ...(final ? ['--final'] : []));

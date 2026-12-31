@@ -10,6 +10,13 @@ import { JSON_INDENT } from '../lib/units.ts';
 import { MS_PER_MINUTE } from '../lib/time.ts';
 import { errorCode, isIntegerInRange } from '../lib/unknowns.ts';
 
+const HOST_USAGE = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file (--out report [--role claims-reviewer|lesson-reader] | --part <n> --replies <folder>) [--extra ids] [--final] [--timeout <minutes>]';
+
+function usage(): number {
+  console.error(HOST_USAGE);
+  return EXIT_ERROR;
+}
+
 export function reviewTimeout(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const minutes = Number(value);
@@ -24,17 +31,25 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (action === 'review' && host === 'codex') {
     const draft = textFlag(args, 'draft');
     const out = textFlag(args, 'out');
-    if (!draft || !out) throw new Error('host review codex requires --draft and a new --out report path');
+    const partValue = textFlag(args, 'part');
+    const replies = textFlag(args, 'replies');
     const role = textFlag(args, 'role');
+    const part = Number(partValue);
+    const inParts = partValue !== undefined || replies !== undefined;
+    if (inParts && (!draft || !partValue || !/^\d+$/.test(partValue) || !isIntegerInRange(part, 1, Number.MAX_SAFE_INTEGER) ||
+      !replies || out !== undefined || role === 'lesson-reader')) return usage();
+    const destination = inParts && replies ? { part, replies } : out ? { out } : null;
+    if (!draft || !destination) throw new Error('host review codex requires --draft and a new --out report path');
     const model = textFlag(args, 'model');
     const effort = textFlag(args, 'effort');
     const timeout = reviewTimeout(textFlag(args, 'timeout'));
     try {
-      const report = runCodexReview(teachGate, { draft, out, vault: args.vault, final: args.final === true, extra: csvList(args.extra), timeout, ...(role ? { role } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      const report = runCodexReview(teachGate, { draft, ...destination, vault: args.vault, final: args.final === true, extra: csvList(args.extra), timeout, ...(role ? { role } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
       console.log(report.response);
-      console.error(`Codex review report: ${out}; ledger unchanged`);
+      console.error(report.part ? `Codex review reply: ${report.part.path}; ledger unchanged` : `Codex review report: ${out}; ledger unchanged`);
       if (report.role === 'claims-reviewer') {
-        console.error(`Codex verdict ${report.verdict} for the ${report.units.length} units asked. gate record decides about the draft.`);
+        const part = report.part ? ` in part ${report.part.number} of ${report.part.count}` : '';
+        console.error(`Codex verdict ${report.verdict} for the ${report.units.length} unit${report.units.length === 1 ? '' : 's'} asked${part}. gate record decides about the draft.`);
       }
       return ['PASS', 'READS'].includes(report.verdict) ? EXIT_OK : EXIT_FAIL;
     } catch (error) {
@@ -48,8 +63,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
     return EXIT_OK;
   }
   if (host !== 'codex' || (action !== 'install' && action !== 'status' && action !== 'uninstall')) {
-    console.error('usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file --out report [--role claims-reviewer|lesson-reader] [--extra ids] [--final] [--timeout <minutes>]');
-    return EXIT_ERROR;
+    return usage();
   }
   const project = textFlag(args, 'at') ?? textFlag(args, 'cwd') ?? process.cwd();
   const model = textFlag(args, 'model');

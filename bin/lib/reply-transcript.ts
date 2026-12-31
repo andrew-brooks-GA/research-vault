@@ -83,7 +83,7 @@ function deliveredMessage(transcript: string): string {
   return call.input.message;
 }
 
-function replyDestination(folder: string, code: string): string {
+export function replyDestination(folder: string, code: string): string {
   checkDirectory(folder);
   const matches = [];
   for (const name of readdirSync(folder)) {

@@ -173,7 +173,7 @@ function assertHostRefusal(root, args, stderr) {
   assert.deepEqual(before.map(name => readFileSync(join(root, name))), bytes);
 }
 
-const hostUsage = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file --out report [--role claims-reviewer|lesson-reader] [--extra ids] [--final] [--timeout <minutes>]\n';
+const hostUsage = 'usage: research-vault host paths | install|status|uninstall codex [--at directory] [--dry-run] [--without-hooks] [--model name] [--effort high] | review codex --draft file (--out report [--role claims-reviewer|lesson-reader] | --part <n> --replies <folder>) [--extra ids] [--final] [--timeout <minutes>]\n';
 
 test('host nosuch codex prints usage and exits 2', t => {
   assertHostRefusal(project(t), ['nosuch', 'codex'], hostUsage);
