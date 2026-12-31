@@ -1393,3 +1393,48 @@ test('a capture that meets a held lock past its wait writes nothing', { timeout:
     else process.env.RESEARCH_VAULT_LOCK_WAIT_MS = previous;
   }
 });
+
+for (const [label, address, problem] of [
+  ['an unparseable address', 'not an address', 'it is not a full address, such as https://example.org/page'],
+  ['a scheme with an added character', 'httpp://example.org/page', 'its scheme is "httpp"; did you mean https?'],
+  ['a scheme with a missing character', 'htps://example.org/page', 'its scheme is "htps"; did you mean https?'],
+  ['a scheme with a replaced character', 'httpx://example.org/page', 'its scheme is "httpx"; did you mean https?'],
+  ['a scheme with swapped characters', 'htpt://example.org/page', 'its scheme is "htpt"; did you mean https?'],
+  ['localhost alone', 'localhost', 'it has no scheme; begin it with https:// or http://'],
+  ['localhost with a port', 'localhost:8080', 'it has no scheme; begin it with https:// or http://'],
+  ['a host and port before a path', 'intranet:8080/x', 'it has no scheme; begin it with https:// or http://'],
+]) {
+  test(`capture --url refuses ${label} without writing a file`, t => {
+    const vault = freshVault();
+    t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+    const before = snapshotTree(vault);
+    const result = spawnSync(process.execPath, [CLI, 'capture', '--vault', vault, '--type', 'source',
+      '--title', 'Rejected address', '--url', address, '--json'],
+    { cwd: dirname(vault), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(result.error);
+    assert.deepEqual(snapshotTree(vault), before);
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { state: 'failed', error: `invalid address ${address}: ${problem}` });
+  });
+}
+
+for (const [label, address] of [
+  ['an MCP address', 'mcp://server/item'],
+  ['a file URL', 'file:///some/page'],
+  ['a URN', 'urn:isbn:9780131103627'],
+  ['a custom scheme', 'org.example.app://item'],
+  ['an RFC identifier', 'rfc:2616'],
+]) {
+  test(`capture --url accepts ${label}`, t => {
+    const vault = freshVault();
+    t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+    const result = spawnSync(process.execPath, [CLI, 'capture', '--vault', vault, '--type', 'source',
+      '--title', 'Accepted address', '--url', address, '--json'],
+    { cwd: dirname(vault), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const { state, path } = JSON.parse(result.stdout);
+    assert.equal(state, 'created');
+    assert.equal(readEntry(path).data.source_url, address);
+  });
+}

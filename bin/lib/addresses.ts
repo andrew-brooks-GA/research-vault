@@ -1,0 +1,27 @@
+// Addresses and host names as people type them.
+
+const WEB_SCHEMES = ['http', 'https'];
+const SWAPPED = 2;
+
+// Whether one character added, left out or replaced, or two neighbours swapped, turns one text into the other.
+function isOneTypoFrom(typed: string, meant: string): boolean {
+  if (typed === meant) return false;
+  let start = 0;
+  while (start < typed.length && typed[start] === meant[start]) start++;
+  let typedEnd = typed.length;
+  let meantEnd = meant.length;
+  while (typedEnd > start && meantEnd > start && typed[typedEnd - 1] === meant[meantEnd - 1]) { typedEnd--; meantEnd--; }
+  const left = typed.slice(start, typedEnd);
+  const right = meant.slice(start, meantEnd);
+  if (left.length <= 1 && right.length <= 1) return true;
+  return left.length === SWAPPED && right.length === SWAPPED && left[0] === right[1] && left[1] === right[0];
+}
+
+// What is wrong with the address of a source, or null. Any scheme may stand, since a source can be a file, a book or an
+// item of an MCP server; a slip for http or https may not, nor a host with its port and no scheme.
+export function addressProblem(address: string): string | null {
+  if (/^localhost(?::|$)/i.test(address) || /^[^\s/?#:]+:\d{1,5}\//.test(address)) return 'it has no scheme; begin it with https:// or http://';
+  const scheme = URL.parse(address)?.protocol.slice(0, -1);
+  if (scheme === undefined) return 'it is not a full address, such as https://example.org/page';
+  return !WEB_SCHEMES.includes(scheme) && WEB_SCHEMES.some(meant => isOneTypoFrom(scheme, meant)) ? `its scheme is "${scheme}"; did you mean https?` : null;
+}

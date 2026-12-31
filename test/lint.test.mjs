@@ -1108,3 +1108,13 @@ test('lint --check finishes while the lock is held and writes nothing', async t 
     else process.env.RESEARCH_VAULT_LOCK_WAIT_MS = previous;
   }
 });
+
+test('lint reports URL_INVALID for a near-miss HTTP scheme', t => {
+  const vault = rawVault();
+  t.after(() => rmSync(vault, { recursive: true, force: true }));
+  const file = join(vault, 'sources', '2026-01-01-typo.md');
+  writeFileSync(file, VALID_SOURCE.replace('https://e.com/r', 'htps://e.com/r'));
+  assert.deepEqual(lintVault(vault, REPO_ROOT).violations.filter(row => row.code === 'URL_INVALID'), [
+    { code: 'URL_INVALID', file, msg: 'source_url is not a valid URL: htps://e.com/r' },
+  ]);
+});

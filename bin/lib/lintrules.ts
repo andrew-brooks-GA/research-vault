@@ -1,3 +1,4 @@
+import { addressProblem } from './addresses.ts';
 import { traceEntry, tracePhase } from './trace.ts';
 import { readFileSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
@@ -56,7 +57,6 @@ const VERIFICATION_ENUM_META: Record<string, { code: string; label: string; requ
   by_type: { code: 'ENUM_BY_TYPE', label: 'verification by_type', required: false },
 };
 
-const isParsableUrl = (sourceUrl: string) => { try { new URL(sourceUrl); return true; } catch { return false; } };
 const isArray: (value: unknown) => value is unknown[] = Array.isArray;
 
 function entryParseMessage(error: unknown) {
@@ -216,7 +216,7 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
         if (!isAllowedValue(schema, key, val)) add(abs, meta.code, `unknown ${meta.label}: ${screenText(val)}`);
       }
     }
-    if (data.type === 'source' && data.source_url && !isParsableUrl(data.source_url))
+    if (data.type === 'source' && data.source_url && addressProblem(data.source_url) !== null)
       add(abs, 'URL_INVALID', `source_url is not a valid URL: ${screenText(data.source_url)}`);
     // A tool-output source is ground truth only for the tool version that produced it;
     // without subject.version it cannot participate in version-pinned reconciliation

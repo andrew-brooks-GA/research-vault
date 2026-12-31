@@ -1,5 +1,6 @@
 // Entry preparation and skeleton loading shared by legacy capture and capture-operation.ts.
 import { join, dirname } from 'node:path';
+import { addressProblem } from './addresses.ts';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, existsSync, lstatSync, mkdirSync, statSync } from 'node:fs';
 import { loadSchema, fieldOrder } from './schema.ts';
@@ -153,6 +154,12 @@ function hasTypeFolder(type: unknown): type is keyof typeof TYPE_FOLDER {
 }
 
 export const ID_TAKEN = 'ID_TAKEN';
+export const INVALID_ADDRESS = 'INVALID_ADDRESS';
+
+export function invalidCaptureAddress(address: string): string | null {
+  const problem = addressProblem(address);
+  return problem === null ? null : `invalid address ${screenText(address)}: ${problem}`;
+}
 
 export function takenEntryFolder(vaultPath: string, id: EntryId, hasEntryName = entryNameExists): string | undefined {
   return Object.values(TYPE_FOLDER).find(folder => hasEntryName(entryPath(vaultPath, folder, id)));
@@ -180,7 +187,11 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   if (opts.storeBody && !opts.ackDataEgress)
     throw new Error('--store-body requires --ack-data-egress (storing source text is a data-egress / copyright surface)');
   if (!opts.title) throw new Error('title required');
-  if (opts.type === 'source' && !opts.url) throw new Error('source requires url');
+  if (type === 'source') {
+    if (!opts.url) throw new Error('source requires url');
+    const problem = invalidCaptureAddress(opts.url);
+    if (problem !== null) throw Object.assign(new Error(problem), { code: INVALID_ADDRESS });
+  }
   // The source blocklist (spec 32): refused before the dedup check; --force records the override. The
   // refusal shows the row's fields through screenText (S-11): one line each, no hidden characters.
   const hit = opts.type === 'source' ? matchBlock(ctx.blocklist ?? loadBlocklist(vaultPath), opts.url) : null;

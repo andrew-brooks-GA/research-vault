@@ -584,3 +584,11 @@ test('api v1 capture refuses a server name with a slash without writing', TIME, 
   assert.deepEqual(api(vault, 'capture', { ...ITEM, server: 'one/two' }, { status: 2 }), error(vault, 'invalid-input', 'invalid server'));
   assert.deepEqual(vaultSnapshot(vault), before);
 });
+
+test('api v1 capture reports a mistyped scheme as invalid-input without writing', TIME, t => {
+  const { vault } = workspace(t);
+  const before = vaultSnapshot(vault);
+  const result = api(vault, 'capture', { ...ITEM, url: 'htps://example.org/page' }, { status: 2 });
+  assert.deepEqual(vaultSnapshot(vault), before);
+  assert.deepEqual(result, error(vault, 'invalid-input', 'invalid address htps://example.org/page: its scheme is "htps"; did you mean https?'));
+});

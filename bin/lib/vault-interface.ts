@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { blockedSourceMessage, loadBlocklist, matchBlock } from './blocklist.ts';
-import { captureDefaults, manifestRepair, prepareEntry, takenEntryFolder, writePreparedEntry } from './capture-entry.ts';
+import { captureDefaults, INVALID_ADDRESS, invalidCaptureAddress, manifestRepair, prepareEntry, takenEntryFolder, writePreparedEntry } from './capture-entry.ts';
 import { checkProse } from './citations.ts';
 import { excerptProblems } from './excerpt.ts';
 import { entryIdOrNull, normalizeUrl, normalizeUrlSafe, subjectVersionKey, verKey } from './ids.ts';
@@ -180,7 +180,7 @@ function fieldProblem(name: string, field: Field, value: unknown): string | null
   if (value.length < (field.minLength ?? 0)) return `${name} must not be empty`;
   if (field.maxBytes !== undefined && Buffer.byteLength(value) > field.maxBytes) return `${name} exceeds ${field.maxBytes} bytes`;
   if (field.pattern && !new RegExp(field.pattern).test(value)) return `invalid ${name}`;
-  if (field.format === 'uri' && !URL.canParse(value)) return `invalid ${name}`;
+  if (field.format === 'uri') return invalidCaptureAddress(value);
   return null;
 }
 
@@ -308,7 +308,8 @@ function saveItem(held: HeldVault, clock: Date, input: Input, url: string, defau
       domain: input.domain ?? defaults.domain, topics: input.topics ?? defaults.topics, volatility: input.volatility ?? defaults.volatility,
     }, { now: clock, ignoreExisting: true, blocklist, verbatimLists: true });
   } catch (error) {
-    if (errorCode(error) !== CONTROLLED_VALUE || !(error instanceof Error)) throw error;
+    const code = errorCode(error);
+    if ((code !== CONTROLLED_VALUE && code !== INVALID_ADDRESS) || !(error instanceof Error)) throw error;
     return failure('invalid-input', screenText(error.message, ERROR_MESSAGE_LIMIT));
   }
   if (prepared.dedup) throw new Error('vault interface: unexpected capture deduplication');

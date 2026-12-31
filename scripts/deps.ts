@@ -1714,6 +1714,12 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/fsutil.ts', 'test/lintfix.test.mjs', 'lint and post-edit relay the round-trip check failure', 'value does not round-trip'],
   ['bin/lib/lintrules.ts', 'test/lint.test.mjs', 'the tests check the title shape violation', 'TITLE_SHAPE'],
   ['bin/lib/lintrules.ts', 'docs/REFERENCE.md', 'the title shape violation is documented', 'TITLE_SHAPE'],
+  ...['test/capture.test.mjs', 'test/batch.test.mjs', 'test/vault-interface.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['bin/lib/capture-entry.ts', endpoint, 'the capture address refusal has the same wording at each entry point', 'invalid address']),
+  ...['test/lint.test.mjs', 'docs/REFERENCE.md'].map<Coupling>(endpoint =>
+    ['bin/lib/lintrules.ts', endpoint, 'lint names an invalid address by its code', 'URL_INVALID']),
+  ...['test/capture.test.mjs', 'test/batch.test.mjs', 'test/vault-interface.test.mjs'].map<Coupling>(endpoint =>
+    ['bin/lib/addresses.ts', endpoint, 'capture relays the reason for refusing an address', 'did you mean https?']),
   ['bin/lib/lintrules.ts', 'docs/ORCHESTRATOR-INTEGRATION.md', 'WARN_SYNTHESIS_* codes and the 1500-word limit', 'WARN_SYNTHESIS_'],
   ['bin/lib/lintrules.ts', 'bin/lib/agentsmd.ts', 'WARN_MISSING_SUMMARY and WARN_SOURCE_UNVERIFIED are named in the generated AGENTS.md', 'WARN_SOURCE_UNVERIFIED'],
   ['bin/lib/lintrules.ts', 'SECURITY.md', 'the warning code for a skipped entry link', 'WARN_ENTRY_LINK_SKIPPED'],

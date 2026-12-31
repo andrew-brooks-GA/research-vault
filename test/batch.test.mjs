@@ -944,3 +944,19 @@ test('an address list is fetched with the lock free', async t => {
   assert.equal(heldDuringFetch, false);
   assert.equal(result.created.length, 1);
 });
+
+test('capture --batch reports an invalid address as a failed item without writing', t => {
+  const vault = freshVault();
+  t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
+  const plan = join(dirname(vault), 'bad-address.json');
+  writeFileSync(plan, JSON.stringify([{ type: 'source', title: 'Rejected address', url: 'htps://example.org/page' }]));
+  const before = snapshotBatchVault(vault);
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'capture',
+    '--vault', vault, '--batch', plan], { cwd: dirname(vault), env: testEnv(), encoding: 'utf8', timeout: 20000 });
+  assert.ifError(result.error);
+  assert.deepEqual(snapshotBatchVault(vault), before);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout).errors, [{
+    index: 0, state: 'failed', error: 'invalid address htps://example.org/page: its scheme is "htps"; did you mean https?',
+  }]);
+});

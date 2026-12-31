@@ -210,15 +210,15 @@ test('planned invalid URL: a lone source is refused in an empty vault', async t 
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
   const before = vaultFiles(f.vault);
   const { errors } = await f.run();
-  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'invalid address not a url: it is not a full address, such as https://example.org/page' }]);
   assert.deepEqual(vaultFiles(f.vault), before);
 });
-test('a planned source with an invalid URL and a missing reference reports Invalid URL first', async t => {
+test('a planned source with an invalid URL and a missing reference reports the address first', async t => {
   const f = fixture([{ type: 'source', title: 'Bad', url: 'not a url', related: ['missing'] }]);
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
   const before = vaultFiles(f.vault);
   const { errors } = await f.run();
-  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'invalid address not a url: it is not a full address, such as https://example.org/page' }]);
   assert.deepEqual(vaultFiles(f.vault), before);
 });
 test('planned invalid URL: a lone source is refused when the only disk source has no URL', async t => {
@@ -227,7 +227,7 @@ test('planned invalid URL: a lone source is refused when the only disk source ha
   put(f.vault, 'source', '2026-01-01-url-less', { source_type: 'article' });
   const before = vaultFiles(f.vault);
   const { errors } = await f.run();
-  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'invalid address not a url: it is not a full address, such as https://example.org/page' }]);
   assert.deepEqual(vaultFiles(f.vault), before);
 });
 test('planned invalid URL: a bad first source gets the error and the next source is checked', async t => {
@@ -235,7 +235,7 @@ test('planned invalid URL: a bad first source gets the error and the next source
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
   const before = vaultFiles(f.vault);
   const { errors, results } = await f.run();
-  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 0, retryable: false, error: 'invalid address not a url: it is not a full address, such as https://example.org/page' }]);
   assert.deepEqual(results.map(row => row.index), [1]);
   assert.deepEqual(vaultFiles(f.vault), before);
 });
@@ -244,7 +244,7 @@ test('planned invalid URL: a bad second item gets the error after the first item
   t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
   const before = vaultFiles(f.vault);
   const { errors, results } = await f.run();
-  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 1, retryable: false, error: 'Invalid URL' }]);
+  assert.deepEqual(errors, [{ code: 'INPUT_INVALID', index: 1, retryable: false, error: 'invalid address not a url: it is not a full address, such as https://example.org/page' }]);
   assert.deepEqual(results.map(row => row.index), [0]);
   assert.deepEqual(vaultFiles(f.vault), before);
 });
