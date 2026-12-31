@@ -88,7 +88,9 @@ export const CONFIRMING_RESULTS: readonly unknown[] = ['confirmed', 'changed-tri
 // Rows that are not an independent check of a source: the capture-time seed, and a quote found on
 // its page by a program (spec 53 point 4: the words are on the page and no more).
 const UNCHECKED_METHODS: readonly unknown[] = ['captured', 'quote-matched'];
-export const isUnverifiedSource = (data: { type?: unknown; verifications?: ShapedFields['verifications'] }): boolean => data.type === 'source' && !(data.verifications || []).some((verification: Readonly<Record<string, unknown>>) => verification.method && !UNCHECKED_METHODS.includes(verification.method));
+export const isUnverifiedSource = (data: { type?: unknown; status?: unknown; verifications?: ShapedFields['verifications'] }): boolean =>
+  data.type === 'source' && data.status !== 'superseded' && !(data.verifications || []).some(verification =>
+    verification.method && !UNCHECKED_METHODS.includes(verification.method) && CONFIRMING_RESULTS.includes(verification.result));
 
 export function lastVerified(verifications?: ShapedFields['verifications'] | null): unknown {
   return (verifications || [])

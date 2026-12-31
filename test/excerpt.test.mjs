@@ -351,6 +351,27 @@ test('an excerpt is as fresh as its source', (t) => {
   assert.ok(!listStale(vault, { now: '2028-01-01' }).some((row) => row.id === id));
 });
 
+for (const [mode, flags] of [['the manifest stamp', []], ['a live scan', ['--check']]]) {
+  test(`check uses the parent's confirmation for an excerpt from ${mode}`, t => {
+    const { root, vault, excerpt, write } = repo(t, { doc: { verifications: [
+      { date: '2026-01-01', by_type: 'human', by_id: '', method: 'captured', result: 'confirmed', notes: '' },
+    ] } });
+    const id = excerpt();
+    write('draft.md', `See ${id}.\n`);
+    const cite = () => {
+      const result = cli(root, ['check', '--json', '--now', '2026-06-01', ...flags, 'draft.md']);
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout).rows.map(row => [row.id, row.status, row.unverified]);
+    };
+    const stamped = () => JSON.parse(readFileSync(join(vault, '_index', 'manifest-stamp.json'), 'utf8')).unverifiedSources.includes(DOC);
+    if (!flags.length) assert.equal(stamped(), true);
+    assert.deepEqual(cite(), [[id, 'ok', true]]);
+    applyVerification(vault, { id: DOC, method: 'refetched-source', result: 'confirmed', now: '2026-05-31' });
+    if (!flags.length) assert.equal(stamped(), false);
+    assert.deepEqual(cite(), [[id, 'ok', undefined]]);
+  });
+}
+
 for (const [what, reason, change] of [
   ['the stored text of its source changes', /the stored text of \S+ changed/, ({ changeDoc }) => changeDoc()],
   ['its source is gone', /its source \S+ is gone/, ({ source }) => rmSync(source(DOC))],

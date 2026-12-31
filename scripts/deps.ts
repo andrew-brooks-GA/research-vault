@@ -1627,6 +1627,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/evidence-size.ts', 'docs/REFERENCE.md', 'the line on the largest entries', 'largest entries:'],
   ['bin/lib/stale.ts', 'docs/REFERENCE.md', 'the cause for an approval that relied on a superseded entry', 'it rests on is'],
   ['bin/lib/stale.ts', 'test/gate-superseded.test.mjs', 'the cause for an approval that relied on a superseded entry', 'it rests on is'],
+  ['bin/commands/lint.ts', 'docs/REFERENCE.md', 'the grouped warning names the command for the full list', 'research-vault lint --check --json --vault'],
+  ['bin/commands/advise.ts', 'skills/research-librarian/SKILL.md', 'the librarian names the section of advise', 'unverified sources (no confirming check)'],
   ['bin/lib/usagelog.ts', 'docs/REFERENCE.md', 'the kind of the usage event that notes a ledger', /['`]ledger['`]/],
   ['bin/lib/evidence-size.ts', 'test/gate-parts.test.mjs', 'the line on the largest entries', 'largest entries:'],
   ['bin/lib/gate-record.ts', 'test/gate-record.test.mjs', 'the cause of a provisional final round', 'a final round is never recorded as a PASS'],

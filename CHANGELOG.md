@@ -34,12 +34,17 @@ Use one version of the plugin for everything that reads or writes a ledger: Clau
 
 ### Vault and installation
 
+- A source counts as checked only after an independent check with the result `confirmed` or `changed-trivially`. Before, `capture --fill`, which stores a page, and a check that failed cleared the `unverified` mark as well. An excerpt takes the state of its source, and superseded sources are left out.
+- `lint` prints up to five such warnings, and above that one line with the count, five ids and the command that lists all. JSON has every finding, and the exit codes stay.
+- The research skill starts no run for a covered question because a source is unverified. It asks once whether to check the source or to answer as it stands.
 - `init --refresh-docs` writes only into a vault. The folder needs `meta/freshness-policy.md` or both `sources/` and `notes/`, and a vault manifest or taxonomy. Otherwise it exits 1 and writes nothing. Before, it could replace the `AGENTS.md` of an ordinary project.
 - The package that `host install codex` copies has `SECURITY.md` and the guides it links to, and the links in the installed skills lead there. Before, those links had no target. Run the install command again, with the model, effort and hook choice you had.
 - `verify --result outdated` no longer needs `--superseded-by`. An entry that is wrong can be marked as soon as that is known, and a replacement named later. `check`, code links and `search --include-superseded` say `marked outdated, no replacement named`. An empty `--superseded-by`, and `--succession` with `outdated` and no replacement, are refused.
 - `advise` no longer lists superseded entries as orphans.
 - A new excerpt takes the newest check of each method and result from its source, not all of them. Before, an excerpt of a source with many checks could be larger than its passages.
 - A `capture --fill` that ends in an HTTP error after a redirect names the host and path it reached, so a page that moved can be found.
+
+**Upgrade note.** `lint`, `advise` and `check` can flag many more sources as unverified, most of them filled with `capture --fill`. On copies of two vaults, 349 sources were flagged instead of 94, and 374 instead of 9. Nothing in the vault changes. To clear a mark, compare the entry with its page and record the check, as the `research-verify` skill describes.
 
 ## [0.30.0] - 2026-12-30
 

@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { REPO_ROOT, put, tmpVault } from './helpers.mjs';
+import { REPO_ROOT, put, testEnv, tmpVault } from './helpers.mjs';
 import { lintVault } from '../bin/lib/lintrules.ts';
 import { advise } from '../bin/lib/advise.ts';
 
@@ -139,6 +140,106 @@ test('warns on a source whose only provenance is capture (never independently ve
   assert.equal(flagged.length, 2, 'two unverified-source warnings: ' + JSON.stringify(warnings));
   assert.ok(flagged[0].includes('2026-01-01-cap') && flagged[1].includes('2026-01-01-quo'), 'the captured-only source and the captured plus quote-matched one, not the refetched one');
   assert.deepEqual(advise(dir, REPO_ROOT).unverifiedSources.sort(), ['2026-01-01-cap', '2026-01-01-quo']);
+});
+
+const UNVERIFIED = 'WARN_SOURCE_UNVERIFIED';
+const EXPLANATION = 'no check has confirmed this source; a fill, a found quote or a failed check does not count. Use the research-verify skill';
+const SOURCE = '2026-01-01-captured-source';
+
+function capturedSource(vault, id = SOURCE, extra = {}) {
+  return put(vault, 'source', id, {
+    source_type: 'article', source_url: `https://example.org/${id}`, ...extra,
+    verifications: [{ date: '2026-01-01', by_type: 'human', by_id: '', method: 'captured', result: 'confirmed', notes: '' }],
+  });
+}
+
+function unverifiedFixture(t) {
+  const cwd = tmpVault();
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const vault = join(cwd, 'test vault');
+  const cli = (...args) => {
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin', 'research-vault.mjs'), ...args, '--vault', vault], {
+      cwd, env: testEnv(), encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr || String(result.error));
+    return result.stdout;
+  };
+  return { vault, cli, cwd };
+}
+
+function sourceReport(cli) {
+  const { warnings } = JSON.parse(cli('lint', '--check', '--json'));
+  const { unverifiedSources } = JSON.parse(cli('advise', '--json'));
+  const { rows: [row] } = JSON.parse(cli('check', '--check', '--json', '--now', '2026-01-02', 'draft.md'));
+  return { lint: warnings.filter(warning => warning.code === UNVERIFIED), advise: unverifiedSources, check: [row.id, row.status, row.unverified] };
+}
+
+function capturedFixture(t) {
+  const { vault, cli, cwd } = unverifiedFixture(t);
+  capturedSource(vault);
+  writeFileSync(join(cwd, 'draft.md'), `See ${SOURCE}.\n`);
+  const expectedWarning = { code: UNVERIFIED, file: join(vault, 'sources', `${SOURCE}.md`), msg: EXPLANATION };
+  const verify = (result) => cli('verify', '--id', SOURCE, '--method', 'refetched-source', '--result', result);
+  return { vault, cli, cwd, expectedWarning, verify };
+}
+
+test('lint, advise and check still flag a captured source after a fill', t => {
+  const { cli, cwd, expectedWarning } = capturedFixture(t);
+  const contentFile = join(cwd, 'page.txt');
+  writeFileSync(contentFile, 'The fixture page describes the command and its defaults. '.repeat(8));
+  const fill = JSON.parse(cli('capture', '--fill', SOURCE, '--content-file', contentFile, '--ack-data-egress', '--json'));
+  assert.equal(fill.result, 'filled');
+  assert.deepEqual(sourceReport(cli), { lint: [expectedWarning], advise: [SOURCE], check: [SOURCE, 'ok', true] });
+  assert.ok(cli('advise').split('\n').includes(`unverified sources (no confirming check) (1): ${SOURCE}`));
+});
+
+test('lint, advise and check still flag a captured source after an unreachable check', t => {
+  const { cli, expectedWarning, verify } = capturedFixture(t);
+  assert.equal(verify('unreachable'), 'verify: recorded\n');
+  assert.deepEqual(sourceReport(cli), { lint: [expectedWarning], advise: [SOURCE], check: [SOURCE, 'ok', true] });
+});
+
+test('a confirming check clears the unverified flag', t => {
+  const { cli, verify } = capturedFixture(t);
+  assert.equal(verify('confirmed'), 'verify: updated\n');
+  assert.deepEqual(sourceReport(cli), { lint: [], advise: [], check: [SOURCE, 'ok', undefined] });
+});
+
+test('an unreachable check leaves an earlier confirmation in force', t => {
+  const { cli, verify } = capturedFixture(t);
+  verify('confirmed');
+  verify('unreachable');
+  assert.deepEqual(sourceReport(cli), { lint: [], advise: [], check: [SOURCE, 'ok', undefined] });
+});
+
+test('a superseded source with no confirmation is not flagged as unverified', t => {
+  const { vault, cli } = unverifiedFixture(t);
+  const replacement = put(vault, 'source', '2026-01-02-replacement', { source_type: 'article', source_url: 'https://example.org/replacement' });
+  capturedSource(vault, SOURCE, { status: 'superseded', superseded_by: replacement });
+  const { warnings } = JSON.parse(cli('lint', '--json'));
+  const { unverifiedSources } = JSON.parse(cli('advise', '--json'));
+  const stamp = JSON.parse(readFileSync(join(vault, '_index', 'manifest-stamp.json'), 'utf8'));
+  assert.deepEqual({ lint: warnings.filter(warning => warning.code === UNVERIFIED), advise: unverifiedSources, stamp: stamp.unverifiedSources },
+    { lint: [], advise: [], stamp: [] });
+});
+
+test('lint prints five unverified sources as individual warnings', t => {
+  const { vault, cli } = unverifiedFixture(t);
+  const ids = ['one', 'two', 'three', 'four', 'five'].map((name, index) => capturedSource(vault, `2026-01-0${index + 1}-${name}`));
+  cli('lint', '--json');
+  const warnings = cli('lint', '--check').split('\n').filter(line => line.startsWith(`warning ${UNVERIFIED}`));
+  assert.deepEqual(warnings, ids.map(id => `warning ${UNVERIFIED}  ${join(vault, 'sources', `${id}.md`)}: ${EXPLANATION}`));
+});
+
+test('lint groups six unverified sources in text and lists all six in JSON', t => {
+  const { vault, cli } = unverifiedFixture(t);
+  const ids = ['one', 'two', 'three', 'four', 'five', 'six'].map((name, index) => capturedSource(vault, `2026-01-0${index + 1}-${name}`));
+  cli('lint', '--json');
+  const lines = cli('lint', '--check').split('\n').filter(line => line.startsWith(`warning ${UNVERIFIED}`));
+  assert.deepEqual(lines, [`warning ${UNVERIFIED}  6 sources (${ids.slice(0, 5).join(', ')}): ${EXPLANATION}. To see all, run research-vault lint --check --json --vault '${vault}'`]);
+  const { warnings } = JSON.parse(cli('lint', '--check', '--json'));
+  assert.deepEqual(warnings.filter(warning => warning.code === UNVERIFIED).map(warning => warning.file), ids.map(id => join(vault, 'sources', `${id}.md`)));
 });
 
 test('warns on note/synthesis without a one-line summary', () => {

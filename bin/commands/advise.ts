@@ -26,7 +26,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   for (const dependent of report.staleEvidence) for (const dependency of dependent.via) process.stdout.write(`  ${displayText(dependent.id).padEnd(idWidth)} <- ${dependency.reason} ${displayText(dependency.id)}  via ${dependency.path.map(displayText).join(' -> ')}\n`);
   section('orphans', report.orphans);
   section('sources without notes', report.sourcesWithoutNotes);
-  section('unverified sources (captured, never independently checked)', report.unverifiedSources);
+  section('unverified sources (no confirming check)', report.unverifiedSources);
   section('notes/synthesis without a summary', report.missingSummaries);
   section('stub bodies (scaffold or empty, no prose)', report.stubBodies);
   section('aliasable topics', report.aliasable);

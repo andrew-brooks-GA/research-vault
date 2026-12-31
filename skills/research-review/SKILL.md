@@ -10,7 +10,7 @@ A retroactive audit, not a write of new prose. It answers: *for this document, w
 
 ## 0. Iron law — fetch before you assert
 
-Every external-fact claim you classify or capture — a version, a release date, an API behavior, a "current best" — must be **verified by fetching the authoritative source** (web fetch / cross-reference), with the URL and date recorded as a `refetched-source` or `cross-referenced` verification. **Model recall is not verification**, and for version currency it is actively wrong: training lags reality, so a remembered "latest version" is stale by construction. A claim you cannot fetch is an open `question` or `unverified-offline` — **never** a reported defect and never a "backed" entry. An audit run without web access cannot assess currency at all; say so rather than guessing. Run the audit's subagents *with* web access. A `source` whose only provenance is `captured` is not authoritative and trips `WARN_SOURCE_UNVERIFIED` until a real verification is recorded.
+Every external-fact claim you classify or capture — a version, a release date, an API behavior, a "current best" — must be **verified by fetching the authoritative source** (web fetch / cross-reference), with the URL and date recorded as a `refetched-source` or `cross-referenced` verification. **Model recall is not verification**, and for version currency it is actively wrong: training lags reality, so a remembered "latest version" is stale by construction. A claim you cannot fetch is an open `question` or `unverified-offline` — **never** a reported defect and never a "backed" entry. An audit run without web access cannot assess currency at all; say so rather than guessing. Run the audit's subagents *with* web access. A `source` without an independent check with result `confirmed` or `changed-trivially` trips `WARN_SOURCE_UNVERIFIED`.
 
 ## 1. Start mechanical
 Run `node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" check --report "<glob>"` first. That matrix already classifies every citation and version pin as `ok` / `stale` / `uncovered` for free. Do not redo by hand what the report gives you; the semantic pass below is only for what the report cannot see.
@@ -24,8 +24,8 @@ Ignore incidental colour (a decorative link, an aside). Audit what the document 
 
 ## 3. Classify and capture the gaps
 For each load-bearing statement, search the vault and decide:
-- **backed-fresh** — a current entry covers it *and that entry has a real (non-`captured`) verification*. Cite the id. A `captured`-only entry is not "backed" — verify it first.
-- **backed-stale** — an entry covers it but is past its window. Fetch the source and record a `verify`.
+- **backed-fresh** — a current entry covers it *and an independent check has the result `confirmed` or `changed-trivially`*. If the entry needs a confirming check, use `research-verify` first. Cite the id.
+- **backed-stale** — an entry covers it but is past its window. Fetch the source and record a `verify`. Backing requires an independent check with result `confirmed` or `changed-trivially`.
 - **uncited claim** — no entry. Fetch the authoritative source, then capture a `source` (verified, not just `captured`) — and a `note` if it needs interpretation — to ground it.
 - **unvalidated assumption** — no entry and not confirmable by fetch. Capture a `question` with `state: open`. An assumption is a `question` entry, never a parenthetical hedge — and never a guessed "fact."
 

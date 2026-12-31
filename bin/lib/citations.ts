@@ -108,8 +108,8 @@ export function extractCitations(text: string): Citation[] {
 
 // Pure: classify each citation as ok | stale | uncovered against the manifest entries. A superseded
 // entry is stale for prose as it is for code (spec 15 D3), with its replacement as the reason.
-// An ok row whose entry is in `unverified` (ids of sources nobody checked independently) carries
-// `unverified: true`: marked, never failed.
+// An ok row whose source lacks an independent confirmation carries `unverified: true`.
+// For an excerpt, the source is its parent.
 // A URL is keyed as capture keys it (normalizeUrl; the manifest stores source_url normalized). Its
 // candidates are its entries that are not superseded, or all of them when every one is; the row is the
 // best candidate's (ok before stale, then the latest id), and two or more active candidates are listed
@@ -184,7 +184,7 @@ export function checkIndexedCitations(citations: readonly Citation[], { byId, by
     if (entry.status === 'superseded') return { ...row, status: 'stale', reason: supersededReason(entry) };
     if (entry.excerpt_problem) return { ...row, status: 'stale', reason: entry.excerpt_problem };
     if (staleness(entry, schema, day)) return { ...row, status: 'stale' };
-    return unverified.has(entry.id) ? { ...row, unverified: true } : row;
+    return unverified.has(entry.excerpt_of ?? entry.id) ? { ...row, unverified: true } : row;
   };
   return citations.map((citation: Citation): CitationRow => {
     if (citation.type !== 'url') {

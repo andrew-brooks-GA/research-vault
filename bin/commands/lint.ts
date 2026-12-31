@@ -1,6 +1,7 @@
-import { join, dirname } from 'node:path';
+import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixVault, lintAndCompare, lintAndRebuild } from '../lib/lintrules.ts';
+import { fixVault, lintAndCompare, lintAndRebuild, WARN_SOURCE_UNVERIFIED, UNVERIFIED_SOURCE_MESSAGE } from '../lib/lintrules.ts';
+import { shellQuote } from '../lib/host-install.ts';
 import { resolveVault, reportFallback } from '../lib/resolve.ts';
 import { screenText } from '../lib/screen.ts';
 import type { parseArgs } from '../lib/args.ts';
@@ -12,6 +13,7 @@ import { reportWriteRefusal, writeToVault } from '../lib/writer-lock.ts';
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 // Use a larger limit than the screen default so ordinary paths and messages print in full.
 const FINDING_TEXT_MAX = 4096;
+const UNVERIFIED_WARNING_LIMIT = 5;
 
 function findingLine(code: ScreenedLine, file: ScreenedLine, msg: ScreenedLine): string {
   return `${code}  ${file}: ${msg}\n`;
@@ -44,7 +46,18 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   } else {
     if (violations.length === 0 && !manifestFailure) process.stdout.write('lint: clean\n');
     else for (const violation of violations) process.stdout.write(findingLine(screenText(violation.code), screenText(violation.file, FINDING_TEXT_MAX), screenText(violation.msg, FINDING_TEXT_MAX)));
-    for (const warning of warnings) process.stdout.write(`warning ${findingLine(screenText(warning.code), screenText(warning.file, FINDING_TEXT_MAX), screenText(warning.msg, FINDING_TEXT_MAX))}`);
+    const unverified = warnings.filter(warning => warning.code === WARN_SOURCE_UNVERIFIED);
+    const grouped = unverified.length > UNVERIFIED_WARNING_LIMIT;
+    for (const warning of warnings) {
+      if (grouped && warning.code === WARN_SOURCE_UNVERIFIED) continue;
+      process.stdout.write(`warning ${findingLine(screenText(warning.code), screenText(warning.file, FINDING_TEXT_MAX), screenText(warning.msg, FINDING_TEXT_MAX))}`);
+    }
+    if (grouped) {
+      const ids = unverified.slice(0, UNVERIFIED_WARNING_LIMIT).map(({ file }) => basename(file, '.md')).join(', ');
+      const label = screenText(`${unverified.length} sources (${ids})`, FINDING_TEXT_MAX);
+      const message = screenText(`${UNVERIFIED_SOURCE_MESSAGE}. To see all, run research-vault lint --check --json --vault ${shellQuote(vaultPath)}`, FINDING_TEXT_MAX);
+      process.stdout.write(`warning ${findingLine(screenText(WARN_SOURCE_UNVERIFIED), label, message)}`);
+    }
   }
   if (manifestFailure) throw manifestFailure.error;
   return violations.length ? EXIT_FAIL : EXIT_OK;

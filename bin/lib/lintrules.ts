@@ -21,6 +21,8 @@ import type { HeldVault } from './writer-lock.ts';
 import type { ShapedFields } from './validate.ts';
 
 export type Finding = { file: string; code: string; msg: string };
+export const WARN_SOURCE_UNVERIFIED = 'WARN_SOURCE_UNVERIFIED';
+export const UNVERIFIED_SOURCE_MESSAGE = 'no check has confirmed this source; a fill, a found quote or a failed check does not count. Use the research-verify skill';
 
 type StringSlot = { field: string; get: () => unknown; set: (replacement: string) => void };
 type VaultSchema = ReturnType<typeof loadSchema>;
@@ -245,16 +247,12 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
     if (data.type === 'source' && data.volatility === 'fast' && data.source_type === 'docs' && !subject?.version)
       warn(abs, 'WARN_MISSING_VERSION', 'fast docs source without subject.version');
 
-    // Verification tenet: a source whose every verification is `captured` (capture-time
-    // provenance, never an independent check) is not authoritative — its only basis is
-    // that someone asserted it. Verify by fetch (refetched-source / cross-referenced) or
-    // human-spot-check before relying on it. See AGENTS.md §7.
     if (data.excerpt_of) {
       const problem = excerpts.problemOf(basename(abs, '.md'));
       if (problem) warn(abs, 'WARN_EXCERPT_STALE', `${screenText(problem)}; cut it again (capture --excerpt) and cite the new entry`);
     }
     if (isUnverifiedSource(data) && !data.excerpt_of)
-      warn(abs, 'WARN_SOURCE_UNVERIFIED', 'every verification of this source is captured or quote-matched, so it was never independently verified; verify by refetched-source / cross-referenced / human-spot-check before treating it as authoritative');
+      warn(abs, WARN_SOURCE_UNVERIFIED, UNVERIFIED_SOURCE_MESSAGE);
 
     // A note/synthesis without a one-line summary is opaque to the manifest: retrieval,
     // advise, and export must open the body to know what it claims. Advisory only —
