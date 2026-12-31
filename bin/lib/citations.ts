@@ -85,14 +85,17 @@ type EvidenceFileDeclaration = { type: EvidenceFileType; path: string } | { inva
 // A line outside code that names a file of the repository. The whole line is taken out before the rest is read, since
 // the path can hold an id, a code span or an image. What looks like such a line and is none is reported.
 const EVIDENCE_FILE_CANDIDATE = /^[ \t]*<!--[ \t]*evidence-file[^\n]*$/gim;
-const EVIDENCE_FILE = /^\s*<!--\s*evidence-file:\s*(source|snippet|experiment)\s+((?:(?!-->)[^\n])+?)\s*-->\s*$/;
+const EVIDENCE_FILE = /^<!--\s*evidence-file:\s*(source|snippet|experiment)\s+(\S[^\n]*)$/;
+const EVIDENCE_FILE_END = '-->';
 const EVIDENCE_FILE_PLACE = /^\0evidence-file (\d+)\0$/;
 
 function readEvidenceFileLine(line: string): EvidenceFileDeclaration {
-  const [, word, rawPath] = EVIDENCE_FILE.exec(line) ?? [];
+  const trimmed = line.trim();
+  const end = trimmed.length - EVIDENCE_FILE_END.length;
+  if (!trimmed.endsWith(EVIDENCE_FILE_END) || trimmed.indexOf(EVIDENCE_FILE_END) !== end) return { invalid: trimmed };
+  const [, word, path] = EVIDENCE_FILE.exec(trimmed.slice(0, end).trimEnd()) ?? [];
   const type = (['source', 'snippet', 'experiment'] satisfies EvidenceFileType[]).find(known => known === word);
-  const path = rawPath?.trim();
-  return type && path ? { type, path } : { invalid: line.trim() };
+  return type && path ? { type, path } : { invalid: trimmed };
 }
 
 function splitText(text: string) {

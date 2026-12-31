@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { inTestWorker } from './helpers.mjs';
 import { checkCitations } from '../bin/lib/citations.ts';
 import { extractCitations } from '../bin/lib/citations.ts';
 
@@ -138,4 +139,16 @@ test('a date-prefixed id in a repository evidence path does not count as a citat
   assert.deepEqual(extractCitationsDetailed('<!-- evidence-file: source 2026-01-02-case/facts.md -->\nSee 2026-01-03-other.\n'), {
     citations: [{ type: 'id', value: '2026-01-03-other' }], skipped: [],
   });
+});
+
+test('a malformed repository evidence line with 20,000 spaces returns within three seconds', { timeout: 10_000 }, async () => {
+  const text = '<!-- evidence-file: source ' + ' '.repeat(20_000) + 'facts.md';
+  const result = await inTestWorker({ signal: AbortSignal.timeout(3_000) }, async ({ url, text }) => {
+    const { evidenceFileDeclarations } = await import(url);
+    return evidenceFileDeclarations(text);
+  }, { url: new URL('../bin/lib/citations.ts', import.meta.url).href, text }).catch(error => {
+    if (error.name !== 'AbortError') throw error;
+    assert.fail('parsing the evidence declaration exceeded three seconds');
+  });
+  assert.deepEqual(result, [{ invalid: text }]);
 });
