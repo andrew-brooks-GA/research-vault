@@ -1,6 +1,6 @@
 // Files of the bound repository that a draft names as evidence. The reviewer reads them as entries of a
 // throwaway copy of the vault. They never enter the vault, and the ledger keeps only hashes that cover them.
-import { constants, copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { evidenceFileDeclarations } from './citations.ts';
 import { compareContainment, isInside, mayBeInside, realLocation } from './containment.ts';
@@ -96,10 +96,19 @@ export function evidenceFilePaths(text: string, page: string): string[] {
   const declarations = evidenceFileDeclarations(text);
   const binding = declarations.length ? findProjectConfigPath(dirname(page)) : null;
   if (!binding) return [];
+  const root = dirname(binding);
   return declarations.flatMap(item => {
     if ('invalid' in item || !isRelativeInside(item.path)) return [];
-    const file = resolve(dirname(binding), item.path);
-    return [realLocation(file) ?? file];
+    const file = resolve(root, item.path);
+    const paths = [realLocation(file) ?? file];
+    for (let path = file; path !== root; path = dirname(path)) {
+      try {
+        if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+          paths.push(join(realLocation(dirname(path)) ?? dirname(path), basename(path)));
+        }
+      } catch { /* The evidence read reports inaccessible paths. */ }
+    }
+    return paths;
   });
 }
 

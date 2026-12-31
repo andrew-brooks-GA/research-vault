@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import fs, { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -169,6 +169,59 @@ for (const [scenario, take, expected] of [
     assert.deepEqual(vaultSnapshot(fixture.parent), before);
   });
 }
+
+function linkedEvidence(t) {
+  const fixture = setup(t, draftText(evidenceLine.replace('facts.md', 'cur/facts.md')));
+  for (const [folder, evidence] of [['first', facts], ['second', 'Other facts.\n']]) {
+    mkdirSync(join(fixture.root, folder));
+    writeFileSync(join(fixture.root, folder, 'facts.md'), evidence);
+  }
+  const link = join(fixture.root, 'cur');
+  const pointTo = folder => {
+    rmSync(link, { force: true });
+    symlinkSync(folder, link, 'dir');
+  };
+  pointTo('first');
+  fixture.baseline();
+  fixture.git('add', '--', 'cur', 'first', 'second');
+  fixture.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'Track evidence folders and link');
+  const evidenceSnapshot = () => ['first', 'second'].map(folder => vaultSnapshot(join(fixture.root, folder)));
+  return { ...fixture, pointTo, evidenceSnapshot };
+}
+
+test('gate staged selects a draft when only its evidence folder link is staged', async t => {
+  const fixture = linkedEvidence(t);
+  await fixture.pass();
+  fixture.pointTo('second');
+  fixture.git('add', '--', 'cur');
+  const before = fixture.evidenceSnapshot();
+  const result = await fixture.command('staged', { check: true });
+  assert.deepEqual(result, { status: 1, stdout: 'draft.md: none (a repository file that the draft names may have changed since its approval)\n', stderr: '' });
+  assert.deepEqual(fixture.evidenceSnapshot(), before);
+});
+
+test('gate staged refuses a draft when its evidence folder link differs from the index', async t => {
+  const fixture = linkedEvidence(t);
+  fixture.pointTo('second');
+  fixture.git('add', '--', 'cur');
+  fixture.pointTo('first');
+  writeFileSync(fixture.draft, readFileSync(fixture.draft, 'utf8').replace('First section.', 'An updated section.'));
+  fixture.git('add', '--', 'draft.md');
+  await fixture.pass();
+  const before = fixture.evidenceSnapshot();
+  const result = await fixture.command('staged', { check: true });
+  assert.deepEqual(result, { status: 1, stdout: 'draft.md: none (cur: staged and working copies differ)\n', stderr: '' });
+  assert.deepEqual(fixture.evidenceSnapshot(), before);
+});
+
+test('gate staged passes a draft with an unchanged evidence folder link', async t => {
+  const fixture = linkedEvidence(t);
+  writeFileSync(fixture.draft, readFileSync(fixture.draft, 'utf8').replace('First section.', 'An updated section.'));
+  fixture.git('add', '--', 'draft.md');
+  await fixture.pass();
+  const result = await fixture.command('staged', { check: true });
+  assert.deepEqual(result, { status: 0, stdout: 'draft.md: PASS\n', stderr: '' });
+});
 
 for (const [description, ignore] of [['ignored', true], ['untracked', false]]) {
   test(`gate staged allows an ${description} repository evidence file`, async t => {

@@ -1606,6 +1606,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/citations.ts', 'skills/research-claims-gate/SKILL.md', 'repository file evidence declaration', 'evidence-file:'],
   ['bin/lib/evidence-files.ts', 'agents/claims-reviewer.md', 'a repository file entry follows the rules of its entry type'],
   ['bin/lib/evidence-files.ts', 'vault-template/meta/freshness-policy.md', 'a source copy confirms the original file was read', 'refetched-source'],
+  ['bin/lib/evidence-files.ts', 'docs/REFERENCE.md', 'staged repository evidence dependencies include links on the file path'],
   ['bin/lib/evidence-files.ts', 'SECURITY.md', 'the review copy holds all vault entries and repository files', 'review-copy'],
   ['bin/lib/evidence-files.ts', 'bin/lib/gate-reply.ts', 'the reply explains which file each generated entry represents', 'repository-file-'],
   ['bin/lib/gate-record.ts', 'bin/lib/gate-reply.ts', 'later comparisons use the line numbers and entry IDs kept in a finding', 'open finding'],
