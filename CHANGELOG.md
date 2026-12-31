@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `gates.ready_marker` in `.research-vault.json` keeps the Stop hook quiet about unfinished drafts: it passes over a changed file that only `gates.globs` selects until its text holds the marker. The gate commands do not change.
 - A version that a review rejected no longer gets its `PASS` back. When a code unit failed at a pinned version and was then approved at another, going back to the first version asks for a review again.
 - A unit that was corrected and then supported in the final round is kept. Before, it needed a decision with `MERIT` although no finding against its text was left. `gate record` names the units kept and those that need a decision.
+- `gate record` gives every cause of a provisional result, one to a line, and counts the claims by verdict. `gate next` says when the final round has been held and that a corrected unit can still be reviewed.
 
 **Upgrade note.** The approval of a unit is kept when its text is unchanged, its pins stand directly above the declaration and they match the declared versions. A unit may need one new review when a pin with a version stands in its body, or below it and above a decorator or attribute, when it has a key without a version, or when it mixes CRLF and LF line ends. A CRLF file with code links may need its first review.
 

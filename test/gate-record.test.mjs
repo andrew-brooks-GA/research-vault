@@ -4,12 +4,13 @@ import { test } from 'node:test';
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { run } from '../bin/commands/gate.ts';
 import * as contract from '../bin/lib/gate-contract.ts';
 import { renderRound } from '../bin/lib/gate-render.ts';
 import { LEDGER_FILENAME, ledgerRows, readLedgerState } from '../bin/lib/gate-ledger.ts';
 import { planRound, prepareRound, roundAttempts } from '../bin/lib/gate-round.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { fixtureVault, testEnv, tmpVault } from './helpers.mjs';
+import { captureCommandOutput, fixtureVault, parseArgs, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const ENTRY = '2026-01-01-fx-doc';
 const CLI = fileURLToPath(new URL('../bin/research-vault.mjs', import.meta.url));
@@ -57,6 +58,18 @@ function failedRounds(fixture) {
     assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': failing })).status, 0);
   }
 }
+
+async function recordCommand(t, { root, vault, draft }, round, answer) {
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }));
+  const reply = join(root, 'reply.json');
+  writeFileSync(reply, answer);
+  const output = captureCommandOutput(t);
+  const status = await run(parseArgs(['gate', 'record', draft, '--vault', vault, '--cwd', root,
+    '--reply', reply, '--expect', round.reviewHash]));
+  return { status, ...output };
+}
+
+const provisionalLines = text => text.split('\n').filter(line => line.startsWith('provisional:'));
 
 test('the gate contract defines the evidence bases', () => {
   assert.deepEqual(contract.EVIDENCE_BASES, ['own', 'section', 'parent', 'whole-draft', 'none']);
@@ -118,10 +131,12 @@ test('a failing reply records FAIL-as-sent with its findings', t => {
   assert.deepEqual(fixture.plan().asked, ['sec:first']);
 });
 
-test('a reply that leaves a unit out records a provisional row and gives no verdict', t => {
+test('a reply that leaves a unit out names the unanswered unit', async t => {
   const fixture = setup(t);
   const round = fixture.plan();
-  assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:second': null })).status, 0);
+  const result = await recordCommand(t, fixture, round, fixture.bytes(round, { 'sec:second': null }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(provisionalLines(result.stdout), ['provisional: sec:second has no usable answer: the reply omits this handle']);
   const [row] = fixture.rows();
   assert.equal(row.event, 'claims-provisional');
   assert.equal(Object.hasOwn(row, 'verdict'), false);
@@ -300,35 +315,54 @@ test('a third ordinary round on a unit is refused', t => {
   assert.deepEqual(readFileSync(fixture.log), log);
 });
 
-test('a clean round beside a unit that waits for a decision records a provisional row', t => {
+test('a clean round beside a unit that waits for a decision names that unit', async t => {
   const fixture = setup(t);
   failedRounds(fixture);
   appendFileSync(fixture.draft, '\n# Third\n\nA new section.\n');
   const round = fixture.plan();
   assert.deepEqual(round.asked, ['sec:third']);
-  const recorded = fixture.record(round);
-  assert.equal(recorded.status, 0, recorded.text);
+  const recorded = await recordCommand(t, fixture, round, fixture.bytes(round));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.deepEqual(provisionalLines(recorded.stdout), ['provisional: a decision is needed for sec:first']);
   const row = fixture.rows().at(-1);
   assert.equal(row.event, 'claims-provisional');
   assert.equal(Object.hasOwn(row, 'verdict'), false);
   assert.equal(fixture.status().verdict, null);
 });
 
-test('a clean final round records no PASS', t => {
+test('the recorder explains why a clean final reply cannot record PASS', t => {
   const fixture = setup(t);
   failedRounds(fixture);
   const round = fixture.plan({ final: true });
-  assert.equal(fixture.record(round).status, 0);
+  const result = fixture.record(round);
+  assert.equal(result.status, 0, result.text);
+  assert.deepEqual(provisionalLines(result.text), ['provisional: a final round is never recorded as a PASS']);
   assert.deepEqual([fixture.rows().at(-1).event, fixture.rows().at(-1).final, fixture.status().verdict], ['claims-provisional', true, null]);
 });
 
-test('a final round with an unanswered unit keeps its earlier standing judgment and keeps supported units', t => {
+test('a final round with an unanswered unit reports all three provisional causes', async t => {
   const fixture = setup(t);
   failedRounds(fixture);
   const round = fixture.plan({ final: true });
-  assert.equal(fixture.record(round, fixture.bytes(round, { 'sec:first': null })).status, 0);
+  const result = await recordCommand(t, fixture, round, fixture.bytes(round, { 'sec:first': null }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(provisionalLines(result.stdout), [
+    'provisional: a final round is never recorded as a PASS',
+    'provisional: sec:first has no usable answer: the reply omits this handle',
+    'provisional: a decision is needed for sec:first',
+  ]);
   assert.deepEqual(fixture.plan().needsDecision, ['sec:first']);
   assert.deepEqual([...fixture.plan().kept.keys()], ['sec:second']);
+});
+
+test('a failing final round records a failure without provisional causes', async t => {
+  const fixture = setup(t);
+  failedRounds(fixture);
+  const round = fixture.plan({ final: true });
+  const result = await recordCommand(t, fixture, round, fixture.bytes(round, { 'sec:first': failing }));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(provisionalLines(result.stdout), []);
+  assert.deepEqual([fixture.rows().at(-1).verdict, fixture.rows().at(-1).final], ['FAIL-as-sent', true]);
 });
 
 test('a second final round is refused', t => {
@@ -407,9 +441,26 @@ test('a manual MERIT is shown as manual', t => {
 test('a clean packet reply records nothing', t => {
   const fixture = setup(t);
   const round = fixture.plan({ mode: 'packet' });
-  assert.equal(fixture.record(round).status, 1);
-  assert.equal(existsSync(fixture.path), false);
-  assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
+  const before = vaultSnapshot(fixture.root);
+  const result = fixture.record(round);
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+  assert.deepEqual(result, {
+    status: 1, text: 'gate: draft.md: a packet round cannot pass a draft; nothing recorded',
+  });
+});
+
+test('record prints claim totals separately from outside findings after the table', async t => {
+  const fixture = setup(t);
+  const round = fixture.plan();
+  const answers = { 'sec:first': { result: 'reviewed', claims: [
+    { claim: 'A supported claim.', verdict: 'supported', evidence: [{ id: ENTRY, quote: 'Fixture wording.' }] },
+    ...['exceeds-evidence', 'unsupported', 'contradicted', 'contradicted'].map((verdict, index) => ({
+      claim: `Claim ${index}.`, verdict, evidence: [], fix: guidance,
+    })),
+  ] } };
+  const result = await recordCommand(t, fixture, round, fixture.bytes(round, answers, [{ line: 7, finding: 'Another contradiction.' }]));
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^\| Another contradiction\. \| sec:second \(line 7\) \| contradicted \|  \|\nclaims: supported 1, exceeds-evidence 1, unsupported 1, contradicted 2; outside findings 1$/m);
 });
 
 test('a failing packet reply keeps no unit', t => {
@@ -499,8 +550,9 @@ test('an image changed while the recorder waits for the lock refuses the reply',
   assert.equal(readFileSync(fixture.log, 'utf8'), '## Decision\n');
 });
 
-test('a pending script makes a clean reply provisional without --ack-scripts', t => {
-  const { root, vault, bytes, rows } = setup(t);
+test('a pending script is named in the provisional output without --ack-scripts', async t => {
+  const fixture = setup(t);
+  const { root, vault, bytes, rows } = fixture;
   mkdirSync(join(root, 'lessons'));
   mkdirSync(join(root, 'assets'));
   writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
@@ -509,8 +561,11 @@ test('a pending script makes a clean reply provisional without --ack-scripts', t
   writeFileSync(draft, '<section data-block="note">A note.</section><script src="../assets/custom.js"></script>');
   const round = planDraft(root, draft, vault);
   assert.deepEqual(round.scripts, ['script:../assets/custom.js']);
-  const result = teachGate.record(root, draft, vault, { extra: [], reply: bytes(round), expect: round.reviewHash });
-  assert.equal(result.status, 0, result.text);
+  const result = await recordCommand(t, { ...fixture, draft }, round, bytes(round));
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(provisionalLines(result.stdout), [
+    'provisional: scripts not acknowledged: script:../assets/custom.js. Read them and add --ack-scripts',
+  ]);
   assert.equal(rows()[0].event, 'claims-provisional');
   assert.equal(teachGate.gateStatus(root, draft, { vaultPath: vault }).verdict, null);
 });

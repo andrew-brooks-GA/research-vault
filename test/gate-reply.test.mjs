@@ -149,6 +149,12 @@ test('a no-claims unit with an unanswered verify line is unanswered', () => {
   assert.equal(read(body([noClaims('u1')]), VERIFY_ROUND).units?.[0].state, 'unanswered');
 });
 
+test('a missing comparison names the finding id as the required pin', () => {
+  const round = { ...ROUND, units: [{ ...FIRST, compare: [{ id: 'F-12345678' }] }, SECOND] };
+  const reply = read(body(), round);
+  assert.equal(reply.units?.[0].reason, "an open finding needs exactly one claim with the finding's id as its pin");
+});
+
 test('a verify line answered with another version is unanswered', () => {
   const claim = { ...supported, pin: `${SOURCE}@tool=1.3.0` };
   assert.equal(read(body([reviewed(claim)]), VERIFY_ROUND).units?.[0].state, 'unanswered');

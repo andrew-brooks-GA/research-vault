@@ -15,20 +15,25 @@ const STATE = {
   log: '/repo/GATE-LOG.md',
   commands: { evidence: 'gate evidence', final: 'gate evidence --final', merit: { command: 'gate record MERIT', reviewHash: 'hash' } },
 };
+const FINAL_REASON = 'reason: The final round has been held. A corrected unit can still be reviewed in an ordinary round.';
 
 test('a damaged ledger line gives repair-ledger before anything else', () => {
   const ledger = { path: '/repo/.research-vault-ledger.jsonl', lines: [3] };
-  const next = nextAction({ ...STATE, verdict: 'PASS', citations: ['UNCOVERED'], ledger });
+  const next = nextAction({ ...STATE, verdict: 'PASS', citations: ['UNCOVERED'], ledger, final: true });
   assert.equal(next.action, 'repair-ledger');
   assert.deepEqual(next.ledger, ledger);
   assert.match(next.reasons[0], /3/);
+  assert.equal(Object.hasOwn(next, 'finalHeld'), false);
+  assert.ok(!renderNext(next).split('\n').includes(FINAL_REASON));
 });
 
 test('a file with a verdict gives none', () => {
-  const next = nextAction({ ...STATE, verdict: 'PASS', citations: ['UNCOVERED'] });
+  const next = nextAction({ ...STATE, verdict: 'PASS', citations: ['UNCOVERED'], final: true });
   assert.equal(next.action, 'none');
   assert.deepEqual(next.reasons, ['PASS']);
   assert.deepEqual(next.commands, []);
+  assert.equal(Object.hasOwn(next, 'finalHeld'), false);
+  assert.ok(!renderNext(next).split('\n').includes(FINAL_REASON));
 });
 
 test('an uncovered citation gives fix-citations', () => {
@@ -363,6 +368,33 @@ test('gate next does not offer MERIT before a unit added after the final round i
   assert.deepEqual(next.reviewUnits, ['sec:added']);
   assert.doesNotMatch(next.commands.join('\n'), / MERIT /);
   assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+test('gate next reports a held final round in text and JSON', async t => {
+  const fixture = setup(t);
+  await fixture.record(await fixture.evidence(), FAILED);
+  await fixture.record(await fixture.evidence(), FAILED);
+  const final = JSON.parse(await fixture.gate(0, 'evidence', fixture.draft, '--changed', '--final', '--json'));
+  await fixture.record(final);
+  const next = await fixture.next();
+  assert.equal(next.action, 'decide');
+  assert.equal(next.finalHeld, true);
+  assert.ok((await fixture.gate(1, 'next', fixture.draft)).split('\n').includes(FINAL_REASON));
+});
+
+test('gate next reports a held final round on a reason line when citations need fixing', async t => {
+  const fixture = setup(t);
+  await fixture.record(await fixture.evidence(), FAILED);
+  await fixture.record(await fixture.evidence(), FAILED);
+  const final = JSON.parse(await fixture.gate(0, 'evidence', fixture.draft, '--changed', '--final', '--json'));
+  await fixture.record(final);
+  appendFileSync(fixture.draft, '\n# Added\n\nSee 2026-01-01-missing.\n');
+  const next = await fixture.next();
+  assert.equal(next.action, 'fix-citations');
+  assert.equal(next.finalHeld, true);
+  const lines = (await fixture.gate(1, 'next', fixture.draft)).split('\n');
+  assert.ok(lines.includes(FINAL_REASON));
+  assert.ok(lines.some(line => line.startsWith('citation:') && line.includes('2026-01-01-missing')));
 });
 
 test('gate next screens the unreviewed JSON names', async t => {

@@ -6,7 +6,7 @@ import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
 import { atxHeading } from './gate-markdown.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
-import { checkQuotes, claimsTable, readReply, readReplyFile, REPLY_MAX_BYTES } from './gate-reply.ts';
+import { checkQuotes, claimsTable, claimTotals, readReply, readReplyFile, REPLY_MAX_BYTES } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
 import { findingLine } from './gate-state.ts';
 import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
@@ -94,6 +94,16 @@ function roundOutcome(round: PlannedRound, reply: ValidatedReply, ackScripts: bo
   if ([...round.pending].some(unit => !round.asked.includes(unit) && !round.kept.has(unit) &&
     !(ackScripts && round.scripts.includes(unit)))) return 'provisional';
   return PASS;
+}
+
+function provisionalLines(round: PlannedRound, reply: ValidatedReply): string[] {
+  const reasons = [
+    ...(round.final ? ['a final round is never recorded as a PASS'] : []),
+    ...reply.units.flatMap(unit => unit.state === 'unanswered'
+      ? [`${screenName(unit.unit)} has no usable answer: ${unit.reason}`] : []),
+    ...(round.mode === 'packet' ? ['a packet round only settles open findings. The draft still needs a review against the vault'] : []),
+  ];
+  return reasons.map(reason => renderGateLine('provisional', reason));
 }
 
 function baseRow(prepared: Prepared) {
@@ -278,6 +288,8 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   };
   const result = recorded(prepared, row, decision, [
     claimsTable(answer, round.reply),
+    claimTotals(answer),
+    ...(decision === 'provisional' ? provisionalLines(round, answer) : []),
     ...findings.map(item => renderGateLine('finding', findingLine(item))),
     ...quotes.lines,
   ]);

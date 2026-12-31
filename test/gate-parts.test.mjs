@@ -574,6 +574,22 @@ test('a clean packet reply closes a cross-part finding only with its comparison 
   assert.equal(fixture.state().verdict, null);
 });
 
+test('a clean packet round that settles a finding reports why the draft still needs a review', async t => {
+  const fixture = setup(t);
+  await fixture.fill();
+  await flag(fixture);
+  const [reported] = open(fixture);
+  const packet = fixture.plan({ mode: 'packet' });
+  const reply = join(fixture.root, 'packet-reply.json');
+  writeFileSync(reply, answer(packet, new Map([['sec:alpha', [comparison(reported.id)]]])));
+  const result = await fixture.command('record', '--reply', reply, '--expect', packet.reviewHash);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.stdout.split('\n').filter(line => line.startsWith('provisional:')), [
+    'provisional: a packet round only settles open findings. The draft still needs a review against the vault',
+  ]);
+  assert.equal(fixture.rows().at(-1).event, 'claims-provisional');
+});
+
 test('a run approval cannot bypass a cross-part finding', async t => {
   const fixture = setup(t);
   await fixture.fill();

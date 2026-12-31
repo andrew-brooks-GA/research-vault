@@ -249,7 +249,7 @@ function unitState(unit: AskedUnit, answer: UnitAnswer | undefined, outside: Rea
   }
   const compare = new Set(unit.compare?.map(({ id }) => id));
   if ([...compare].some(pin => claims.filter(claim => claim.pin === pin).length !== 1)) {
-    return unanswered('an open finding needs exactly one claim with its pin');
+    return unanswered("an open finding needs exactly one claim with the finding's id as its pin");
   }
   if (result === NO_CLAIMS && claims.some(claim => !claim.pin)) return unanswered('a no-claims unit has a claim without a pin');
   if (result === REVIEWED && !claims.some(claim => !claim.pin || !compare.has(claim.pin))) return unanswered('a reviewed unit has no claim');
@@ -489,4 +489,12 @@ export function claimsTable(reply: ValidatedReply, round: ReplyRound): string {
     lines.push(row(item.finding, location, CONTRADICTED, ''));
   }
   return lines.join('\n');
+}
+
+export function claimTotals(reply: ValidatedReply): string {
+  const counts = { [SUPPORTED]: 0, [EXCEEDS_EVIDENCE]: 0, [UNSUPPORTED]: 0, [CONTRADICTED]: 0 };
+  for (const unit of reply.units) {
+    for (const claim of unit.claims) counts[claim.verdict]++;
+  }
+  return `claims: ${CLAIM_VERDICTS.map(verdict => `${verdict} ${counts[verdict]}`).join(', ')}; outside findings ${reply.outside.length}`;
 }

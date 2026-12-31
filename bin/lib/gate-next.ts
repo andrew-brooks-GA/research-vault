@@ -30,6 +30,7 @@ type Action = keyof typeof GATE_ACTIONS;
 
 export const GATE_NEXT_COMMAND = 'gate next';
 export const CORRECT_PART_REPLIES = 'Replace only the unusable files with corrected copies from their reviewers or repair syntax only. Use the same folder and extra evidence.';
+const FINAL_HELD_REASON = 'The final round has been held. A corrected unit can still be reviewed in an ordinary round.';
 
 export function gateInvocation(subcommand: string, file: string, options: string, vaultPath: string, extra: readonly string[]): string {
   return `research-vault gate ${subcommand} ${shellQuote(file)} ${options} --vault ${shellQuote(vaultPath)}` +
@@ -57,6 +58,7 @@ export function nextAction(state: NextState) {
     const decisionUnits = action === 'decide' || printable.some(command => commands.includes(command)) ? deciding : [];
     return {
       ...base, ...review, ...(unreviewed?.length && { unreviewed }), action, commands: printable, ...(action === 'repair-ledger' && ledger && { ledger }),
+      ...(final && action !== 'none' && action !== 'repair-ledger' && { finalHeld: true }),
       ...(decisionUnits.length && { decisionUnits }),
       ...(state.partRepliesPending && { partRepliesPending: UNRECORDED_PART_REPLIES }),
       reasons: printable.length === suggestions.length ? reasons : [...reasons, 'Cannot safely print the command. Use plain paths and arguments.'],
@@ -122,6 +124,7 @@ export function renderNext(next: ReturnType<typeof nextAction>): string {
       next.action === 'ask-person' ? 'unusable reply' : next.action === 'fix-citations' ? 'citation' :
         next.action === 'none' ? 'verdict' : 'reason', reason,
     )),
+    ...(next.finalHeld ? [renderGateLine('reason', FINAL_HELD_REASON)] : []),
     ...(units?.length ? [renderGateLine('units', units.map(screenName).join(', '))] : []),
     ...(kept ? [renderGateLine('reason', `${kept} kept unit${kept === 1 ? '' : 's'} omitted.`)] : []),
     ...(next.partRepliesPending ? [renderGateLine('reason', next.partRepliesPending)] : []),

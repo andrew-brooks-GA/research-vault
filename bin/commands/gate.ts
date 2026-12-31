@@ -7,7 +7,7 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from '../lib/projectconfig.ts';
 import { loadSchema } from '../lib/schema.ts';
 import { csvList, textFlag } from '../lib/args.ts';
-import { CLAIMS_UNUSABLE, GATE_ACTIONS, LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
+import { CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, GATE_ACTIONS, LEDGER_BUSY, MERIT, UNUSABLE_LIMIT } from '../lib/gate-contract.ts';
 import { decodeReply, pendingParts, REVIEW_DETAIL } from '../lib/gate-record.ts';
 import { saveTranscriptReply } from '../lib/reply-transcript.ts';
 import { REPLY_MAX_BYTES } from '../lib/gate-reply.ts';
@@ -412,6 +412,13 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
   const after = recorded.row && nextForDraft(context, request.extra);
   const next = after?.action;
   const lines = [recorded.text];
+  if (after && recorded.row?.event === CLAIMS_PROVISIONAL) {
+    const names = (need: 'decision' | 'controller') => after.units.filter(unit => unit.needs === need).map(({ unit }) => screenName(unit)).join(', ');
+    const deciding = names('decision');
+    const scripts = names('controller');
+    if (deciding) lines.push(renderGateLine('provisional', `a decision is needed for ${deciding}`));
+    if (scripts) lines.push(renderGateLine('provisional', `scripts not acknowledged: ${scripts}. Read them and add --ack-scripts`));
+  }
   const { supported } = recorded;
   if (after && supported) {
     const needs = new Map(after.units.map(({ unit, needs }) => [unit, needs]));
