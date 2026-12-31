@@ -59,6 +59,18 @@ function merged(ranges: readonly LineRange[]): LineRange[] {
   return out;
 }
 
+function newestChecks(checks: Parameters<typeof inheritedChecks>[1]) {
+  const rows = checks || [];
+  const newest = new Map<string, number>();
+  for (const [index, row] of rows.entries()) {
+    const key = JSON.stringify([row.method, row.result]);
+    const previous = rows[newest.get(key) ?? -1];
+    if (!previous || String(row.date) >= String(previous.date)) newest.set(key, index);
+  }
+  const kept = new Set(newest.values());
+  return rows.filter((_, index) => kept.has(index));
+}
+
 export function captureExcerpt(vaultPath: HeldVault, parentId: string, passages: unknown, { title, summary, now = new Date(), pluginRoot }: ExcerptOptions): ExcerptResult {
   const refuse = (reason: string, state: 'failed' | 'conflict' = 'failed'): ExcerptResult => ({ state, refused: [reason] });
   const parentFile = sourceFile(vaultPath, parentId);
@@ -85,13 +97,13 @@ export function captureExcerpt(vaultPath: HeldVault, parentId: string, passages:
   const taken = () => refuse(`id taken: ${id}; give the excerpt a title with other first words`, 'conflict');
   if (Object.values(TYPE_FOLDER).some((folder: string) => existsSync(join(vaultPath, folder, `${id}.md`)))) return taken();
 
-  // Everything the parent says of the document holds for its passages, its checks included and no other one.
+  // Keep the parent's identity and the latest check for each method and result.
   const { updated: _updated, attachments: _attachments, ...inherited } = parent.data;
   const lines = ranges.map(rangeText);
   const data = {
     ...inherited, title, created: day, status: 'active', related: [], summary: summary ?? `Passages of ${parentId}.`,
     content_hash: sha256Tagged(parent.body), excerpt_of: parentId, excerpt_lines: lines,
-    verifications: inheritedChecks(parentId, parent.data.verifications),
+    verifications: inheritedChecks(parentId, newestChecks(parent.data.verifications)),
   };
   const path = join(vaultPath, TYPE_FOLDER.source, `${id}.md`);
   buildManifest(vaultPath, now); // An entry that cannot be read stops the command here, before a file is written.

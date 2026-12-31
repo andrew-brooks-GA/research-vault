@@ -288,6 +288,32 @@ test('an excerpt has the checks of its source and no other', (t) => {
   assert.deepEqual(readEntry(source(excerpt())).data.verifications.map(({ method, result }) => [method, result]), [['captured', 'confirmed']]);
 });
 
+const sourceCheck = (date, method, result, notes) => ({ date, method, result, notes, by_type: 'human', by_id: '' });
+
+test('an excerpt keeps the newest date for each method and result', t => {
+  const { excerpt, source } = repo(t, { doc: { verifications: [
+    sourceCheck('2026-01-04', 'refetched-source', 'confirmed', 'Latest fetch'),
+    sourceCheck('2026-01-01', 'refetched-source', 'confirmed', 'Earlier fetch entered later'),
+    sourceCheck('2026-01-03', 'refetched-source', 'inconclusive', 'Inconclusive fetch'),
+    sourceCheck('2026-01-02', 'cross-referenced', 'confirmed', 'Independent check'),
+  ] } });
+  const { data } = readEntry(source(excerpt()));
+  assert.deepEqual(data.verifications.map(({ date, method, result, notes }) => [date, method, result, notes]), [
+    ['2026-01-04', 'refetched-source', 'confirmed', 'of 2026-01-01-guide: Latest fetch'],
+    ['2026-01-03', 'refetched-source', 'inconclusive', 'of 2026-01-01-guide: Inconclusive fetch'],
+    ['2026-01-02', 'cross-referenced', 'confirmed', 'of 2026-01-01-guide: Independent check'],
+  ]);
+});
+
+test('an excerpt keeps the last verification row when its date ties', t => {
+  const { excerpt, source } = repo(t, { doc: { verifications: [
+    sourceCheck('2026-01-02', 'refetched-source', 'confirmed', 'First check'),
+    sourceCheck('2026-01-02', 'refetched-source', 'confirmed', 'Last check'),
+  ] } });
+  const { data } = readEntry(source(excerpt()));
+  assert.deepEqual(data.verifications.map(({ notes }) => notes), ['of 2026-01-01-guide: Last check']);
+});
+
 test('verify gives an excerpt no check of its own', (t) => {
   const { vault, excerpt } = repo(t);
   const id = excerpt(), before = files(vault);
@@ -348,10 +374,13 @@ for (const [what, reason, change] of [
   assert.match(checked.stdout, reason);
 });
 
-test('a new check of the source does not end its excerpt', (t) => {
-  const { vault, excerpt } = repo(t);
+test('a newer check of the source does not end its excerpt', (t) => {
+  const { vault, excerpt } = repo(t, { doc: { verifications: [
+    sourceCheck('2026-01-01', 'human-spot-check', 'confirmed', 'First check'),
+    sourceCheck('2026-01-02', 'human-spot-check', 'confirmed', 'Last check before capture'),
+  ] } });
   const id = excerpt();
-  applyVerification(vault, { id: DOC, method: 'human-spot-check', result: 'confirmed', notes: 'read again' });
+  applyVerification(vault, { id: DOC, method: 'human-spot-check', result: 'confirmed', now: '2026-01-03', notes: 'read again' });
   assert.ok(!listStale(vault).some((row) => row.id === id && row.reason));
   assert.ok(!lintVault(vault, REPO_ROOT).warnings.some(({ code }) => code === 'WARN_EXCERPT_STALE'));
 });
