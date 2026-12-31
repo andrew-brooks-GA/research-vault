@@ -14,6 +14,20 @@ To clear `WARN_SOURCE_UNVERIFIED`, open the authoritative page, compare the entr
 
 `refresh` exits 1 without `RESEARCH_VAULT_ALLOW_NETWORK=1`. If network access is off and you have no other way to open the page, leave the source unverified. Read each JSON result even when `refresh` exits 0. Record `unreachable` with `verify --id <id> --method refetched-source --result unreachable --by-id claude` and treat the failed check as a gap.
 
+## Refresh one source and record the check
+
+Ask the user for consent to fetch the source's address. Run this command after they agree.
+
+```sh
+RESEARCH_VAULT_ALLOW_NETWORK=1 node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" refresh --id "<id>" --json
+```
+
+When the result is `confirmed` and you have checked the claims and version against the page, record the verification with this command.
+
+```sh
+node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" verify --id "<id>" --method refetched-source --result confirmed --by-id claude
+```
+
 `refresh --json` lists each fetched source as `{ id, result, detail?, storedBody? }`, `storedBody` present on `changed` results. `true` means the entry's body holds a line other than blanks, a lone `-`, lines starting with `#` or a bare ``` line (stored prose is such a line): fetch the page as for any verification, diff its extracted text against the stored body, write the delta in the verification's notes (`--notes`), then confirm (`changed-trivially` or `confirmed`) or supersede. `false` means there is nothing to diff against: verify from the page alone and say so in the notes. A source whose text `capture --fill` stored (a row whose note begins `filled:`) reports `changed` at every refresh on a host whose bytes differ from one fetch to the next: when the page's text matches the stored body, record `changed-trivially`.
 
 Closing a question is not a verification: `verify --id <question> --answered-by <id> [--answer-summary "<one-line answer>"]` sets `state: answered`, writes the summary (the answering entry's `summary` when the flag is omitted), appends the id to `contributing` and adds no verification row.

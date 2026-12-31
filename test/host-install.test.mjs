@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, exist
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { REPO_ROOT, captureCommandOutput, fixtureVault, parseArgs, testEnv } from './helpers.mjs';
+import { REPO_ROOT, captureCommandOutput, fixtureVault, parseArgs, put, testEnv } from './helpers.mjs';
 import { run as runGate } from '../bin/commands/gate.ts';
 import { runCodexReview } from '../bin/lib/codex-review.ts';
 import { readEntry } from '../bin/lib/fsutil.ts';
@@ -102,6 +102,131 @@ test('a generated verification recipe records Codex as the agent', t => {
   const { by_type: type, by_id: actor } = data.verifications.at(-1);
   assert.deepEqual({ type, actor }, { type: 'agent', actor: 'codex' });
 });
+
+function recipeFixture(t, host, name, source = `skills/${name}/SKILL.md`) {
+  const installed = host === 'Codex' ? installedSkill(t, name) : null;
+  const root = installed?.root ?? project(t);
+  const vault = join(root, 'research');
+  mkdirSync(vault);
+  fixtureVault(vault);
+  writeFileSync(join(root, '.research-vault.json'), '{"vault":"research"}\n');
+  const skill = installed?.skill ?? readFileSync(join(REPO_ROOT, source), 'utf8')
+    .replaceAll('"${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs"', shellQuote(join(REPO_ROOT, 'bin/research-vault.mjs')));
+  const run = (command, env = {}) => {
+    assert.ok(command, 'the recipe supplies a command');
+    const result = spawnSync(`${command} --vault ${shellQuote(vault)}`, {
+      cwd: root, env: testEnv(env), shell: '/bin/sh', encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL',
+    });
+    assert.ifError(result.error);
+    return result;
+  };
+  return { root, vault, skill, run };
+}
+
+function recipeCommands(skill, heading) {
+  const section = skill.split(`\n## ${heading}\n`)[1]?.split('\n## ')[0] ?? '';
+  return [...section.matchAll(/^```sh\n([^\n]+)\n```$/gm)].map(([, command]) => command);
+}
+
+function createdRecipeEntry(result) {
+  assert.equal(result.status, 0, result.stderr);
+  const path = result.stdout.match(/^created (.+\.md)$/m)?.[1];
+  assert.ok(path, result.stdout);
+  return readEntry(path);
+}
+
+const RECIPE_SOURCE = '2026-01-01-fx-doc';
+const RECIPE_NOTE = '2026-01-01-rollout-note';
+const REFRESH_BODY = 'The simulator returns an unchanged page.\n';
+const simulatedRefresh = `
+import assert from 'node:assert/strict';
+import dns from 'node:dns/promises';
+import https from 'node:https';
+import net from 'node:net';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
+net.Socket.prototype.connect = () => { throw new Error('unexpected network request'); };
+dns.lookup = async host => {
+  assert.equal(host, 'example.org');
+  return [{ address: '93.184.216.34', family: 4 }];
+};
+https.request = (options, respond) => {
+  assert.equal(options.hostname, 'example.org');
+  assert.equal(options.path, '/recipe-refresh');
+  return Object.assign(new EventEmitter(), {
+    end() {
+      queueMicrotask(() => respond(Object.assign(Readable.from([Buffer.from(${JSON.stringify(REFRESH_BODY)})]), {
+        statusCode: 200, headers: {},
+      })));
+    },
+  });
+};
+`;
+
+for (const host of ['Claude', 'Codex']) {
+  test(`the ${host} synthesis recipe links the contributing entries`, t => {
+    const { vault, skill, run } = recipeFixture(t, host, 'research-capture');
+    put(vault, 'note', RECIPE_NOTE, { sources: [RECIPE_SOURCE], summary: 'A fixture note.' });
+    const command = recipeCommands(skill, 'Capture examples').find(line => line.includes('capture --type synthesis'));
+    const result = run(command?.replace('<note-id>', RECIPE_NOTE).replace('<source-id>', RECIPE_SOURCE)
+      .replace('<title>', 'Rollout synthesis').replace('<one-line claim>', 'The fixture note describes a rollout.'));
+    const { data } = createdRecipeEntry(result);
+    assert.equal(data.type, 'synthesis');
+    assert.deepEqual(data.contributing_ids, [RECIPE_NOTE, RECIPE_SOURCE]);
+  });
+
+  test(`the ${host} excerpt recipe captures a paragraph from stored text`, t => {
+    const { root, skill, run } = recipeFixture(t, host, 'research-capture');
+    const quote = 'The fixture function reads an integer and prints a value.';
+    writeFileSync(join(root, 'passages.json'), JSON.stringify([quote]));
+    const command = recipeCommands(skill, 'Capture examples').find(line => line.includes('capture --excerpt'));
+    const result = run(command?.replace('<source-id>', RECIPE_SOURCE).replace('<title>', 'Rollout excerpt'));
+    const { data, body } = createdRecipeEntry(result);
+    assert.equal(data.excerpt_of, RECIPE_SOURCE);
+    assert.ok(body.includes(`${quote} ${quote} ${quote}`), body);
+  });
+
+  test(`the ${host} refresh recipe simulates a fetch and then verifies`, t => {
+    const { vault, skill, run } = recipeFixture(t, host, 'research-verify');
+    const id = put(vault, 'source', '2026-01-01-recipe-refresh', {
+      source_type: 'article', source_url: 'https://example.org/recipe-refresh',
+      content_hash: 'sha256:' + createHash('sha256').update(REFRESH_BODY).digest('hex'),
+    });
+    const source = join(vault, 'sources', `${id}.md`);
+    const before = readFileSync(source);
+    const [refresh, verify] = recipeCommands(skill, 'Refresh one source and record the check');
+    const simulated = { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(simulatedRefresh)}` };
+    const fetched = run(refresh?.replace('<id>', id), simulated);
+    assert.equal(fetched.status, 0, fetched.stderr);
+    assert.deepEqual(JSON.parse(fetched.stdout), [{ id, result: 'confirmed' }]);
+    assert.deepEqual(readFileSync(source), before);
+    assert.match(skill, /Ask the user for consent to fetch the source's address/);
+    const checked = run(verify?.replace('<id>', id));
+    assert.equal(checked.status, 0, checked.stderr);
+    const { method, result, by_id: actor } = readEntry(source).data.verifications.at(-1);
+    assert.deepEqual({ method, result, actor }, { method: 'refetched-source', result: 'confirmed', actor: host.toLowerCase() });
+  });
+
+  test(`the ${host} lint alias distinguishes findings from a failed manifest rewrite`, t => {
+    const { vault, skill, run } = recipeFixture(t, host, 'research-lint', 'commands/research-lint.md');
+    const manifest = join(vault, '.vault-manifest.json');
+    const entry = join(vault, 'sources', `${RECIPE_SOURCE}.md`);
+    const bytes = readFileSync(entry);
+    mkdirSync(manifest);
+    writeFileSync(join(manifest, 'sentinel'), 'keep this directory\n');
+    const result = run(skill.match(/`([^`\n]+ lint --json)`/)?.[1]);
+    assert.equal(result.status, 2, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.ok(report.warnings.length || report.violations.length);
+    assert.ok(result.stderr.includes('.vault-manifest.json'), result.stderr);
+    assert.deepEqual(readdirSync(manifest), ['sentinel']);
+    assert.equal(readFileSync(join(manifest, 'sentinel'), 'utf8'), 'keep this directory\n');
+    assert.deepEqual(readFileSync(entry), bytes);
+    assert.match(skill, /On exit 0 or 1, say the derived manifest .* was rewritten if the JSON has no `PARSE` or `FIELD_SHAPE` violations/);
+    assert.match(skill, /On exit 2, say lint left the manifest unchanged, even if JSON was printed, and relay stderr/);
+    assert.match(skill, /Report `WARN_SECRET` separately/);
+  });
+}
 
 // Guard the manual version checks and the report flags that show healthy citations.
 test('source scan: research review and authoring cover version pins beyond the report', () => {
