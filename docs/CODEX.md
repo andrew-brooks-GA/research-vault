@@ -56,7 +56,7 @@ node .research-vault-host/codex/run.mjs host review codex --role lesson-reader -
 
 Both roles give the Codex process three minutes by default. Use `--timeout 30` to allow 30 minutes. A timeout exits 2, leaves no report and gives the retry option on stderr. See the [host command](REFERENCE.md#host) for the allowed range.
 
-On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr. For a claims review it also prints `Codex verdict <verdict> for the <n> units asked. gate record decides about the draft.` A `PASS` there says nothing about units that wait for a decision, scripts to acknowledge or versions to verify, and a final round is never recorded as a `PASS`.
+On exit 0 or 1, the command writes the JSON report to `--out`, prints the reviewer's response on stdout, and prints `Codex review report: <out>; ledger unchanged` on stderr. For a claims review it also says how many units the verdict covers, for example `Codex verdict PASS for the 2 units asked. gate record decides about the draft.` For a part, the line names the part. A `PASS` there says nothing about units that wait for a decision, scripts to acknowledge or versions to verify, and a final round is never recorded as a `PASS`.
 
 - **0** for `PASS` from the claims reviewer or `READS` from the lesson reader.
 - **1** for `FAIL-as-sent` or `INCOMPLETE` from the claims reviewer or `REVISE` from the lesson reader.
@@ -100,7 +100,7 @@ With Codex as the host, `gate fit` prints a refusal for missing reader replies o
 ## Hooks and explicit checks
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 
-The Codex adapter defines handler mappings for SessionStart, PreToolUse, PostToolUse and Stop. When Stop blocks, its message has the command `node '<launcher>' gate next '<absolute path>'` for each draft. It translates apply_patch headers into a deduplicated set of created, updated, moved and deleted paths. The adapter error branch defines a warning system message; run the explicit checks instead of treating a skipped hook as success. Shell commands that edit files are not parsed as patches.
+The Codex adapter defines handler mappings for SessionStart, PreToolUse, PostToolUse and Stop. When Stop blocks for a draft without a verdict, its message has the command `node '<launcher>' gate next '<absolute path>'`, unless the path cannot be printed as it is. It translates apply_patch headers into a deduplicated set of created, updated, moved and deleted paths. The adapter error branch defines a warning system message; run the explicit checks instead of treating a skipped hook as success. Shell commands that edit files are not parsed as patches.
 
 When hooks are unavailable or disabled, use the pinned launcher for search before web research, `lint --fix` after vault edits, `check --check <file>` for citations, `gate status <file> --check` before completing a gated draft, and `gate staged --check` before committing. For the session brief, run the installed `hooks/codex.mjs SessionStart` with a JSON event containing the current working directory. Contributors can run `node scripts/deps.mjs <edited-path>` in the source checkout for dependency advice; the adapter also offers a Dependencies event for an explicitly registered development hook.
 

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-31
+
 ### Claims gate
 
 - An approval ends when an entry that its review relied on is marked outdated. `gate status`, `gate staged`, `gate next` and the Stop hook name the entry. Before, a `PASS` stayed after its source was found wrong.
@@ -14,11 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A unit that was corrected and then supported in the final round is kept. Before, it needed a decision with `MERIT` although no finding against its text was left. `gate record` names the units kept and those that need a decision.
 - `gate record` gives every cause of a provisional result, one to a line, and counts the claims by verdict.
 - `gate next` says when the final round has been held and that a corrected unit can still be reviewed.
-- `gate evidence` names the three largest entries of each part, and of a whole list over 1,000,000 bytes, on stderr. The claims-gate skill now says that a table row naming an entry does not get those of its section.
+- `gate evidence` names up to three of the largest entries of each part, and of a whole list over 1,000,000 bytes, on stderr. The claims-gate skill now says that a table row naming an entry does not get those of its section.
 - `gate history <draft>` shows the rounds of a draft: time, plugin version, units, findings, result and evidence size.
-- `gate history` lists the ledgers that `gate record` noted in the vault's usage log on this machine.
+- `gate history` lists the vault's own ledger and those that `gate record` noted in the vault's usage log on this machine.
 - `gate status` finds the `PASS` of a protected run when the path of the draft or of the vault goes through a link, or a project's vault folder is a link. `gate next` still uses the project's own ledger there.
-- `gates.ready_marker` in `.research-vault.json` keeps the Stop hook quiet about unfinished drafts: it passes over a changed file that only `gates.globs` selects until its text holds the marker. The gate commands do not change.
+- `gates.ready_marker` in `.research-vault.json` keeps the Stop hook quiet about unfinished drafts: it passes over a changed file that only `gates.globs` selects until its text holds the marker. `gate status` still gives such a draft no verdict.
 
 ### Code links
 
@@ -26,45 +28,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pin's version in the body of a unit is part of the text that was approved, so a change of it asks for a new review. Before, it was left out of the hash, in some strings too.
 - Deleting the version of a pin (`<id>@<key>`) asks for a new review. Before, that could turn a stale pin into a `PASS`.
 - Code links are read in files with CRLF line ends, so such files are gated. An approval of the same text with LF line ends carries over.
-- Reading a pin takes time in proportion to its length. Before, a long run of punctuation inside its value could take seconds.
+- A long run of punctuation inside a pin's value no longer makes reading it slow. In a measurement, 80,000 dots took 1.7 seconds before and less than a millisecond now.
 
 ### Codex
 
-- `host review codex --part <n> --replies <folder>` reviews one part of a long Markdown draft in a folder written by `gate evidence --parts` and saves the reply there as it was sent. `gate record --replies` records the folder.
+- `host review codex --part <n> --replies <folder>` reviews one part of a long Markdown draft in a folder written by `gate evidence --parts` and saves the reply there as it was sent, unless it is too large, has another round's code or reports unread files. `gate record --replies` records the folder.
 - The claims-gate skill that `host install codex` writes covers reviews in parts. Before, it told Codex to leave `--parts` out.
 - A reviewer of one part that replies in bare JSON is also asked for contradictions with other passages of the draft.
-- When the vault changes during `host review codex`, the error names the entries and images that changed, five at most, and says whether they were on the evidence list. The review is still not recorded.
+- When the vault changes during `host review codex`, the error names the entries and images that changed, five at most, and says whether they were on the evidence list. As before, there is then no report.
 - `host review codex` says on stderr how many units its claims verdict covers, and that `gate record` decides about the draft.
 - A claims review gets each image of its evidence list once. An image whose path cannot be printed as written is also left out of the JSON list and of what a reply may cite.
 - A claims row keeps the host and mechanism of a review, from the Codex report or from the new `gate record --host <host>/<mechanism>`.
 - `gate record` refuses a `--requested` or `--host` that contradicts the report. Before, `--requested` replaced the report's settings without a word.
-- The Stop hook of a Codex installation prints a `gate next` command that runs as it is, with the installed launcher and the full path of the draft.
+- The Stop hook of a Codex installation prints a `gate next` command that runs as it is, with the installed launcher and the full path of the draft. It leaves the command out when the path cannot be printed as written.
 - The installed package has `SECURITY.md` and the guides it links to, and the links in the installed skills lead there. Before, those links had no target.
 - The installed research skill is one sequential procedure, without instructions for Claude's workers. The installed audit skill no longer has the paragraph on dispatching reviews.
 
 ### Vault
 
 - A source counts as checked only after an independent check with the result `confirmed` or `changed-trivially`. Before, `capture --fill`, which stores a page, and a check that failed cleared the `unverified` mark as well. An excerpt takes the state of its source.
-- `lint` prints up to five such warnings, and above that one line with the count, five ids and the command that lists all. JSON has every finding, and the exit codes stay.
-- The research skill starts no run for a covered question because a source is unverified. It asks once whether to check the source or to answer as it stands.
+- `lint` prints up to five such warnings, and above that one line with the count, five ids and how to list all. JSON has every finding.
+- The research skill tells the agent to start no run for a covered question because a source is unverified, and to ask once whether to check the source or to answer as it stands.
 - `verify --result outdated` no longer needs `--superseded-by`: an entry can be marked as soon as it is known to be wrong, and a replacement named later. `check`, code links and `search --include-superseded` say `marked outdated, no replacement named`.
 - `verify` refuses an empty `--superseded-by`, and `--succession` with `outdated` and no replacement.
 - `advise` no longer lists superseded entries as orphans.
 - `init --refresh-docs` writes only into a vault. Otherwise it exits 1 and writes nothing. Before, it could replace the `AGENTS.md` of an ordinary project.
 - A new excerpt takes the newest check of each method and result from its source, not all of them.
-- A `capture --fill` that ends in an HTTP error after a redirect names the host and path it reached, so a page that moved can be found.
-- The recipes in the skills and templates pass `--by-id`, so a check or a fill that an agent makes is recorded as an agent's. Before, many were recorded as made by a person.
-- The audit and authoring skills say that the citation report sees URLs and vault ids, not bare version numbers or defaults, and that those have to be looked for by hand.
+- A `capture --fill` that ends in an HTTP error names the host and path it reached, when a redirect led to another host or path.
+- The recipes in the skills and templates pass `--by-id`, so the row says that an agent made the check or the fill. Without it, the row says that a person did.
+- The audit skill says that the citation report sees URLs and vault ids, not bare version numbers or defaults, and that those have to be looked for by hand. The authoring skill puts the entry's id beside a version in prose.
+
+### Security
+
+- A reviewer who wrote none of the code reviewed the changes from `de3eadc` (0.30.0) through tree `20e8fa21d81d4ad5bb27c857831ea9cd213e8150`, in two parts. The review found no blocker, two should-fix findings, which are fixed, and three notes. One note, on two printed paths, is fixed. Two are left as they are: `gate status` accepts a hand-written run row whose run name is empty, and `gate history` looks for a ledger in each folder that the vault's usage log names.
 
 ### Upgrade notes
 
-**Update everything that shares a ledger together:** Claude Code, the Codex installation, CI and commit hooks. Version 0.30.0 can still give a `PASS` that this version ends. For Codex, run the install command again with the model, effort and hook choice you had.
+**Shared ledgers.** Update every installation that uses the same ledger at the same time, for example Claude Code, Codex, CI and commit hooks. Version 0.30.0 can still give a `PASS` that this version ends. For Codex, run the install command again with the same `--model`, `--effort` and `--without-hooks`: without them it goes back to the defaults.
 
-**Approvals and wrong sources.** After the update, an approval ends if it rests on an entry that was marked outdated, even long before. It stands if its review already saw the mark. A `MERIT` recorded before the update does not show that, so it ends too. For approvals of older versions the gate goes by what the text cites and misses an entry that only the review used. A code unit that failed once may need its version verified again.
+**Approvals and wrong sources.** After the update, an approval ends if it rests on an entry that is marked outdated, also when the mark is older than the update. It stands if its review already saw the mark, or if another approval covers the text. A `MERIT` recorded before the update does not show whether it saw the mark, so one that relies on such an entry ends. For approvals of older versions the gate goes by what the text cites, and it can miss an entry that only the review used. A code unit that failed once may need its version verified again.
 
-**Code links.** An approval stays when each pin of the unit stands directly above the declaration and names the declared version. A unit needs one new review if it has a versioned pin elsewhere, a pin with a key and no version, or mixed line ends. A linked file with CRLF line ends may need its first review. Run `research-vault check` and move each `UNATTACHED` pin directly above its declaration, below any decorator or attribute: the gate does not compare the version of a pin that stands elsewhere.
+**Code links.** An approved unit can need a new review when it has a versioned pin that does not stand directly above the declaration, a pin with a key and no version, or mixed line ends. A linked file with CRLF line ends may need its first review. Run `research-vault check` and move each `UNATTACHED` pin directly above its declaration, below any decorator or attribute: the gate does not compare the version of a pin that stands elsewhere.
 
-**Unverified sources.** `lint`, `advise` and `check` can flag many more sources, most of them filled with `capture --fill`: in copies of two vaults 349 instead of 94, and 374 instead of 9. Nothing in the vault changes. The `research-verify` skill says how to clear a mark.
+**Unverified sources.** `lint`, `advise` and `check` can flag many more sources, most of them filled with `capture --fill`. In a copy of one vault they went from 94 to 349. In a copy of another they went from 9 to 374, counted with a prototype of the same rule. The rule changes no entry. The `research-verify` skill says how to clear a mark.
 
 **Templates.** `init --refresh-docs` does not update templates. Copy `verify-entry.md` and `probe-tool.md` from the plugin's `vault-template/` to `meta/prompt-templates/` of your vault.
 

@@ -1711,7 +1711,7 @@ export const COUPLINGS: Coupling[] = [
   ['.claude-plugin/plugin.json', 'package.json', 'the version (test/manifests.test.mjs)'],
   ['SECURITY.md', 'bin/lib/host-install.ts', 'the Codex package carries the guide that SECURITY.md links to', 'docs/CODEX.md'],
   ['SECURITY.md', 'bin/lib/host-install.ts', 'the Codex package carries the fine-tuning guide that SECURITY.md links to', 'docs/FINETUNING.md'],
-  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.30\.0",|      - run: git clone --depth 1 --branch v0\.30\.0 \S+ \S+)$/m],
+  ['package.json', 'docs/ADOPTING.md', 'the adopter CI clone pins the plugin version tag', /^(?:  "version": "0\.31\.0",|      - run: git clone --depth 1 --branch v0\.31\.0 \S+ \S+)$/m],
   ['docs/REFERENCE.md', 'docs/ADOPTING.md', 'the adopter guide repeats the seven qualified Claude Code wrapper names', /(?:\/research-vault:`: `|`(\/research-vault:))research-init`.*`\1research-search`.*`\1research-related`.*`\1research-lint`.*`\1research-compile`.*`\1research-obsidian`.*`\1research`/],
   ['skills/research-authoring/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs check and capture', /`check`, `capture`.*have no wrapper.*`node` launcher.*`research-authoring`|\.mjs" capture --type[\s\S]*?\.mjs" check --report --check <file>/],
   ['skills/research-claims-gate/SKILL.md', 'docs/ADOPTING.md', 'the adopter guide names the skill that runs gate', /`gate`, have no wrapper.*`node` launcher.*`research-claims-gate`|Run `gate evidence <draft>/],
