@@ -31,7 +31,7 @@ This release removes the long lesson format. Short lessons stay as they are. If 
 - Long lessons, reference documents, labs, checked tasks, quizzes, brands and recordings of a teaching workspace, with their guides, assets and store. `research-teach` teaches with short lessons only. There is no converter.
 - `teach attempt`, `teach cast`, `teach check`, `teach progress`, `teach readme` and `teach serve --labs`, with the flags that only long lessons used. The five verbs say that they were removed and exit 2.
 - `teach serve` and `teach export` leave out long pages. A short page that links to one is refused. `teach lint` names old folders that still hold pages.
-- The claims gate adds only the numbered pages of `short/` by itself. Name reference documents or the `README.md` of a workspace in `gates.globs` to have them reviewed. An existing verdict of a supported document stays while its reviewed inputs do.
+- The claims gate adds only the numbered pages of `short/` by itself. Name reference documents or the `README.md` of a workspace in `gates.globs` to have them reviewed. An existing verdict of a supported document stays while its reviewed inputs do. One exception: a changed `requirements.json` of a checked task no longer ends the verdict of its page, so review such a page again.
 - The fit gate, with `gate rubric` and `gate fit`, its hooks and its reader.
 - `host review codex --role lesson-reader`. Codex reviews claims only.
 - The list of teaching workspaces at the start of a session.
