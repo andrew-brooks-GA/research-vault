@@ -102,8 +102,8 @@ export function matchText(lines: readonly string[]): (quote: string) => Match | 
 // Page text reaches the agent here: screenText makes it one line with no hidden characters (S-11).
 const around = (lines: readonly string[], at: number, to: number = at) => screenText(lines.slice(Math.max(0, at - QUOTE_CONTEXT_START_OFFSET), to + QUOTE_CONTEXT_LINES).filter((line: string) => line.trim()).join(' / '), QUOTE_CONTEXT_CHARS_MAX);
 
-export function storedQuoteFinder(body: string, capturedVia?: unknown): ((quote: string) => Match | undefined) | undefined {
-  return hasStoredBody(body, capturedVia) ? matchText(body.split('\n')) : undefined;
+export function storedQuoteFinder(body: string, data?: Parameters<typeof hasStoredBody>[1]): ((quote: string) => Match | undefined) | undefined {
+  return hasStoredBody(body, data) ? matchText(body.split('\n')) : undefined;
 }
 
 export const quoteText = (item: unknown): string => soft(item && typeof item === 'object' ? ('quote' in item ? item.quote : undefined) : item);
@@ -149,7 +149,7 @@ export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown
   if (opts.runKey != null && !RUN_KEY.test(String(opts.runKey))) throw new Error('--run takes a run key: run- and six or more letters or digits');
   const now = opts.now || isoDay(clock);
   const mcpNotice = mcpSourceNotice(entry.data.captured_via);
-  const matchBody = storedQuoteFinder(entry.body, entry.data.captured_via);
+  const matchBody = storedQuoteFinder(entry.body, entry.data);
   const stored = matchBody !== undefined;
   const identity = sourceIdentity(entry);
   const bodyHash = identity.bodySha256.slice(0, BODY_HASH_HEX_DIGITS);

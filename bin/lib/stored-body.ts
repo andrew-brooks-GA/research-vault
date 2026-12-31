@@ -1,3 +1,5 @@
+import { sha256Tagged } from './hash.ts';
+
 const MIN_FENCE = 3; // at least three backticks
 const ASCII_PUNCTUATION = /[!-\/:-@\[-`{-~]/g;
 const TITLE_CONTROLS = /[\p{Cc}\u2028\u2029]+/gu;
@@ -23,9 +25,12 @@ export function sourceHeading(title: string): string {
 export const MIN_BODY_CHARS = 200;
 export const MCP_CAPTURE_PREFIX = 'mcp:';
 
+export function isMcpCapture(capturedVia: unknown): capturedVia is string {
+  return typeof capturedVia === 'string' && capturedVia.startsWith(MCP_CAPTURE_PREFIX);
+}
+
 function mcpServer(capturedVia: unknown): string | null {
-  return typeof capturedVia === 'string' && capturedVia.startsWith(MCP_CAPTURE_PREFIX)
-    ? capturedVia.slice(MCP_CAPTURE_PREFIX.length) : null;
+  return isMcpCapture(capturedVia) ? capturedVia.slice(MCP_CAPTURE_PREFIX.length) : null;
 }
 
 export function mcpSourceNotice(capturedVia: unknown): string | null {
@@ -41,7 +46,13 @@ export function bodyText(body: string): string {
   return end < 0 ? '' : body.slice(end + 1).trim();
 }
 
-export function hasStoredBody(body: string, capturedVia: unknown): boolean {
-  const text = bodyText(body);
-  return mcpServer(capturedVia) === null ? text.length >= MIN_BODY_CHARS : text.length > 0;
+type StoredBodyFields = Readonly<Record<string, unknown>>;
+
+export function hasStoredBody(body: string, data: StoredBodyFields = {}): boolean {
+  if (!isMcpCapture(data.captured_via)) return bodyText(body).length >= MIN_BODY_CHARS;
+  const text = body.trimStart();
+  // A literal item can consist entirely of a Markdown heading. A legacy title-only stub
+  // has the hash of the item it points to, not the hash of that heading.
+  const message = text.startsWith('# ') ? bodyText(text) : text;
+  return message.length > 0 || (body.length > 0 && sha256Tagged(body) === data.content_hash);
 }

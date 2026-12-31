@@ -33,7 +33,7 @@ function quoteFaults(added: Proposal['added'], finished: ProposalEvidence['finis
     const id = addedSource(finished, value.page);
     const source = sources.get(id);
     if (!source) throw new Error('missing research quote source');
-    if (!finders.has(id)) finders.set(id, storedQuoteFinder(source.body, source.data.captured_via));
+    if (!finders.has(id)) finders.set(id, storedQuoteFinder(source.body, source.data));
     const quote = quoteText(value);
     return quoteRefusal(quote) || !finders.get(id)?.(quote) ? [{ kind: 'added', index, code: 'quote-not-found' }] : [];
   });

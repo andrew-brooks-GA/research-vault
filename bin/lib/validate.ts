@@ -86,10 +86,12 @@ export function assertFieldShapes(data: Fields): asserts data is ShapedFields {
   if (errors.length) throw Object.assign(new Error(errors.join('; ')), { code: 'FIELD_SHAPE' });
 }
 
+export const CONTROLLED_VALUE = 'CONTROLLED_VALUE';
+
 function check(schema: TaxonomySchema, field: string, key: string, value: unknown) {
   if (!isAllowedValue(schema, key, value)) {
     const allow = allowedValues(schema, key);
-    throw new Error(`unknown ${field}: ${value} (allowed: ${allow.join(', ')})`);
+    throw Object.assign(new Error(`unknown ${field}: ${value} (allowed: ${allow.join(', ')})`), { code: CONTROLLED_VALUE });
   }
 }
 

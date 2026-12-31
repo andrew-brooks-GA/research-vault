@@ -9,13 +9,10 @@ import { readFileSync } from 'node:fs';
 import { join, relative, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
-import { manifestCollector, isUnverifiedSource } from '../lib/manifest.ts';
-import { advisoryReading } from '../lib/manifest-stamp.ts';
-import { excerptProblems } from '../lib/excerpt.ts';
-import { matchingIds, scanVault } from '../lib/vault-scan.ts';
+import { advisoryReading, liveReading } from '../lib/manifest-stamp.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
-import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
+import { checkCitations, checkProse } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
 import { langFor, codeFiles, codePathsRoot, findWorkingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { ledgerReader } from '../lib/gate-ledger.ts';
@@ -35,7 +32,7 @@ import { JSON_INDENT } from '../lib/units.ts';
 
 type FileReport = { file: string } & (
   | { code: true; rows: readonly ReportRow<CodeRow>[]; skipped?: never }
-  | { code?: false; rows: readonly ReportRow<ProseRow>[]; skipped?: ReturnType<typeof extractCitationsDetailed>['skipped'] }
+  | { code?: false; rows: readonly ReportRow<ProseRow>[]; skipped?: ReturnType<typeof checkProse>['skipped'] }
 );
 type Row = FileReport['rows'][number];
 type Versions = Readonly<ReturnType<typeof readVersions>>;
@@ -183,15 +180,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
     patterns.push(glob);
   }
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null, cwd });
-  let reading;
-  if (args.check) {
-    const collector = manifestCollector(clock, excerptProblems(vaultPath).problemOf);
-    const unverifiedSources = matchingIds(({ data }) => isUnverifiedSource(data));
-    scanVault(vaultPath, [collector.consume, unverifiedSources.consume]);
-    reading = { manifest: collector.finish(), unverifiedSources: unverifiedSources.finish() };
-  } else {
-    reading = advisoryReading(vaultPath, clock);
-  }
+  const reading = args.check ? liveReading(vaultPath, clock) : advisoryReading(vaultPath, clock);
   const { entries } = reading.manifest;
   const unverified = new Set(reading.unverifiedSources);
   const now = textFlag(args, 'now') || isoDay(clock);
@@ -260,8 +249,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
       const decision = root === null ? null : teachGate.gateStatus(root, abs, { content, vaultPath, ledger, code: { lang, versions } });
       return { file, code: true, rows: withCodeApproval(codeRowsWithUnits(rows, links, codeUnits(text, lang)), decision) };
     }
-    const { citations, skipped } = extractCitationsDetailed(text);
-    return { file, rows: checkCitations(citations, entries, schema, now, unverified), skipped };
+    return { file, ...checkProse(text, entries, schema, now, unverified) };
   });
   const summary = tally(perFile);
 

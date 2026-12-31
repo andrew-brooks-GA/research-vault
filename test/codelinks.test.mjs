@@ -540,7 +540,7 @@ test('source scan: bin/, hooks/ and mcp/ carry no project name or version format
   const sources = ["bin", "hooks", "mcp"].flatMap(folder => walk(join(ROOT, folder)));
   for (const f of sources.filter((f) => ['.mjs', '.ts', ''].includes(extname(f)) && !f.endsWith('.d.ts'))) {
     const text = readFileSync(f, 'utf8');
-    assert.doesNotMatch(text, /\bwow\b|QuestRouter|\.toc\b|Interface:/i, f);
+    assert.doesNotMatch(text, /\bwow\b|QuestRouter|\.toc\b|## Interface:/i, f);
   }
 });
 

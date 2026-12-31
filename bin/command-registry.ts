@@ -32,6 +32,7 @@ export const commandRegistry: readonly Command[] = [
   { name: 'host', load: () => import('./commands/host.ts'), options: ['at cwd draft effort extra model out part replies role timeout', 'dry-run final without-hooks'] },
   { name: 'trust', load: () => import('./commands/trust.ts'), options: ['', 'revoke show yes'] },
   { name: 'research', load: () => import('./commands/research.ts'), options: ['question slots store-text live-check give-up', 'unless-verdict'] },
+  { name: 'api', load: () => import('./commands/api.ts'), options: ['', ''] },
 ];
 
 export function commandUsage(registry: readonly Command[]): string {

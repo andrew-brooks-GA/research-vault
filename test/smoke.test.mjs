@@ -19,7 +19,7 @@ test('CLI prints usage and exits 0 with no args', () => {
 });
 
 const usageText = 'research-vault <command> [options]\n' +
-  'commands: init|lint|capture|verify|search|related|manifest|compile|advise|doctor|obsidian|refresh|export|check|gate|teach|embed|host|trust|research\n';
+  'commands: init|lint|capture|verify|search|related|manifest|compile|advise|doctor|obsidian|refresh|export|check|gate|teach|embed|host|trust|research|api\n';
 
 test('CLI usage lists the registry commands in their original order', (t) => {
   const cwd = tmpVault('rv-no-command-');

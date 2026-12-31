@@ -152,7 +152,7 @@ function namesPage(run: string, vault: string, candidate: Candidate, { pages, ro
   if (!row || !page || row.status === 'failed') return false;
   if ('line' in against) {
     const source = boundSource(vault, candidate, row.sourceId);
-    return source !== 'changed' && hasStoredBody(source.body, source.data.captured_via) && against.line <= source.body.split('\n').length;
+    return source !== 'changed' && hasStoredBody(source.body, source.data) && against.line <= source.body.split('\n').length;
   }
   const at = page.claims.findIndex(claim => claim.n === against.claim);
   const saved = boundRunFile(run, candidate, quotesFile(against.page));

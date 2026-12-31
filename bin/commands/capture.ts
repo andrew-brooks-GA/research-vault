@@ -2,16 +2,14 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { displayPath } from '../lib/containment.ts';
-import { loadSchema } from '../lib/schema.ts';
 import { buildManifest } from '../lib/manifest.ts';
 import { rebuildManifest } from '../lib/manifest-stamp.ts';
 import { hasVaultContent, resolveVault, reportFallback } from '../lib/resolve.ts';
-import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
 import { parseFrontmatter } from '../lib/frontmatter.ts';
-import { captureEntry, dedupState, ID_TAKEN, isPublicationCollision, manifestRepair, prepareEntry, writePreparedEntry } from '../lib/capture-entry.ts';
+import { captureDefaults, captureEntry, dedupState, ID_TAKEN, isPublicationCollision, manifestRepair, prepareEntry, writePreparedEntry } from '../lib/capture-entry.ts';
 import type { SavedCapture } from '../lib/capture-entry.ts';
 import { commandLockWait, removeWriterLock, reportWriteRefusal, writeToVault } from '../lib/writer-lock.ts';
 import type { HeldVault, LockRefusal } from '../lib/writer-lock.ts';
@@ -262,18 +260,6 @@ async function lockedBatch(vault: VaultRoot, clock: Date | undefined, work: (hel
   return { ...emptyBatch([batchFailed(-1, outcome.refused.line)]), lockRefusal: outcome.refused };
 }
 
-function captureDefaults(cwd: string): Record<string, unknown> {
-  try {
-    const hit = loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) });
-    return hit ? (hit.config.defaults || {}) : {};
-  } catch (error) {
-    const errorRecord: Record<string, unknown> = isRecord(error) ? error : {};
-    const text = displayDiagnostic(`${errorRecord.message}`);
-    process.stderr.write(`research-vault: capture defaults ignored: ${text}\n`);
-    return {};
-  }
-}
-
 type Args = ReturnType<typeof parseArgs>;
 
 function printJson(value: unknown): void {
@@ -421,7 +407,11 @@ async function runSingle(args: Args): Promise<number> {
   const cwd = textFlag(args, 'cwd') ?? process.cwd();
   const resolved = resolveVault({ flag: args.vault ?? null, cwd });
   reportFallback(resolved);
-  const defaults = captureDefaults(cwd);
+  const defaults = captureDefaults(cwd, error => {
+    const errorRecord: Record<string, unknown> = isRecord(error) ? error : {};
+    const text = displayDiagnostic(`${errorRecord.message}`);
+    process.stderr.write(`research-vault: capture defaults ignored: ${text}\n`);
+  });
   const contentFile = textFlag(args, 'content-file');
   const cfBuf = contentFile ? readFileSync(contentFile) : null;
   const defaultTopics = defaults.topics;

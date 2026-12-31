@@ -167,6 +167,12 @@ function storedReading(vaultPath: string): ManifestReading | null {
 
 type AdvisoryOptions = { onMalformed?: OnMalformed | undefined };
 
+export function liveReading(vaultPath: string, clock: Date, options?: AdvisoryOptions): ManifestReading {
+  const collector = readingCollector(clock, excerptProblems(vaultPath));
+  scanVault(vaultPath, [collector.consume], options);
+  return collector.finish();
+}
+
 export function advisoryReading(vaultPath: string, now: unknown = new Date(), options?: AdvisoryOptions): ManifestReading {
   const clock = manifestClock(now);
   try {
@@ -175,9 +181,7 @@ export function advisoryReading(vaultPath: string, now: unknown = new Date(), op
   } catch {
     // A stamp is optional. Let the normal build report any entry errors.
   }
-  const collector = readingCollector(clock, excerptProblems(vaultPath));
-  scanVault(vaultPath, [collector.consume], options);
-  return collector.finish();
+  return liveReading(vaultPath, clock, options);
 }
 
 export function advisoryManifest(vaultPath: string, now: unknown = new Date(), options?: AdvisoryOptions): Manifest {

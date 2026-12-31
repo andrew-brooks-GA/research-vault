@@ -135,7 +135,7 @@ const callLimit = ({ evidenceCallLimit }: EvidenceOptions): number =>
 // A page's source entry: its frontmatter, and its body when that holds enough text to read.
 type PageSource = { body: string | undefined; data: Record<string, unknown> };
 const pageSource = ({ body, data }: { body: string; data: Record<string, unknown> }): PageSource =>
-  ({ body: hasStoredBody(body, data.captured_via) ? body : undefined, data });
+  ({ body: hasStoredBody(body, data) ? body : undefined, data });
 
 function storedSource(vault: string, row: FinalRow): PageSource | undefined {
   if (row.status === 'failed') return;

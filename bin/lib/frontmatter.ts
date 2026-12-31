@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { isMcpCapture } from './stored-body.ts';
 
 export const QUOTED_SCALAR_MIN_LENGTH = 2;
 
@@ -8,7 +9,7 @@ export const QUOTED_SCALAR_MIN_LENGTH = 2;
 // maps (verifications), one nested map (subject), and top-level block scalars (| and >).
 // Double-quoted scalars decode \n, \r, \\, and \" escapes.
 
-const FRONTMATTER_RE = /^﻿?---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
+const FRONTMATTER_RE = /^﻿?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n)?([\s\S]*)$/;
 const BLOCK_HEADER = /^([|>])(?:([1-9])([-+])?|([-+])([1-9])?)?$/;
 
 // Raw source lines per top-level key, recorded by the parser so a rewrite can leave keys it
@@ -141,11 +142,11 @@ function keyOf(key: string) {
 }
 
 export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedValue>; body: string } {
-  const match = FRONTMATTER_RE.exec(text.replace(/\r\n/g, '\n'));
+  const match = FRONTMATTER_RE.exec(text);
   if (!match) throw new Error('missing or malformed frontmatter');
   const [, fm, body] = match;
   if (fm === undefined || body === undefined) throw new Error('parseFrontmatter: expected frontmatter and body captures');
-  const lines = fm.split('\n');
+  const lines = fm.split(/\r?\n/);
   const data: FrontmatterData<ParsedValue> = {};
   const raw: RawFrontmatter<ParsedValue> = {};
   let lastLines = null;
@@ -226,7 +227,7 @@ export function parseFrontmatter(text: string): { data: FrontmatterData<ParsedVa
     raw[key] = { lines: lastLines, value: structuredClone(value) };
   }
   Object.defineProperty(data, RAW, { value: raw, enumerable: false });
-  return { data, body };
+  return { data, body: isMcpCapture(data.captured_via) ? body : body.replace(/\r\n/g, '\n') };
 }
 
 function emitScalar(value: unknown, flow: boolean = false): string {
@@ -314,6 +315,6 @@ export function serializeFrontmatter(data: FrontmatterData<unknown>, body: strin
     }
   }
   out.push('---');
-  const text = out.join('\n') + '\n' + (body.startsWith('\n') ? body.slice(1) : body);
-  return text.replace(/\r/g, '');
+  const header = out.join('\n').replace(/\r/g, '') + '\n';
+  return header + (isMcpCapture(data.captured_via) ? body : (body.startsWith('\n') ? body.slice(1) : body).replace(/\r/g, ''));
 }

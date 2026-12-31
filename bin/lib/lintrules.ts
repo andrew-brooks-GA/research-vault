@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { basename, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { walkEntries, readEntry, assertEntryLinkInside, FOLDER_TYPE, writeAtomic, UTF16_BOM } from './fsutil.ts';
+import { isMcpCapture } from './stored-body.ts';
 import { loadSchema, stageAllowedInFolder, fieldOrder } from './schema.ts';
 import { parseFrontmatter, serializeFrontmatter, QUOTED_SCALAR_MIN_LENGTH } from './frontmatter.ts';
 import { CONTROLLED_FIELDS, VERIFICATION_CONTROLLED_FIELDS, isAllowedValue, fieldShapeErrors } from './validate.ts';
@@ -169,7 +170,8 @@ function lintPass(vaultPath: string, schema: VaultSchema, { onEntry, excerpts }:
     }
     const { raw, firstRead, parsed } = source;
     if (raw.charCodeAt(0) === UTF16_BOM) add(abs, 'ENCODING_BOM', 'file has a UTF-8 BOM');
-    if (/\r/.test(raw)) add(abs, 'ENCODING_CRLF', 'file has CRLF line endings');
+    const header = 'entry' in parsed && isMcpCapture(parsed.entry.data.captured_via) ? raw.slice(0, raw.length - parsed.entry.body.length) : raw;
+    if (/\r/.test(header)) add(abs, 'ENCODING_CRLF', 'file has CRLF line endings');
     if (/\u00C3\u00A2\u00E2\u201A\u00AC/.test(raw)) add(abs, 'ENCODING_MOJIBAKE', 'double-encoded UTF-8 detected');
     if ('error' in parsed) {
       add(abs, 'PARSE', parsed.error);

@@ -238,6 +238,12 @@ Optional, for a vault whose repo binding sets `"embedding": { "url": "...", "mod
 
 See [`docs/FINETUNING.md`](docs/FINETUNING.md) for the export format and intended pipeline.
 
+## Versioned vault interface
+
+`research-vault api v1` uses the normal vault resolver, including acknowledgement for outside project bindings. Search and read can return private entries, and check uses document text supplied by the caller. Titles and text returned by the interface are material. Tool descriptions tell clients to treat them that way.
+
+Passing the complete text of a cited item authorizes capture. The caller reads it through the connected MCP server. The interface opens no network connection. Capture takes the vault writer lock, applies its blocklist and adds a labelled source. It has no operation for overwriting or deleting entries, verifying them, removing private labels or recording verdicts. A capture stores the supplied text as the body, including the item's line endings. The capture row records the day and agent authorship.
+
 ## Codex integration
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 

@@ -48,6 +48,8 @@ The CLI commands `export` and `embed` omit entries labelled private and entries 
 
 For a source marked `captured_via: mcp:<name>`, read the item again through that server and record the result with `verify --id <id> --method <method> --result <result> --by-id <agent>`. You can check quotes against the stored message with `verify --quotes`.
 
+Use `research-vault api v1` to list the versioned operations for a project. To save a cited item that Codex read through a connected MCP server, pass the title, server name, address or item id, and complete text to `api v1 capture` on standard input as one JSON object. The calling agent reads the service and treats returned titles and text as material. The vault interface saves the supplied text in a labelled source, without contacting the service. See [Versioned vault interface](REFERENCE.md#versioned-vault-interface).
+
 ## Claims review
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 

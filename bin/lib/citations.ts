@@ -173,6 +173,11 @@ export function checkCitations(citations: readonly Citation[], entries: readonly
   return checkIndexedCitations(citations, citationIndex(entries).select(citations), schema, now, unverified);
 }
 
+export function checkProse(text: string, entries: readonly CitationEntry[], schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string>) {
+  const { citations, skipped } = extractCitationsDetailed(text);
+  return { rows: checkCitations(citations, entries, schema, now, unverified), skipped };
+}
+
 export function checkIndexedCitations(citations: readonly Citation[], { byId, byUrl, bySourceUrl }: ReturnType<ReturnType<typeof citationIndex>['select']>,
   schema: Parameters<typeof staleness>[1], now: string | number | Date, unverified: ReadonlySet<string> = new Set<string>(), charge?: CitationWork,
 ): CitationRow[] {

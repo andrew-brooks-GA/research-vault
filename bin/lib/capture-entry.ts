@@ -20,6 +20,7 @@ import { assertInsideVault, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { errorCode } from './unknowns.ts';
 import type { HeldVault } from './writer-lock.ts';
 import { isoDay } from './time.ts';
+import { loadProjectConfig } from './projectconfig.ts';
 
 type EntryType = keyof typeof TYPE_FOLDER;
 type CaptureOptions = Readonly<Record<string, unknown>> & { pluginRoot?: string | undefined };
@@ -41,6 +42,7 @@ type CaptureData = {
   stage: string;
   topics: (string | undefined)[];
   status: 'active';
+  private?: true;
   related: string[];
   volatility: string;
   verifications: { date: string; by_type: 'agent'; by_id: string; method: 'captured'; result: 'confirmed'; notes: string }[];
@@ -77,6 +79,8 @@ type CaptureContext = {
   pending?: readonly PendingEntry[];
   manifestEntries?: readonly ManifestEntry[];
   readRows?: () => readonly ManifestEntry[];
+  blocklist?: ReturnType<typeof loadBlocklist>;
+  verbatimLists?: boolean;
   ignoreExisting?: boolean;
   now?: Date;
 };
@@ -88,6 +92,15 @@ type PreparedEntry =
 type Prepared = Extract<PreparedEntry, { dedup: null }>;
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+export function captureDefaults(cwd: string, onError?: (error: unknown) => void): Record<string, unknown> {
+  try { return loadProjectConfig(cwd, { schema: loadSchema(PLUGIN_ROOT) })?.config.defaults ?? {}; }
+  catch (error) {
+    if (!onError) throw error;
+    onError(error);
+    return {};
+  }
+}
 
 function loadSkeleton(pluginRoot: string, type: EntryType): string {
   try { return readFileSync(join(pluginRoot, 'vault-template', 'meta', 'entry-skeletons', `${type}.md`), 'utf8').trimEnd(); }
@@ -141,6 +154,10 @@ function hasTypeFolder(type: unknown): type is keyof typeof TYPE_FOLDER {
 
 export const ID_TAKEN = 'ID_TAKEN';
 
+export function takenEntryFolder(vaultPath: string, id: EntryId, hasEntryName = entryNameExists): string | undefined {
+  return Object.values(TYPE_FOLDER).find(folder => hasEntryName(entryPath(vaultPath, folder, id)));
+}
+
 export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: CaptureContext = {}): PreparedEntry {
   // JSON plans share the CLI's scalar semantics, including numeric versions and identities.
   const raw = { ...options };
@@ -166,7 +183,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   if (opts.type === 'source' && !opts.url) throw new Error('source requires url');
   // The source blocklist (spec 32): refused before the dedup check; --force records the override. The
   // refusal shows the row's fields through screenText (S-11): one line each, no hidden characters.
-  const hit = opts.type === 'source' ? matchBlock(loadBlocklist(vaultPath), opts.url) : null;
+  const hit = opts.type === 'source' ? matchBlock(ctx.blocklist ?? loadBlocklist(vaultPath), opts.url) : null;
   if (hit && !opts.force) throw new Error(`blocked source: ${screenText(hit.pattern)} (${screenText(hit.scope)}): ${screenText(hit.reason)}; --force captures anyway`);
   if (opts.type === 'note' && !(opts.sources && String(opts.sources).length)) throw new Error('note requires sources');
   if (opts.type === 'synthesis' && !(opts.contributingIds && String(opts.contributingIds).length)) throw new Error('synthesis requires contributingIds');
@@ -216,7 +233,7 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   const path = entryPath(vaultPath, folder, id);
   // Ids are vault-wide: a title that slugs to an id already used in another folder collides too.
   const hasEntryName = type === 'source' ? existsSync : entryNameExists;
-  const taken = ctx.ignoreExisting ? undefined : Object.values(TYPE_FOLDER).find((candidateFolder: string) => hasEntryName(entryPath(vaultPath, candidateFolder, id)));
+  const taken = ctx.ignoreExisting ? undefined : takenEntryFolder(vaultPath, id, hasEntryName);
   const pendingMatch = !ctx.ignoreExisting && !taken ? pending.find((stagedEntry: PendingEntry) => stagedEntry.id === id) : undefined;
   const where = taken || pendingMatch?.folder;
   if (!ctx.ignoreExisting && where) {
@@ -228,11 +245,13 @@ export function prepareEntry(vaultPath: string, options: CaptureOptions, ctx: Ca
   }
   const stage = schema.taxonomy.stage_by_folder[folder];
   if (!stage) throw new Error('prepareEntry: expected a stage for the entry folder');
+  const list = (value: unknown): string[] => ctx.verbatimLists && Array.isArray(value) && value.every((item: unknown): item is string => typeof item === 'string')
+    ? value : csvList(value);
   const data: CaptureData = {
     title: opts.title, type, created: now,
-    domain: opts.domain ? csvList(opts.domain) : ['software-engineering'],
+    domain: opts.domain ? list(opts.domain) : ['software-engineering'],
     stage: stage.default,
-    topics: csvList(opts.topics).map((topic: string) => Object.hasOwn(schema.taxonomy.topic_aliases, topic) ? schema.taxonomy.topic_aliases[topic] : topic),
+    topics: list(opts.topics).map((topic: string) => Object.hasOwn(schema.taxonomy.topic_aliases, topic) ? schema.taxonomy.topic_aliases[topic] : topic),
     status: 'active', related: csvList(opts.related),
     volatility: opts.volatility || 'slow',
     verifications: [{ date: now, by_type: 'agent', by_id: opts.byId || '', method: 'captured', result: 'confirmed', notes: hit ? `captured with --force past the blocklist: ${hit.pattern} (${hit.scope}): ${hit.reason}` : '' }],

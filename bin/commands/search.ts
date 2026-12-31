@@ -2,12 +2,12 @@ import { statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSchema } from '../lib/schema.ts';
-import { manifestCollector, matchRows } from '../lib/manifest.ts';
-import { excerptProblems } from '../lib/excerpt.ts';
-import { scanVault } from '../lib/vault-scan.ts';
+import { matchRows } from '../lib/manifest.ts';
+import { searchVault } from '../lib/search.ts';
+import type { ManifestRow, SearchQuery } from '../lib/search.ts';
 import { advisoryManifest } from '../lib/manifest-stamp.ts';
 import { malformedNotice } from '../lib/malformed.ts';
-import type { MalformedEntry, OnMalformed } from '../lib/malformed.ts';
+import type { MalformedEntry } from '../lib/malformed.ts';
 import { resolveVault } from '../lib/resolve.ts';
 import { staleness, supersededReason } from '../lib/stale.ts';
 import { appendUsage, USAGE_LOG } from '../lib/usagelog.ts';
@@ -23,66 +23,23 @@ import { EXIT_OK, EXIT_FAIL, EXIT_ERROR } from '../lib/exit-codes.ts';
 import { isoDay } from '../lib/time.ts';
 import { JSON_INDENT } from '../lib/units.ts';
 
-type StalenessRow = Parameters<typeof staleness>[0] & { authority_tier?: unknown };
-type SearchQuery = Parameters<typeof matchRows>[1] & { now?: string | Date | undefined; usageNow?: unknown; onMalformed?: OnMalformed };
-type ManifestRow = ReturnType<typeof advisoryManifest>['entries'][number];
 type SemanticHit = { score: number; chunk: { index: number; start: number; end: number; total: number } };
 type RankedRow = ManifestRow & SemanticHit;
+type StalenessRow = Parameters<typeof staleness>[0] & { authority_tier?: unknown };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REFUSAL_TEXT_MAX = 4096;
-const FRESH_UNASSESSABLE_RANK = 2;
 const SEMANTIC_RESULT_DEFAULT_LIMIT = 10;
 const SEMANTIC_SCORE_DECIMAL_PLACES = 2;
 
 export { matchRows };
 
-export const SORTS: readonly unknown[] = ['authority', 'fresh'];
-
-// Spec 23: `authority` orders by the taxonomy's tier array, untiered rows last; `fresh` orders fresh, stale,
-// not assessable. Ties keep their incoming (manifest) order. Pure: a new array, no file read.
-export function sortRows<Row extends StalenessRow>(rows: readonly Row[], by: unknown, schema: Parameters<typeof staleness>[1] & { taxonomy: { authority_tier: readonly unknown[] } }, now?: Date): Row[] {
-  if (!SORTS.includes(by)) throw new Error(`--sort must be ${SORTS.join(' or ')}`);
-  const tiers: readonly unknown[] = schema.taxonomy.authority_tier;
-  let key: (row: Row) => number;
-  if (by === 'authority') {
-    key = (row: Row) => { const i = tiers.indexOf(row.authority_tier); return i < 0 ? tiers.length : i; };
-  } else {
-    if (now === undefined) throw new Error('sortRows: the fresh sort needs now');
-    key = (row: Row) => { const staleState = staleness(row, schema, now); return staleState === false ? 0 : staleState === null ? FRESH_UNASSESSABLE_RANK : 1; };
-  }
-  return [...rows].sort((left: Row, right: Row) => key(left) - key(right));
-}
+export { searchVault, sortRows, SORTS } from '../lib/search.ts';
 
 // The text line's suffix: the tier or `no tier`, then `fresh` or `stale` when the volatility window is known.
 export function annotate(row: StalenessRow, schema: Parameters<typeof staleness>[1], now: Date): string {
   const staleState = staleness(row, schema, now);
   return `(${textValue(row.authority_tier || 'no tier')}${staleState === null ? '' : staleState === false ? ', fresh' : ', stale'})`;
-}
-
-export function searchVault(vaultPath: string, filters: SearchQuery & { body?: string | undefined; includeSuperseded?: unknown; sort?: unknown }, pluginRoot: string = PLUGIN_ROOT): ManifestRow[] {
-  const schema = loadSchema(pluginRoot, { vaultPath });
-  const { onMalformed } = filters;
-  let rows: ManifestRow[];
-  const bodyMatches = new Map<string, boolean>();
-  // --body uses live manifest rows and body matches from the same read.
-  if (filters.body) {
-    const needle = filters.body.toLowerCase();
-    const now = filters.usageNow === undefined ? new Date() : filters.usageNow;
-    const collector = manifestCollector(now, excerptProblems(vaultPath).problemOf);
-    scanVault(vaultPath, [collector.consume, ({ id, body }) => {
-      bodyMatches.set(id, (body || '').toLowerCase().includes(needle));
-    }], { onMalformed });
-    rows = collector.finish().entries;
-  } else {
-    rows = advisoryManifest(vaultPath, filters.usageNow, { onMalformed }).entries;
-  }
-  // Validity gate: superseded entries are retired from search; traversal (`related`) still sees them.
-  if (!filters.includeSuperseded) rows = rows.filter((row: ManifestRow) => row.status !== 'superseded');
-  rows = matchRows(rows, filters, schema.taxonomy.topic_aliases);
-  if (filters.body) rows = rows.filter(row => bodyMatches.get(row.id));
-  if (filters.sort !== undefined) rows = sortRows(rows, filters.sort, schema, new Date(filters.now || isoDay(new Date())));
-  return rows;
 }
 
 // Spec 34: the stale multiplier on a semantic score. ponytail: one constant; make it a binding key if vaults disagree.
