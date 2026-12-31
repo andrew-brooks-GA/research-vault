@@ -1,6 +1,6 @@
 import { join, dirname } from 'node:path';
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs';
-import { resolveVault } from '../lib/resolve.ts';
+import { assertVaultFolder, resolveVault } from '../lib/resolve.ts';
 import { buildExport, privateExportCount } from '../lib/exportjsonl.ts';
 import { TYPE_FOLDER, writeAtomic } from '../lib/fsutil.ts';
 import { EMBEDDING_REQUEST_FAILED, INDEX, embeddingGate, embedTexts, invalidVectorError } from '../lib/embed.ts';
@@ -22,6 +22,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   if (!gate) return EXIT_FAIL;
   const { cfg, display } = gate;
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
+  assertVaultFolder(vaultPath);
   const windows = buildExport(vaultPath, {
     scope: Object.keys(TYPE_FOLDER), activeOnly: true, includeBodies: true, ackDataEgress: true,
     includePrivate: args['include-private'] === true,

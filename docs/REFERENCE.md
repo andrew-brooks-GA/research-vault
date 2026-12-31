@@ -26,6 +26,8 @@ Tooling and vault data are separate by default. Retain and back up your vault fo
 
 The config pointer is in `$XDG_CONFIG_HOME/research-vault/config.json` (else `~/.config/research-vault/config.json`) on Linux, `~/Library/Application Support/research-vault/config.json` on macOS, and `%APPDATA%\research-vault\config.json` (else `~\AppData\Roaming\research-vault\config.json`) on Windows.
 
+Use `research-vault init` to create the vault folder. When the selected folder is missing, `capture` for a single entry or ordinary batch, `lint` in write mode, `manifest --rebuild`, `compile`, `obsidian`, `embed` and both forms of `search` exit 2 with `no vault folder at <path>; research-vault init creates one`.
+
 ## Skills and slash commands (Claude Code)
 
 Each skill's description says when it applies.

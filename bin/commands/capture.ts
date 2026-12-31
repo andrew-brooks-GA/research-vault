@@ -4,7 +4,7 @@ import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { displayPath } from '../lib/containment.ts';
 import { buildManifest } from '../lib/manifest.ts';
 import { rebuildManifest } from '../lib/manifest-stamp.ts';
-import { hasVaultContent, resolveVault, reportFallback } from '../lib/resolve.ts';
+import { assertVaultFolder, hasVaultContent, resolveVault, reportFallback } from '../lib/resolve.ts';
 import { fetchSource, networkAllowed } from '../lib/fetchsource.ts';
 import { HTTP_ERROR_MIN } from '../lib/http-status.ts';
 import { blockedSourceMessage, loadBlocklist, sourceBlockCheck, SOURCE_BLOCKED } from '../lib/blocklist.ts';
@@ -100,6 +100,7 @@ function mdSpec(dir: string, name: string, storeBody: unknown) {
 }
 
 export async function ingest(vaultPath: VaultRoot, path: string, cliOpts: IngestOptions = {}): Promise<BatchReply> {
+  assertVaultFolder(vaultPath);
   const specs: unknown[] = [], errors: BatchError[] = [];
   if (statSync(path).isDirectory()) {
     readdirSync(path).filter((filename: string) => filename.endsWith('.md')).sort().forEach((name: string, index: number) => {

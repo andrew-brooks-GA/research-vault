@@ -5,7 +5,7 @@ import { buildManifest } from '../lib/manifest.ts';
 import { entryNote, codeNote, moc, graphSettings } from '../lib/obsidianview.ts';
 import { loadProjectConfig } from '../lib/projectconfig.ts';
 import { codeFiles, extractCodeLinks, langFor } from '../lib/codelinks.ts';
-import { resolveVault } from '../lib/resolve.ts';
+import { assertVaultFolder, resolveVault } from '../lib/resolve.ts';
 import { assertInsideVault, escapePathControls, isInside, mayBeInside, VAULT_PATH_OUTSIDE } from '../lib/containment.ts';
 import { ENTRY_FOLDERS } from '../lib/fsutil.ts';
 import { loadSchema } from '../lib/schema.ts';
@@ -98,6 +98,7 @@ export function obsidianView(vaultPath: string, outDir: string = '_obsidian', { 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
   const now = new Date();
   const { path: vaultPath } = resolveVault({ flag: args.vault ?? null });
+  assertVaultFolder(vaultPath);
   const view = obsidianView(vaultPath, textFlag(args, 'out') || '_obsidian', { now });
   process.stdout.write(`wrote Obsidian view for ${view.entries} entries${view.code ? ` and ${view.code} code file(s)` : ''} → ${view.out}/\n`);
   return EXIT_OK;

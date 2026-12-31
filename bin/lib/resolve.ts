@@ -6,7 +6,7 @@ import { configPath, isBindingAcknowledged } from './trust.ts';
 import { TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { loadSchema } from './schema.ts';
 import { loadProjectConfig, PROJECT_CONFIG_FILENAME } from './projectconfig.ts';
-import { compareContainment, compareVaultLocations, mayBeInside, realLocation } from './containment.ts';
+import { compareContainment, compareVaultLocations, displayPath, mayBeInside, realLocation } from './containment.ts';
 import { isRecord, parseJson } from './unknowns.ts';
 import { HEX_RADIX, UNICODE_ESCAPE_DIGITS } from './units.ts';
 
@@ -202,6 +202,12 @@ export function reportFallback({ path: vaultPath, source }: { path: string; sour
   if (source !== 'config' && source !== 'default') return;
   const from = source === 'config' ? 'the user config' : 'the OS default';
   stream.write(`research-vault: no .research-vault.json found from the working directory; writing to ${vaultPath} (from ${from})\n`);
+}
+
+export function assertVaultFolder(vaultPath: string): void {
+  if (!statSync(vaultPath, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`no vault folder at ${displayPath(vaultPath)}; research-vault init creates one`);
+  }
 }
 
 const VAULT_MARKERS = ['AGENTS.md', 'taxonomy.json', 'README.md', 'CLAUDE.md', 'GEMINI.md', 'meta'];

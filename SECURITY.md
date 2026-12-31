@@ -48,6 +48,8 @@ Binding lookup by the hooks and by every command except `trust` reads a `.resear
 
 ## Local writers
 
+The shared vault writer checks that the vault folder exists before taking its lock. URL-list ingest, `embed` and semantic search check for the folder before sending requests.
+
 Single capture, batch capture, excerpt capture, source fill, writes from verification and lint, the post-edit hook, manifest rebuilds, vault scaffolding, stored replay, `capture` of the vault interface and research steps share `.capture-operations/writer.lock`. The writer requests mode 0700 when creating `.capture-operations`. Give every user who writes to a shared vault write access to that directory. The diagnostic in `owner.json` records the operation, start time, optional host, PID, a unique token and, where available, the Linux process identity. Treat the record as unauthenticated. The commands and hook follow the waits described under [writer lock recovery](docs/REFERENCE.md#writer-lock-recovery).
 
 A writer can clear the lock when it can establish that its holder ended, even when the lock wait is zero. That check rests on four assumptions.

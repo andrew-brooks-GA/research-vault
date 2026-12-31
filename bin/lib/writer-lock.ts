@@ -9,7 +9,7 @@ import { assertInsideVault, VAULT_PATH_OUTSIDE } from './containment.ts';
 import { writeAtomic } from './fsutil.ts';
 import { shellQuote } from './host-install.ts';
 import { isProcessIdentity, presence, processIdentity, recordedProcess } from './process-identity.ts';
-import { hasVaultContent } from './resolve.ts';
+import { assertVaultFolder, hasVaultContent } from './resolve.ts';
 import type { VaultRoot } from './resolve.ts';
 import { screenText, WORKSPACE_TEXT_MAX } from './screen.ts';
 import { secretSafe } from './secrets.ts';
@@ -539,6 +539,7 @@ export type VaultWrite<Result> = { refused: LockRefusal; result?: undefined } | 
 
 export async function writeToVault<Result>(vault: VaultRoot, operationId: string, work: (held: HeldVault) => Result | Promise<Result>,
   wait: LockWait = {}): Promise<VaultWrite<Result>> {
+  assertVaultFolder(vault);
   const acquired = await waitForWriterLock(vault, operationId, { waitMs: commandLockWait(), ...wait });
   if (acquired.stage !== undefined) return { refused: lockRefusal(vault, acquired) };
   return { result: await underWriterLock(acquired, work) };
