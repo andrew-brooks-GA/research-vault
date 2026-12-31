@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, readdirSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { testEnv } from './helpers.mjs';
 import { ID_RE } from '../bin/lib/citations.ts';
 import * as codelinks from '../bin/lib/codelinks.ts';
@@ -18,6 +18,22 @@ const SCHEMA = { taxonomy: { volatility: { fast: { refresh_after_days: 90 }, sta
 const ID = '2026-01-01-some-entry';
 const ID2 = '2026-02-02-other-entry';
 const links = (text) => extractCodeLinks(text, LUA).map(({ id, key, version, symbol }) => ({ id, key, version, symbol }));
+
+test('a long pin value ending in a letter is read within five seconds', { timeout: 30_000 }, () => {
+  const codeLinksModule = new URL('../bin/lib/codelinks.ts', import.meta.url).href;
+  const script = `
+    import { extractCodeLinks, LANGS } from ${JSON.stringify(codeLinksModule)};
+    const text = '// ${ID}@dep=' + '.'.repeat(200_000) + 'x';
+    const [link] = extractCodeLinks(text, LANGS['.js']);
+    process.stdout.write(String(link.version.length));
+  `;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: testEnv(), encoding: 'utf8', timeout: 5_000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '200001');
+});
 
 // One input per supported form and the link or symbol it must yield; no count floors.
 const SAMPLES = [

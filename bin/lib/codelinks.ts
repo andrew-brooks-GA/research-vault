@@ -94,6 +94,14 @@ const PIN_VERSION_GROUP = 3;
 // A version as a binding may declare it: an optional v, up to four numeric parts, an optional short suffix.
 const VERSION_SHAPE_RE = /^v?\d{1,8}(?:\.\d{1,8}){0,3}(?:[-+._~][0-9A-Za-z.+_~-]{0,16})?$/;
 
+const TRAILING_PUNCTUATION = '.,;:)';
+
+function withoutTrailingPunctuation(value: string): string {
+  let end = value.length;
+  while (end > 0 && TRAILING_PUNCTUATION.includes(value.charAt(end - 1))) end--;
+  return value.slice(0, end);
+}
+
 type CommentLink = Pick<CodeLink, 'id' | 'key' | 'version'> & { valueSpan: UnitRange | null };
 
 // The links in one comment line's text, the one reading of a pin for the extractor and the hash:
@@ -110,7 +118,7 @@ function readCommentLinks(comment: string | undefined): CommentLink[] {
     return {
       id,
       key,
-      version: rawVersion?.replace(/[.,;:)]+$/, '') ?? null,
+      version: rawVersion === undefined ? null : withoutTrailingPunctuation(rawVersion),
       valueSpan: key !== null && rawVersion !== undefined ? { start: end - rawVersion.length - 1, end } : null,
     };
   });

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Claims gate
+
+- Reading a code pin takes time in proportion to its length. Before, a long run of punctuation inside its value could take seconds.
+
 ## [0.30.0] - 2026-12-30
 
 ### Claims gate
