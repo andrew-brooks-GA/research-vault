@@ -28,7 +28,7 @@ export function courseStates(done) {
 
 // The first use of a term in a text: a whole word in any letter case, with or without a plural ending.
 export function termUse(text, term) {
-  const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+');
   return new RegExp(`(?<![\\p{L}\\p{N}_-])${literal}(?:s|es)?(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`, 'iu').exec(text);
 }
 

@@ -28,7 +28,7 @@ A draft can now name files of its own repository as evidence, short lessons expl
 - `teach lint` reports `WORKSPACE_LINK` for `MISSION.md`, `PATH.md`, `GLOSSARY.md`, `short/`, `learning-records/` or a record that is a link out of its place or cannot be resolved. `teach next` and `teach path` refuse such a link among the files they read, and `serve`, `export`, `course`, `learner` and `publish` one at `MISSION.md`. They and `teach lint` name a missing `MISSION.md`. These refusals exit 2.
 - A comment pattern with alternatives, such as `^#(.*)$|^%(.*)$`, gives the links of every alternative. A project with such a pattern can get files to review that the gate did not list before.
 - The edit hook prints at most 40 rows and 64 KiB of rows for a file and says how many it left out.
-- `teach serve` uses the same port for a workspace each time, so the marks of finished lessons stay. After the update the address differs from earlier ones, so marks made before can seem lost. When the port is in use, the server takes another and says so.
+- `teach serve` uses the same port for a workspace each time, so the marks of finished lessons stay. After the update the address differs from earlier ones, so marks made before can seem lost. When the port cannot be used, the server takes another and says so.
 - `teach serve` makes a generated course page for each request, so it no longer shows a lesson that was reopened since the page was written.
 - A new hands-on lesson needs a stored replay before `teach reader` and `teach publish`. A lesson that is published as it stands keeps its check. `teach replay` shows a command that failed under `data-varies`, and `--store` refuses such a run.
 

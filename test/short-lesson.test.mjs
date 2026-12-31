@@ -346,6 +346,10 @@ test('termUse finds a whole term in any case and accepts s and es plurals', () =
   assert.equal(termUse('the C++ compiler', 'C++')?.[0], 'C++');
 });
 
+test('termUse finds a term that the source breaks over two lines', () => {
+  assert.equal(termUse('the desired\n    states of', 'desired state')?.[0], 'desired\n    states');
+});
+
 test('lookUps puts longer eligible terms first and starts a local term after its defining step', () => {
   const rows = [
     { term: 'state', page: '0001-start.html', step: 3 },

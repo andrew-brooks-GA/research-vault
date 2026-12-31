@@ -553,9 +553,10 @@ async function serve(ws: string, vaultPath: string | undefined): Promise<number>
     await once(server, 'listening');
   };
   try { await listen(usual); } catch (caught) {
-    if (errorCode(caught) !== 'EADDRINUSE') throw caught;
+    // Some systems refuse a reserved port with EACCES.
+    if (!['EADDRINUSE', 'EACCES'].includes(errorCode(caught) ?? '')) throw caught;
     await listen(0);
-    process.stderr.write(`teach serve: the usual port ${usual} is in use, so lessons marked done there do not show as done at this address\n`);
+    process.stderr.write(`teach serve: the usual port ${usual} cannot be used, so lessons marked done there do not show as done at this address\n`);
   }
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('serve: expected a TCP listener');

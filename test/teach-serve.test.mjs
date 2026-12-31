@@ -72,9 +72,9 @@ test('serve writes and removes .teach-serve.json', async () => {
 
 // Start the CLI `teach serve` (no --labs) on `ws` and wait for its serving line; the port is the one it prints.
 // The child is stopped when test `t` ends, whether it passed, failed or timed out.
-async function serveCli(t, ws) {
+async function serveCli(t, ws, env = {}) {
   const child = spawn(process.execPath, [BIN, 'teach', 'serve', ws], {
-    env: testEnv({ RESEARCH_VAULT_PATH: fixtureVault() }), stdio: ['ignore', 'pipe', 'pipe'], timeout: 8000, killSignal: 'SIGKILL',
+    env: testEnv({ RESEARCH_VAULT_PATH: fixtureVault(), ...env }), stdio: ['ignore', 'pipe', 'pipe'], timeout: 8000, killSignal: 'SIGKILL',
   });
   t.after(() => stopCli(child));
   let stdout = '', stderr = '';
@@ -128,8 +128,26 @@ test('teach serve records a fallback port and warns once when its usual port is 
   assert.notEqual(port, usual);
   assert.deepEqual(state, { port, pid: child.pid });
   assert.deepEqual(streams().stderr.split('\n').filter((line) => line.startsWith('teach serve:')), [
-    `teach serve: the usual port ${usual} is in use, so lessons marked done there do not show as done at this address`,
+    `teach serve: the usual port ${usual} cannot be used, so lessons marked done there do not show as done at this address`,
   ]);
+});
+
+test('teach serve takes another port when the system refuses its usual one', { timeout: 10000 }, async (t) => {
+  const ws = copyFixture();
+  t.after(() => rmSync(ws, { recursive: true, force: true }));
+  const refuse = `import net from 'node:net';
+    const listen = net.Server.prototype.listen;
+    net.Server.prototype.listen = function (port, ...rest) {
+      if (port === 0) return listen.call(this, port, ...rest);
+      process.nextTick(() => this.emit('error', Object.assign(new Error('refused'), { code: 'EACCES' })));
+      return this;
+    };`;
+  const { child, port, streams } = await serveCli(t, ws, { NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(refuse)}` });
+  const closed = once(child, 'close');
+  await stopCli(child);
+  await closed;
+  assert.notEqual(port, coursePort(ws));
+  assert.match(streams().stderr, new RegExp(`^teach serve: the usual port ${coursePort(ws)} cannot be used,`, 'm'));
 });
 
 test('teach serve quotes a multiline workspace path on its first stdout line', {
