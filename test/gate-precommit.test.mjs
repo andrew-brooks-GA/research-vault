@@ -62,26 +62,31 @@ test('gate staged --check accepts staged bytes covered by the run reviewer', { t
   assert.deepEqual([reply.status, reply.stdout, reply.stderr], [0, 'draft.md: PASS\n', '']);
 });
 
-test('gate staged checks configured files under .teach-fit outside a teaching workspace', async (t) => {
-  const { root, git } = repo(t);
-  const file = 'docs/.teach-fit/note.md';
-  mkdirSync(join(root, 'research'));
-  mkdirSync(join(root, dirname(file)), { recursive: true });
-  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: [file] } }));
-  writeFileSync(join(root, file), 'Unreviewed.\n');
-  git('add', file);
-  const index = git('ls-files', '-s', '-z');
-  let out = '', err = '', pending;
-  const writeOut = process.stdout.write, writeErr = process.stderr.write;
-  process.stdout.write = (chunk) => { out += chunk; return true; };
-  process.stderr.write = (chunk) => { err += chunk; return true; };
-  try { pending = gate({ _: ['gate', 'staged'], check: true, cwd: root }); }
-  finally { process.stdout.write = writeOut; process.stderr.write = writeErr; }
-  const status = await pending;
-  assert.equal(git('ls-files', '-s', '-z'), index);
-  assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
-  assert.deepEqual([status, out, err], [1, `${file}: none\n`, '']);
-});
+for (const workspace of [false, true]) {
+  test(`gate staged checks configured files under .teach-fit ${workspace ? 'inside' : 'outside'} a teaching workspace`, async (t) => {
+    const { root, git } = repo(t);
+    const file = 'docs/.teach-fit/note.md';
+    mkdirSync(join(root, 'research'));
+    mkdirSync(join(root, dirname(file)), { recursive: true });
+    writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates: { globs: [file] } }));
+    if (workspace) writeFileSync(join(root, 'docs/MISSION.md'), '# Mission\n');
+    writeFileSync(join(root, file), 'Unreviewed.\n');
+    const before = snapshot(root);
+    git('add', file);
+    const index = git('ls-files', '-s', '-z');
+    let out = '', err = '', pending;
+    const writeOut = process.stdout.write, writeErr = process.stderr.write;
+    process.stdout.write = (chunk) => { out += chunk; return true; };
+    process.stderr.write = (chunk) => { err += chunk; return true; };
+    try { pending = gate({ _: ['gate', 'staged'], check: true, cwd: root }); }
+    finally { process.stdout.write = writeOut; process.stderr.write = writeErr; }
+    const status = await pending;
+    assert.equal(git('ls-files', '-s', '-z'), index);
+    assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
+    assert.deepEqual(snapshot(root), before);
+    assert.deepEqual([status, out, err], [1, `${file}: none\n`, '']);
+  });
+}
 
 test('gate staged refuses an unreviewed filename that could print a forged PASS line', { skip: process.platform === 'win32' ? 'requires a filename with a line feed and a colon' : false }, (t) => {
   const { root, git, cli } = repo(t);
@@ -104,16 +109,16 @@ test('gate staged screens a dependency name in the verdict label', (t) => {
   const { root, git, cli } = repo(t);
   mkdirSync(join(root, 'research'));
   writeFileSync(join(root, '.research-vault.json'), '{"vault":"research"}');
-  for (const dir of ['ws/lessons', 'ws/assets']) mkdirSync(join(root, dir), { recursive: true });
+  for (const dir of ['ws/short', 'ws/assets']) mkdirSync(join(root, dir), { recursive: true });
   writeFileSync(join(root, 'ws/MISSION.md'), '# Mission\n');
-  writeFileSync(join(root, 'ws/lessons/a.html'), '<div data-block="note"><img src="../assets/sh\u200bot.png"></div>');
+  writeFileSync(join(root, 'ws/short/0001-a.html'), '<div data-block="note"><img src="../assets/sh\u200bot.png"></div>');
   writeFileSync(join(root, 'ws/assets/sh\u200bot.png'), 'Untracked image.\n');
-  git('update-index', '--add', '--', 'ws/lessons/a.html');
+  git('update-index', '--add', '--', 'ws/short/0001-a.html');
   const index = git('ls-files', '-s', '-z');
   const result = cli('--check', '--vault', join(root, 'research'));
   assert.equal(git('ls-files', '-s', '-z'), index);
   assert.equal(existsSync(join(root, '.research-vault-ledger.jsonl')), false);
-  assert.deepEqual([result.status, result.stdout], [1, 'ws/lessons/a.html: none ("ws/assets/shot.png" [name screened]: staged and working copies differ)\n'], result.error?.message ?? result.stderr);
+  assert.deepEqual([result.status, result.stdout], [1, 'ws/short/0001-a.html: none ("ws/assets/shot.png" [name screened]: staged and working copies differ)\n'], result.error?.message ?? result.stderr);
 });
 
 test('gate staged refuses invalid JSON without changing files or the index', (t) => {
@@ -394,9 +399,9 @@ test('gate staged exits 2 when a staged blob cannot be read', (t) => {
 
 test('gate staged passes over an untracked page whose image is staged: nothing of the page is committed', (t) => {
   const { root, git, cli } = bound(t, { vault: 'research' });
-  for (const dir of ['lessons', 'assets']) mkdirSync(join(root, 'ws', dir), { recursive: true });
+  for (const dir of ['short', 'assets']) mkdirSync(join(root, 'ws', dir), { recursive: true });
   writeFileSync(join(root, 'ws', 'MISSION.md'), '# m\n');
-  writeFileSync(join(root, 'ws', 'lessons', '0001-x.html'), '<section data-block="fact"><p>one</p><figure><img src="../assets/shot.png" alt="a"><figcaption>c</figcaption></figure></section>\n');
+  writeFileSync(join(root, 'ws', 'short', '0001-x.html'), '<section data-block="fact"><p>one</p><figure><img src="../assets/shot.png" alt="a"><figcaption>c</figcaption></figure></section>\n');
   writeFileSync(join(root, 'ws', 'assets', 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 1]));
   git('add', 'ws/assets/shot.png');
   const r = cli('--check');
@@ -445,8 +450,8 @@ test('gate staged judges a staged gates.globs file deleted from the working tree
 
 test('gate staged judges a staged workspace lesson deleted from the working tree, and the hook commits nothing', posix, (t) => {
   const ctx = bound(t, { vault: 'research' });
-  const page = 'ws/lessons/0001-x.html';
-  mkdirSync(join(ctx.root, 'ws', 'lessons'), { recursive: true });
+  const page = 'ws/short/0001-x.html';
+  mkdirSync(join(ctx.root, 'ws', 'short'), { recursive: true });
   writeFileSync(join(ctx.root, 'ws', 'MISSION.md'), '# m\n');
   writeFileSync(join(ctx.root, page), '<section data-block="fact"><p>one</p></section>\n');
   ctx.record(page);
@@ -474,8 +479,8 @@ const FIGURE = '<section data-block="fact"><p>one</p><figure><img src="../assets
 // A passed lesson with its image committed, then a new image staged.
 function lessonWithImage(t) {
   const ctx = bound(t, { vault: 'research' });
-  const page = 'ws/lessons/0001-x.html';
-  for (const dir of ['lessons', 'assets']) mkdirSync(join(ctx.root, 'ws', dir), { recursive: true });
+  const page = 'ws/short/0001-x.html';
+  for (const dir of ['short', 'assets']) mkdirSync(join(ctx.root, 'ws', dir), { recursive: true });
   writeFileSync(join(ctx.root, 'ws', 'MISSION.md'), '# m\n');
   writeFileSync(join(ctx.root, page), FIGURE);
   writeFileSync(join(ctx.root, 'ws', 'assets', 'shot.png'), PNG(1));
@@ -603,12 +608,12 @@ test('gate staged gates a staged file by a gates glob that leaves the root and c
 test('gate staged does not judge a changed HTML file no gate covers, though it references a staged image', (t) => {
   const { root, git, cli } = bound(t, { vault: 'research' });
   // No MISSION.md: the page's image resolves under its grandparent, x/.
-  for (const dir of ['lessons', 'assets']) mkdirSync(join(root, 'x', dir), { recursive: true });
-  writeFileSync(join(root, 'x', 'lessons', 'p.html'), FIGURE);
+  for (const dir of ['short', 'assets']) mkdirSync(join(root, 'x', dir), { recursive: true });
+  writeFileSync(join(root, 'x', 'short', 'p.html'), FIGURE);
   writeFileSync(join(root, 'x', 'assets', 'shot.png'), PNG(1));
   git('add', 'x');
   git('commit', '-qm', 'Ungated page');
-  writeFileSync(join(root, 'x', 'lessons', 'p.html'), `${FIGURE}<p>changed</p>\n`);
+  writeFileSync(join(root, 'x', 'short', 'p.html'), `${FIGURE}<p>changed</p>\n`);
   writeFileSync(join(root, 'x', 'assets', 'shot.png'), PNG(2));
   git('add', 'x/assets/shot.png');
   const r = cli('--check');
@@ -626,8 +631,8 @@ test('gate staged counts the cited ids this vault does not hold in the staged co
 
 test('gate staged takes the images of a staged page from its staged content, not its working copy', (t) => {
   const { root, git, cli, record } = bound(t, { vault: 'research' });
-  const page = 'ws/lessons/0001-x.html';
-  for (const dir of ['lessons', 'assets']) mkdirSync(join(root, 'ws', dir), { recursive: true });
+  const page = 'ws/short/0001-x.html';
+  for (const dir of ['short', 'assets']) mkdirSync(join(root, 'ws', dir), { recursive: true });
   writeFileSync(join(root, 'ws', 'MISSION.md'), '# m\n');
   writeFileSync(join(root, page), FIGURE);
   writeFileSync(join(root, 'ws', 'assets', 'shot.png'), PNG(1));
@@ -638,18 +643,17 @@ test('gate staged takes the images of a staged page from its staged content, not
   assert.deepEqual([r.status, r.stdout], [1, `${page}: none (ws/assets/shot.png: staged and working copies differ)\n`], r.stderr);
 });
 
-const LESSON = 'ws/lessons/0001-x.html';
+const LESSON = 'ws/pages/0001-x.html';
 const DEPS = {
   'ws/assets/shot.png': [PNG(1), PNG(2)],
   'ws/assets/a.js': ['one();\n', 'two();\n'],
-  'ws/evidence/0001/requirements.json': ['{"a":1}\n', '{"a":2}\n'],
 };
 const differ = (dep) => `${LESSON}: none (${dep}: staged and working copies differ)\n`;
 
-// A passed lesson that reads an image, a script and a requirements file, all staged.
+// A passed lesson that reads an image and a script, all staged.
 function lessonWithDeps(t) {
-  const ctx = bound(t, { vault: 'research' });
-  for (const dir of ['lessons', 'assets', 'evidence/0001']) mkdirSync(join(ctx.root, 'ws', dir), { recursive: true });
+  const ctx = bound(t, { vault: 'research', gates: { globs: ['ws/pages/*.html'] } });
+  for (const dir of ['pages', 'assets']) mkdirSync(join(ctx.root, 'ws', dir), { recursive: true });
   writeFileSync(join(ctx.root, 'ws', 'MISSION.md'), '# m\n');
   writeFileSync(join(ctx.root, LESSON), '<section data-block="mission"><p>m</p></section>\n<section data-block="fact"><p>one</p><figure><img src="../assets/shot.png" alt="a"><figcaption>c</figcaption></figure></section>\n<section data-block="step"><p>s</p></section>\n<script src="../assets/a.js"></script>\n');
   for (const [dep, [reviewed]] of Object.entries(DEPS)) writeFileSync(join(ctx.root, dep), reviewed);
@@ -658,7 +662,7 @@ function lessonWithDeps(t) {
   return ctx;
 }
 
-for (const [dep, kind] of [['ws/assets/shot.png', 'image'], ['ws/assets/a.js', 'script'], ['ws/evidence/0001/requirements.json', 'requirements file']]) {
+for (const [dep, kind] of [['ws/assets/shot.png', 'image'], ['ws/assets/a.js', 'script']]) {
   test(`gate staged refuses a lesson while an unreviewed copy of its ${kind} is staged and the working tree holds the reviewed one`, (t) => {
     const { root, git, cli } = lessonWithDeps(t);
     const [reviewed, edited] = DEPS[dep];
@@ -690,16 +694,7 @@ test('gate staged refuses a lesson while its image is untracked: the index has n
   assert.deepEqual([r.status, r.stdout], [1, differ('ws/assets/shot.png')]);
 });
 
-test('gate staged selects a lesson by a staged requirements file deleted from the working tree', (t) => {
-  const { root, git, cli } = lessonWithDeps(t);
-  const req = 'ws/evidence/0001/requirements.json';
-  git('commit', '-qm', 'Reviewed lesson');
-  writeFileSync(join(root, req), DEPS[req][1]);
-  git('add', req);
-  rmSync(join(root, req));
-  const r = cli('--check');
-  assert.deepEqual([r.status, r.stdout], [1, differ(req)], r.stderr);
-});
+
 
 // A bound repository with a second binding, to its own empty vault, in nested/. `pass` adds a PASS row to one of the two ledgers.
 function nestedBinding(t, { outer = ['**/*.md'], inner = ['*.md'], vault = 'research' } = {}) {
@@ -765,7 +760,7 @@ test('gate staged counts the cited ids that the vault of the nested binding does
 
 test('gate staged judges a page under a nested binding by the nested ledger when only its image is staged', { timeout: 60_000 }, (t) => {
   const { cli, git, stage, pass } = nestedBinding(t);
-  const page = 'nested/ws/lessons/0001-x.html';
+  const page = 'nested/ws/short/0001-x.html';
   stage('nested/ws/MISSION.md', '# m\n');
   stage(page, FIGURE);
   stage('nested/ws/assets/shot.png', PNG(1));
@@ -826,14 +821,14 @@ test('gate staged --vault names the vault for a nested binding too', { timeout: 
 test('gate staged is not stopped by an invalid binding over a page that references nothing staged, clean or changed', { timeout: 60_000 }, (t) => {
   const { root, git, cli, stage, pass } = nestedBinding(t);
   stage('nested/ws/MISSION.md', '# m\n');
-  stage('nested/ws/lessons/0001-x.html', FIGURE);
+  stage('nested/ws/short/0001-x.html', FIGURE);
   git('commit', '-qm', 'Lesson');
   writeFileSync(join(root, 'nested', '.research-vault.json'), '{');
   stage('outer.md', 'An outer claim.\n');
   pass('.', 'outer.md');
   const clean = cli('--check');
   assert.deepEqual([clean.status, clean.stdout, clean.stderr], [0, 'outer.md: PASS\n', '']);
-  writeFileSync(join(root, 'nested/ws/lessons/0001-x.html'), '<p>Changed, not staged.</p>\n');
+  writeFileSync(join(root, 'nested/ws/short/0001-x.html'), '<p>Changed, not staged.</p>\n');
   const changed = cli('--check');
   assert.deepEqual([changed.status, changed.stdout, changed.stderr], [0, 'outer.md: PASS\n', '']);
 });
@@ -845,7 +840,7 @@ test('gate staged selects a page by its staged image when a binding stands over 
   mkdirSync(join(root, 'ws/assets/research'));
   git('add', 'ws/assets/shot.png');
   const r = cli('--check', '--cwd', join(root, 'ws/assets'));
-  assert.deepEqual([r.status, r.stdout, r.stderr], [1, '../lessons/0001-x.html: none\n', '']);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, '../short/0001-x.html: none\n', '']);
 });
 
 test('gate staged selects a page that only its own nested binding gates by a staged image outside that binding', { timeout: 60_000 }, (t) => {
@@ -984,10 +979,10 @@ test('gate staged still gates a sibling that no gates.exclude pattern matches', 
 test('gate staged still gates a workspace lesson under a folder that gates.exclude names', { timeout: 60_000 }, (t) => {
   const { cli, stage } = excluding(t);
   stage('docs/specs/course/MISSION.md', '# Mission\n');
-  stage('docs/specs/course/lessons/0001-a.html', '<p>A claim.</p>\n');
+  stage('docs/specs/course/short/0001-a.html', '<p>A claim.</p>\n');
   stage('docs/specs/course/notes.md', 'A claim.\n');
   const r = cli('--check');
-  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'docs/specs/course/lessons/0001-a.html: none\n', '']);
+  assert.deepEqual([r.status, r.stdout, r.stderr], [1, 'docs/specs/course/short/0001-a.html: none\n', '']);
 });
 
 test('gate staged still gates a code file with a link under a folder that gates.exclude names', { timeout: 60_000 }, (t) => {
@@ -1035,3 +1030,28 @@ test('gate staged --check fails for a unit a finding reopened', posix, t => {
   assert.equal(staged.stdout, 'draft.md: none\n');
   assert.deepEqual(readFileSync(join(ctx.root, '.research-vault-ledger.jsonl')), before);
 });
+
+for (const configured of [false, true]) {
+  test(`gate staged ${configured ? 'includes drafts and README.md selected by globs' : 'automatically adds only the numbered short page'}`, (t) => {
+    const { root, git, cli } = repo(t);
+    mkdirSync(join(root, 'research'));
+    const gates = configured ? { globs: ['ws/drafts/*.html', 'ws/README.md'] } : {};
+    writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'research', gates }));
+    for (const file of ['MISSION.md', 'lessons/0001-old.html', 'reference/guide.html', 'drafts/0002-draft.html',
+      'short/0003-short.html', 'short/index.html', 'README.md']) {
+      const path = join(root, 'ws', file);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, 'Claim.\n');
+    }
+    git('add', 'ws');
+    const before = snapshot(root);
+    const index = git('ls-files', '-s', '-z');
+    const result = cli('--check');
+    assert.deepEqual([result.status, result.stdout, result.stderr], [1, [
+      ...(configured ? ['ws/README.md: none', 'ws/drafts/0002-draft.html: none'] : []),
+      'ws/short/0003-short.html: none', '',
+    ].join('\n'), '']);
+    assert.deepEqual(snapshot(root), before);
+    assert.equal(git('ls-files', '-s', '-z'), index);
+  });
+}

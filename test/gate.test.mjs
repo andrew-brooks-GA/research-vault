@@ -11,7 +11,6 @@ import { spawnSync } from 'node:child_process';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { REPO_ROOT, tmpVault, put, fixtureVault, testEnv, editStored, lintAndReport } from './helpers.mjs';
-import { acceptFixtureFit } from './fit-fixture.mjs';
 import { missingGates } from '../hooks/stop-gate.ts';
 import { run as gateRun } from '../bin/commands/gate.ts';
 import { VAULT_PATH_OUTSIDE } from '../bin/lib/containment.ts';
@@ -20,6 +19,7 @@ import { teachGate } from '../bin/lib/teach-gate.ts';
 import { mdUnits } from '../bin/lib/gate-markdown.ts';
 import { LEDGER_FILENAME, ledgerRoot, reviewerHash } from '../bin/lib/gate-ledger.ts';
 import { contentHash } from '../bin/lib/gate-format.ts';
+import { legacyGateDecision } from '../bin/lib/gate-decision.ts';
 import { renderEvidence } from '../bin/lib/gate-render.ts';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'gate');
@@ -112,6 +112,12 @@ test('gateStatus keeps a passing claims verdict and timestamp after a newer fit 
 
   const after = teachGate.gateStatus(root, file);
   assert.deepEqual([after.verdict, after.ts], expected);
+  const legacy = legacyGateDecision({
+    file: 'draft.md', sha256: after.sha256, units: [], rows: ledgerRows(root),
+    reviewerHashes: [reviewerHash()], excerptPrints: new Map(), acceptsLegacyWholePass: false,
+    versions: null, pinEvidence: new Map(),
+  }, () => null);
+  assert.deepEqual([legacy.verdict, legacy.approval.ts], expected);
 });
 
 test('gateStatus reads a literal claims row keyed to the current hash', () => {
@@ -263,8 +269,10 @@ function workspaceRepo() {
     mkdirSync(join(root, rel), { recursive: true });
     for (const [name, text] of Object.entries(files)) writeFileSync(join(root, rel, name), text);
   };
-  mk('learn/k8s', { 'MISSION.md': '# m\n' });
-  mk('learn/k8s/lessons', { 'one.html': 'x', 'notes.md': 'x' });
+  mk('learn/k8s', { 'MISSION.md': '# m\n', 'README.md': '# Fx\n' });
+  mk('learn/k8s/lessons', { '0001-one.html': 'x' });
+  mk('learn/k8s/drafts', { '0002-two.html': 'x' });
+  mk('learn/k8s/short', { '0003-three.html': 'x' });
   mk('learn/k8s/reference', { 'ref.html': 'x' });
   mk('top', { 'MISSION.md': '# m\n' });
   mk('node_modules/pkg', { 'MISSION.md': '# m\n' });
@@ -304,15 +312,19 @@ test('findWorkspaces skips an unreadable directory and keeps walking', (t) => {
   }
 });
 
-test('gatedFiles returns workspace lessons and reference docs plus gates.globs', () => {
+test('gatedFiles automatically adds only numbered short pages', (t) => {
   const { root, vault } = workspaceRepo();
-  const want = [
-    join(root, 'learn/k8s/lessons/one.html'),
-    join(root, 'learn/k8s/reference/ref.html'),
-  ];
-  assert.deepEqual(teachGate.gatedFiles(root, vault, {}).sort(), want);
-  assert.deepEqual(teachGate.gatedFiles(root, vault, { gates: { globs: ['docs/drafts/*.md'] } }).sort(),
-    [join(root, 'docs/drafts/reply.md'), ...want].sort());
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.deepEqual(teachGate.gatedFiles(root, vault, {}), [join(root, 'learn/k8s/short/0003-three.html')]);
+});
+
+test('gates.globs can add a numbered draft and workspace README.md', (t) => {
+  const { root, vault } = workspaceRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = { gates: { globs: ['learn/k8s/drafts/*.html', 'learn/k8s/README.md'] } };
+  assert.deepEqual(teachGate.gatedFiles(root, vault, config), [
+    'learn/k8s/short/0003-three.html', 'learn/k8s/README.md', 'learn/k8s/drafts/0002-two.html',
+  ].map(file => join(root, file)));
 });
 
 function gateSymlink(t, target, path, type = 'file') {
@@ -338,15 +350,15 @@ function gateBoundary(t) {
 
 test('gatedFiles omits a workspace lesson linked outside the binding folder', (t) => {
   const { root, vault, outside } = gateBoundary(t);
-  const lessons = join(root, 'learn', 'lessons');
+  const lessons = join(root, 'learn', 'short');
   mkdirSync(lessons, { recursive: true });
   writeFileSync(join(root, 'learn', 'MISSION.md'), '# Mission\n');
-  const inside = join(lessons, 'inside.html');
+  const inside = join(lessons, '0001-inside.html');
   const target = join(outside, 'lesson.html');
   const bytes = Buffer.from('<p>Outside lesson.</p>\n');
   writeFileSync(inside, '<p>Inside lesson.</p>\n');
   writeFileSync(target, bytes);
-  if (!gateSymlink(t, target, join(lessons, 'linked.html'))) return;
+  if (!gateSymlink(t, target, join(lessons, '0002-linked.html'))) return;
   try {
     assert.deepEqual(teachGate.gatedFiles(root, vault), [inside]);
   } finally {
@@ -360,16 +372,16 @@ for (const ending of ['', sep]) {
     const { root, vault } = gateBoundary(t);
     const linked = join(dirname(root), 'linked');
     if (!gateSymlink(t, root, linked, 'dir')) return;
-    mkdirSync(join(root, 'learn', 'lessons'), { recursive: true });
+    mkdirSync(join(root, 'learn', 'short'), { recursive: true });
     writeFileSync(join(root, 'learn', 'MISSION.md'), '# Mission\n');
-    writeFileSync(join(root, 'learn', 'lessons', 'inside.html'), '<p>Inside lesson.</p>\n');
+    writeFileSync(join(root, 'learn', 'short', '0001-inside.html'), '<p>Inside lesson.</p>\n');
     writeFileSync(join(root, 'inside.md'), '# Draft\n');
     const cfg = { gates: { globs: ['inside.md'] } };
     assert.deepEqual(teachGate.gatedFiles(root, vault, cfg), [
-      join(root, 'learn', 'lessons', 'inside.html'), join(root, 'inside.md'),
+      join(root, 'learn', 'short', '0001-inside.html'), join(root, 'inside.md'),
     ]);
     assert.deepEqual(teachGate.gatedFiles(linked + ending, join(linked, 'research'), cfg), [
-      join(linked, 'learn', 'lessons', 'inside.html'), join(linked, 'inside.md'),
+      join(linked, 'learn', 'short', '0001-inside.html'), join(linked, 'inside.md'),
     ]);
   });
 }
@@ -1007,15 +1019,16 @@ const PNG_A = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const PNG_B = Buffer.from([0x89, 0x50, 0x4e, 0x47, 4, 5, 6]);
 const RED_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64');
 const BLUE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC', 'base64');
+const BLOCK_GATE = { gates: { globs: ['ws/pages/*.html'] } };
 function imageRepo({ alt = 'a terminal', cap = 'Figure caption', example = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rv-gate-img-'));
-  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }) + '\n');
-  mkdirSync(join(root, 'ws', 'lessons'), { recursive: true });
+  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault', ...BLOCK_GATE }) + '\n');
+  mkdirSync(join(root, 'ws', 'pages'), { recursive: true });
   mkdirSync(join(root, 'ws', 'assets'));
   writeFileSync(join(root, 'ws', 'MISSION.md'), '# m\n');
   writeFileSync(join(root, 'ws', 'assets', 'shot.png'), PNG_A);
   const fig = `<figure><img src="../assets/shot.png" alt="${alt}"><figcaption>${cap}</figcaption></figure>`;
-  const page = join(root, 'ws', 'lessons', '0001-x.html');
+  const page = join(root, 'ws', 'pages', '0001-x.html');
   const write = (o = {}) => writeFileSync(page, `<!doctype html><html><body data-lesson="0001-x">
 <section data-block="mission"><p>m</p></section>
 <section data-block="fact"><p>one <a data-cite="a">a</a></p>${example ? '' : fig}<p>two <a data-cite="b">b</a></p></section>
@@ -1079,12 +1092,12 @@ test('a missing image file is still an img: unit and changes when the file appea
 test('gate evidence prints one image: line with the workspace-relative path and the file sha256, and none for a lesson without an image', () => {
   const { root, page } = imageRepo();
   const vault = fixtureVault();
-  const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html', '--changed');
+  const r = gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html', '--changed');
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, new RegExp(`^image: assets/shot\\.png sha256:${contentHash(PNG_A)}$`, 'm'));
   assert.match(r.out, /^changed units: .*img:\.\.\/assets\/shot\.png/m);
   writeFileSync(page, '<section data-block="mission"><p>m</p></section>');
-  assert.doesNotMatch(gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html').out, /^image:/m);
+  assert.doesNotMatch(gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html').out, /^image:/m);
 });
 
 function lessonWithHiddenSrc(t) {
@@ -1092,7 +1105,7 @@ function lessonWithHiddenSrc(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
   writeFileSync(page, '<section data-block="mission"><img src="../assets/ab\u200bc.png"></section>');
-  return { root, vault, file: 'ws/lessons/0001-x.html' };
+  return { root, vault, file: 'ws/pages/0001-x.html' };
 }
 
 function lessonWithHiddenBlock(t) {
@@ -1100,7 +1113,7 @@ function lessonWithHiddenBlock(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
   writeFileSync(page, '<section data-block="top\u200bic">One.</section>');
-  return { root, vault, file: 'ws/lessons/0001-x.html' };
+  return { root, vault, file: 'ws/pages/0001-x.html' };
 }
 
 for (const verdict of ['PASS', 'MERIT']) {
@@ -1108,7 +1121,7 @@ for (const verdict of ['PASS', 'MERIT']) {
     const { root, vault, file } = lessonWithHiddenBlock(t);
     const result = verdict === 'PASS' ? reviewCli(root, vault, file) : manualCli(root, vault, file, 'Decision', 'ws');
     assert.deepEqual([result.code, result.out, result.err, existsSync(join(root, LEDGER_FILENAME))], [1, '',
-      'gate: ws/lessons/0001-x.html: has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
+      'gate: ws/pages/0001-x.html: has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
       false]);
   });
 }
@@ -1117,11 +1130,11 @@ test('gate record screens the lesson filename when refusing a changed marked uni
   const { root } = imageRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
-  const file = 'ws/lessons/0001-\u200bx.html';
+  const file = 'ws/pages/0001-\u200bx.html';
   writeFileSync(join(root, file), '<section data-block="top\u200bic">One.</section>');
   const result = reviewCli(root, vault, file);
   assert.deepEqual([result.code, result.err, existsSync(join(root, LEDGER_FILENAME))], [1,
-    'gate: "ws/lessons/0001-x.html" [name screened]: has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
+    'gate: "ws/pages/0001-x.html" [name screened]: has a changed unit whose name cannot be printed as it is ("topic" [name screened]); give it a plain name; nothing recorded\n',
     false]);
 });
 
@@ -1129,7 +1142,7 @@ test('gate record accepts PASS when only a plain-named lesson unit changed', (t)
   const { root, page } = imageRepo();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault(join(root, 'vault'));
-  const file = 'ws/lessons/0001-x.html';
+  const file = 'ws/pages/0001-x.html';
   const before = '<section data-block="top\u200bic">One.</section><section data-block="plain">Two.</section>';
   writeFileSync(page, before);
   // Seed an older passing row with the hashes of the marked block, plain block and rest, in that order.
@@ -1143,7 +1156,7 @@ test('gate record accepts PASS when only a plain-named lesson unit changed', (t)
   assert.deepEqual([changed.code, changed.out], [1, 'changed units: plain\n'], changed.err);
   const recorded = reviewCli(root, vault, file);
   assert.equal(recorded.code, 0, recorded.err);
-  assert.equal(recorded.out.split('\n')[0] + '\n', 'recorded claims PASS for ws/lessons/0001-x.html @ 87fe244f76fe\n');
+  assert.equal(recorded.out.split('\n')[0] + '\n', 'recorded claims PASS for ws/pages/0001-x.html @ 87fe244f76fe\n');
   const status = gateCli(root, vault, 'status', file, '--check');
   assert.equal(status.code, 0, status.err);
 });
@@ -1152,8 +1165,8 @@ test('gate record writes FAIL-as-sent for a changed lesson block with a marked n
   const { root, vault, file } = lessonWithHiddenBlock(t);
   const result = reviewCli(root, vault, file, { reject: true });
   assert.deepEqual([result.code, result.out.split('\n')[0] + '\n', result.err], [0,
-    'recorded claims FAIL-as-sent for ws/lessons/0001-x.html @ 1c2f1439a915\n', '']);
-  assert.deepEqual(ledgerRows(root).map((row) => [row.verdict, row.file]), [['FAIL-as-sent', 'ws/lessons/0001-x.html']]);
+    'recorded claims FAIL-as-sent for ws/pages/0001-x.html @ 1c2f1439a915\n', '']);
+  assert.deepEqual(ledgerRows(root).map((row) => [row.verdict, row.file]), [['FAIL-as-sent', 'ws/pages/0001-x.html']]);
 });
 
 
@@ -1175,10 +1188,10 @@ test('gate evidence --changed lists a screened lesson block and a literal marker
   const vault = fixtureVault(join(root, 'vault'));
   const before = '<section data-block="topic\u200b">One.</section><section data-block="topic [name screened]">Two.</section>';
   // Simulate an older passing row covering rest by hash.
-  appendFileSync(join(root, LEDGER_FILENAME), JSON.stringify({ event: 'claims', file: 'ws/lessons/0001-x.html', verdict: 'PASS',
+  appendFileSync(join(root, LEDGER_FILENAME), JSON.stringify({ event: 'claims', file: 'ws/pages/0001-x.html', verdict: 'PASS',
     units: ['e01139bef97a0a75a2c2ca97f319f12227b4da2aba20b59649983b945ae7946c'] }) + '\n');
   writeFileSync(page, before.replace('One.', 'Edited one.').replace('Two.', 'Edited two.'));
-  const result = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html', '--changed');
+  const result = gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html', '--changed');
   assert.equal(result.code, 0, result.err);
   assert.equal(result.out.split('\n').find(line => line.startsWith('changed units: ')),
     'changed units: "topic" [name screened], "topic [name screened]" [name screened]');
@@ -1193,7 +1206,7 @@ test('gate changed screens the changed lesson image unit', (t) => {
 test('gate status screens the changed lesson image unit', (t) => {
   const { root, vault, file } = lessonWithHiddenSrc(t);
   const result = gateCli(root, vault, 'status', file, '--check');
-  assert.deepEqual([result.code, result.out], [1, 'ws/lessons/0001-x.html: none @ 760d1a2575c3 (changed units: mission, rest, "img:../assets/abc.png" [name screened])\n'], result.err);
+  assert.deepEqual([result.code, result.out], [1, 'ws/pages/0001-x.html: none @ 760d1a2575c3 (changed units: mission, rest, "img:../assets/abc.png" [name screened])\n'], result.err);
 });
 
 test('gate evidence --changed screens the file key on a unit range line', (t) => {
@@ -1351,7 +1364,7 @@ test('CLI gate evidence omits an image whose filename has an encoded line feed',
   const vault = fixtureVault(join(root, 'vault'));
   writeFileSync(join(root, 'ws', 'assets', 'a\nb.png'), PNG_A);
   writeFileSync(page, '<section data-block="mission"><img src="../assets/a%0Ab.png"></section>');
-  const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html');
+  const r = gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html');
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /review hash: [a-f0-9]{64}\n$/);
 });
@@ -1363,7 +1376,7 @@ test('CLI gate evidence keeps the review hash and omits the image line when scre
   writeFileSync(join(root, 'ws', 'assets', 'a  b.png'), RED_PNG);
   writeFileSync(join(root, 'ws', 'assets', 'a b.png'), BLUE_PNG);
   writeFileSync(page, '<section data-block="mission"><img src="../assets/a%20%20b.png"></section>');
-  const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html');
+  const r = gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html');
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /review hash: [a-f0-9]{64}\n$/);
 });
@@ -1408,23 +1421,23 @@ test('gate status, gate staged and the stop hook see an image that changed or va
   const vault = fixtureVault();
   const git = (...a) => spawnSync('git', ['-C', root, ...a], { env: testEnv(), encoding: 'utf8' });
   git('init', '-q');
-  reviewCli(root, vault, 'ws/lessons/0001-x.html');
-  git('add', 'ws/lessons/0001-x.html', 'ws/assets/shot.png');
-  assert.equal(gateCli(root, vault, 'status', 'ws/lessons/0001-x.html', '--check').code, 0);
-  assert.match(gateCli(root, vault, 'status', 'ws/lessons/0001-x.html').out, /: PASS @ /);
+  reviewCli(root, vault, 'ws/pages/0001-x.html');
+  git('add', 'ws/pages/0001-x.html', 'ws/assets/shot.png');
+  assert.equal(gateCli(root, vault, 'status', 'ws/pages/0001-x.html', '--check').code, 0);
+  assert.match(gateCli(root, vault, 'status', 'ws/pages/0001-x.html').out, /: PASS @ /);
   writeFileSync(png, PNG_B);
-  const s = gateCli(root, vault, 'status', 'ws/lessons/0001-x.html', '--check');
+  const s = gateCli(root, vault, 'status', 'ws/pages/0001-x.html', '--check');
   assert.equal(s.code, 1);
   assert.match(s.out, /\(changed units: img:\.\.\/assets\/shot\.png\)/);
   git('add', 'ws/assets/shot.png');
   const st = gateCli(root, vault, 'staged', '--check');
   assert.equal(st.code, 1);
-  assert.equal(st.out, 'ws/lessons/0001-x.html: none\n');
+  assert.equal(st.out, 'ws/pages/0001-x.html: none\n');
   writeFileSync(png, PNG_A);
   git('add', 'ws/assets/shot.png');
   assert.equal(gateCli(root, vault, 'staged', '--check').code, 0);
   rmSync(png);
-  const d = gateCli(root, vault, 'status', 'ws/lessons/0001-x.html', '--check');
+  const d = gateCli(root, vault, 'status', 'ws/pages/0001-x.html', '--check');
   assert.equal(d.code, 1);
   assert.match(d.out, /changed units: img:\.\.\/assets\/shot\.png/);
   writeFileSync(png, PNG_A);
@@ -1436,31 +1449,31 @@ test('gate status, gate staged and the stop hook see an image that changed or va
   git('add', 'ws/assets/shot.png');
   const only = gateCli(root, vault, 'staged', '--check');
   assert.equal(only.code, 1, only.out);
-  assert.equal(only.out, 'ws/lessons/0001-x.html: none\n');
+  assert.equal(only.out, 'ws/pages/0001-x.html: none\n');
   // The stop hook: the page is old, only the image is newer than since.
   const old = new Date(Date.now() - 3600000);
   utimesSync(page, old, old);
   rmSync(join(root, '.git'), { recursive: true });
-  assert.deepEqual(missingGates(root, vault, {}, Date.now() - 60000).map((m) => m.file), ['ws/lessons/0001-x.html']);
+  assert.deepEqual(missingGates(root, vault, BLOCK_GATE, Date.now() - 60000).map((m) => m.file), ['ws/pages/0001-x.html']);
 });
 
 test('an <img> pointing at another lesson or a .txt file is no image: no image: line, no throw, a unit hashed as a missing file; a real image prints its own sha256', () => {
   const { root, page, write } = imageRepo();
   const vault = fixtureVault();
-  writeFileSync(join(root, 'ws', 'lessons', '0002-y.html'), '<section data-block="mission"><p>other</p></section>');
+  writeFileSync(join(root, 'ws', 'pages', '0002-y.html'), '<section data-block="mission"><p>other</p></section>');
   writeFileSync(join(root, 'ws', 'assets', 'notes.txt'), 'text');
   writeFileSync(join(root, 'ws', 'assets', 'a b.png'), PNG_B);
   const html = (src) => `<section data-block="fact"><p>x</p><figure><img src="${src}" alt="a"><figcaption>c</figcaption></figure></section>`;
   for (const src of ['0002-y.html', '../assets/notes.txt']) {
     writeFileSync(page, html(src));
-    const r = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html', '--changed');
+    const r = gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html', '--changed');
     assert.equal(r.code, 0, r.err);
     assert.doesNotMatch(r.out, /^image:/m);
     assert.ok(`img:${src}` in teachGate.unitHashes(readFileSync(page), null, page));
-    assert.equal(reviewCli(root, vault, 'ws/lessons/0001-x.html').code, 0);
+    assert.equal(reviewCli(root, vault, 'ws/pages/0001-x.html').code, 0);
   }
   writeFileSync(page, html('../assets/a%20b.png'));
-  assert.match(gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html').out, new RegExp(`^image: assets/a b\\.png sha256:${contentHash(PNG_B)}$`, 'm'));
+  assert.match(gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html').out, new RegExp(`^image: assets/a b\\.png sha256:${contentHash(PNG_B)}$`, 'm'));
 });
 
 test('a caption or alt change reopens the figure\'s block or fact paragraph too, a bytes-only change reopens only the img: unit', () => {
@@ -1494,7 +1507,7 @@ test('an unreadable gated page that is not staged does not stop gate staged, and
   const vault = fixtureVault();
   const git = (...a) => spawnSync('git', ['-C', root, ...a], { env: testEnv(), encoding: 'utf8' });
   git('init', '-q');
-  reviewCli(root, vault, 'ws/lessons/0001-x.html');
+  reviewCli(root, vault, 'ws/pages/0001-x.html');
   git('-c', 'user.email=a@b', '-c', 'user.name=t', 'add', '-A');
   git('-c', 'user.email=a@b', '-c', 'user.name=t', 'commit', '-qm', 'c');
   git('rm', '-q', 'ws/assets/shot.png');
@@ -1502,13 +1515,13 @@ test('an unreadable gated page that is not staged does not stop gate staged, and
   const d = gateCli(root, vault, 'staged', '--check');
   assert.deepEqual([d.code, d.out], [0, 'staged gated files: none\n']);
   git('reset', '-q');
-  writeFileSync(join(root, 'ws', 'lessons', '0002-z.html'), '<section data-block="mission"><p>z</p></section>');
-  git('add', 'ws/lessons/0002-z.html');
+  writeFileSync(join(root, 'ws', 'pages', '0002-z.html'), '<section data-block="mission"><p>z</p></section>');
+  git('add', 'ws/pages/0002-z.html');
   t.after(() => chmodSync(page, 0o644));
   chmodSync(page, 0o000);
   const r = gateCli(root, vault, 'staged', '--check');
   assert.equal(r.code, 1, r.err);
-  assert.equal(r.out, 'ws/lessons/0002-z.html: none\n');
+  assert.equal(r.out, 'ws/pages/0002-z.html: none\n');
 });
 
 test('a gates.globs HTML page outside a workspace prints its image: path relative to the page\'s grandparent', () => {
@@ -1529,24 +1542,24 @@ test('an image the gate cannot read is a missing image: status names its img: un
   const git = (...a) => spawnSync('git', ['-C', root, ...a], { env: testEnv(), encoding: 'utf8' });
   t.after(() => chmodSync(png, 0o644));
   git('init', '-q');
-  reviewCli(root, vault, 'ws/lessons/0001-x.html');
+  reviewCli(root, vault, 'ws/pages/0001-x.html');
   chmodSync(png, 0o000);
-  const s = gateCli(root, vault, 'status', 'ws/lessons/0001-x.html', '--check');
+  const s = gateCli(root, vault, 'status', 'ws/pages/0001-x.html', '--check');
   assert.equal(s.code, 1, s.err);
   assert.match(s.out, /changed units: img:\.\.\/assets\/shot\.png/);
-  const c = gateCli(root, vault, 'changed', 'ws/lessons/0001-x.html');
+  const c = gateCli(root, vault, 'changed', 'ws/pages/0001-x.html');
   assert.equal(c.code, 1, c.err);
-  const e = gateCli(root, vault, 'evidence', 'ws/lessons/0001-x.html', '--changed');
+  const e = gateCli(root, vault, 'evidence', 'ws/pages/0001-x.html', '--changed');
   assert.equal(e.code, 0, e.err);
   assert.doesNotMatch(e.out, /^image:/m);
-  git('add', 'ws/lessons/0001-x.html');
+  git('add', 'ws/pages/0001-x.html');
   const st = gateCli(root, vault, 'staged', '--check');
-  assert.deepEqual([st.code, st.out], [1, 'ws/lessons/0001-x.html: none (ws/assets/shot.png: staged and working copies differ)\n']);
+  assert.deepEqual([st.code, st.out], [1, 'ws/pages/0001-x.html: none (ws/assets/shot.png: staged and working copies differ)\n']);
   chmodSync(png, 0o644);
-  assert.equal(gateCli(root, vault, 'status', 'ws/lessons/0001-x.html', '--check').code, 0);
+  assert.equal(gateCli(root, vault, 'status', 'ws/pages/0001-x.html', '--check').code, 0);
   chmodSync(png, 0o000);
   utimesSync(page, new Date(Date.now() - 3600000), new Date(Date.now() - 3600000));
-  assert.deepEqual(missingGates(root, vault, {}, Date.now() - 60000).map((m) => m.file), ['ws/lessons/0001-x.html']);
+  assert.deepEqual(missingGates(root, vault, BLOCK_GATE, Date.now() - 60000).map((m) => m.file), ['ws/pages/0001-x.html']);
 });
 
 // A short lesson page: two of its steps have the same heading, one defines a term and one holds a command.
@@ -1690,24 +1703,24 @@ test('a short page passed as one unit has no verdict after an edit, and every un
 test('a short lesson page of a workspace is gated, and its course page is not', () => {
   const { root, vault } = workspaceRepo();
   const without = teachGate.gatedFiles(root, vault, {});
-  mkdirSync(join(root, 'learn/k8s/short'));
+  mkdirSync(join(root, 'learn/k8s/short'), { recursive: true });
   const page = join(root, 'learn/k8s/short/0001-first.html');
   writeFileSync(page, 'x');
   writeFileSync(join(root, 'learn/k8s/short/index.html'), 'x');
   assert.deepEqual(teachGate.gatedFiles(root, vault, {}).sort(), [...without, page].sort());
 });
 
-test('a workspace README.md is gated: an edit after its verdict shows in gate changed and the Stop hook check; no README adds nothing (issue 66)', () => {
+test('a configured workspace README.md reopens after an edit', (t) => {
   const { root, vault } = workspaceRepo();
-  const without = teachGate.gatedFiles(root, vault, {});
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const readme = join(root, 'learn/k8s/README.md');
+  const cfg = { gates: { globs: ['learn/k8s/README.md'] } };
   writeFileSync(readme, '# Fx\n\n## Lesson map\n\nOne group.\n');
-  assert.deepEqual(teachGate.gatedFiles(root, vault, {}).sort(), [...without, readme].sort());
-  for (const f of [...without, readme]) claimsFixture(teachGate, root, f, 'PASS');
-  assert.deepEqual(missingGates(root, vault, {}, 0), []);
+  for (const file of teachGate.gatedFiles(root, vault, cfg)) claimsFixture(teachGate, root, file, 'PASS');
+  assert.deepEqual(missingGates(root, vault, cfg, 0), []);
   appendFileSync(readme, 'Edited.\n');
   assert.deepEqual(teachGate.changedUnits(root, readme), ['sec:lesson-map']);
-  assert.deepEqual(missingGates(root, vault, {}, 0).map((m) => m.file), ['learn/k8s/README.md']);
+  assert.deepEqual(missingGates(root, vault, cfg, 0).map(({ file }) => file), ['learn/k8s/README.md']);
 });
 
 // ---- per-unit evidence (claims gate plan, item 2): with --changed, a Markdown draft's list is the changed units' citations ----
@@ -1798,114 +1811,35 @@ test('gate staged and gate status count the cited ids of the changed units that 
   assert.ok(gateCli(root, vault, 'status', 'docs/split.md').out.startsWith('docs/split.md: none @ '));
 });
 
-// ---- a checked task's requirements file (issue 79 D9) ----
-const TASK_FIXTURE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'teach-task');
-const TASK_PAGE = 'ws/lessons/0001-files.html';
-function taskRepo(vault = 'vault') {
-  const root = mkdtempSync(join(tmpdir(), 'rv-gate-task-'));
-  writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault }) + '\n');
-  cpSync(TASK_FIXTURE, join(root, 'ws'), { recursive: true });
-  return { root, page: join(root, TASK_PAGE), req: join(root, 'ws', 'evidence', '0001', 'requirements.json') };
-}
-const editRequirements = (req) => writeFileSync(req, readFileSync(req, 'utf8').replace('holds the word hello', 'holds the word goodbye'));
-
-test('editing requirements.json changes only the task unit hash', (t) => {
-  const { root, page, req } = taskRepo();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const html = readFileSync(page, 'utf8').replace('data-shape="project"', 'data-shape="task"').replace('data-block="step"', 'data-block="task"');
-  const { task: before, ...other } = teachGate.unitHashes(html, null, page);
-  editRequirements(req);
-  const { task: after, ...otherAfter } = teachGate.unitHashes(html, null, page);
-  assert.notEqual(after, before);
-  assert.deepEqual(otherAfter, other);
-});
-
-test('a claims verdict for a task is stale after its requirements change', (t) => {
-  const { root, page, req } = taskRepo();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const html = readFileSync(page, 'utf8').replace('data-shape="project"', 'data-shape="task"').replace('data-block="step"', 'data-block="task"');
-  writeFileSync(page, html);
-  claimsFixture(teachGate, root, page, 'PASS');
-  assert.equal(teachGate.gateStatus(root, page).verdict, 'PASS');
-  editRequirements(req);
-  assert.equal(teachGate.gateStatus(root, page).verdict, null);
-});
-
-test('a checked project keeps the unit hashes from before the task shape', () => {
-  const page = join(TASK_FIXTURE, 'lessons/0001-files.html');
-  // Recorded with unitHashes on base commit 1f179e1.
-  assert.deepEqual(teachGate.unitHashes(readFileSync(page), null, page), {
-    mission: '73acde4a392d6309b74573c73cecb1ddc000a23a444ed00c7573435eacfcbae0',
-    step: 'aa5cf1b604e007f45211766001f84627cad6f7605842d93f38d414202e0634ff',
-    sources: '53a2292e807e0468f8e7b352c6101cbd3c52a7affc03b9b4a80ccceac2117029',
-    followup: '60713363e743d60699e5abf54b334c91bb2b58ed7ffa2227bfde71eec06f949e',
-    rest: 'f1b20cf909b60c0b11841864d8deeadebb8d94bcab8d9eb269fe32f39e0b9216',
-    'script:../assets/quiz.js': 'c88961ca29f62717915122a4abd516711ad16cd1ba0cce1eb03b62409a6d38b7',
+// These configured legacy paths exercise the former requirements lookup.
+for (const [shape, block] of [['task', 'task'], ['project', 'step']]) {
+  test(`a ${block} unit hashes its text independently of requirements.json`, (t) => {
+    const root = tmpVault('rv-gate-requirements-');
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const page = join(root, 'lessons/0001-files.html');
+    const requirements = join(root, 'evidence/0001/requirements.json');
+    mkdirSync(dirname(page), { recursive: true });
+    mkdirSync(dirname(requirements), { recursive: true });
+    writeFileSync(join(root, 'MISSION.md'), '# Mission\n');
+    const html = `<body data-shape="${shape}"><section data-block="${block}"><p>Use a name.</p></section></body>`;
+    writeFileSync(page, html);
+    writeFileSync(requirements, '{"version":1}\n');
+    const expected = 'cb654e49d49038dbb56e77f9777384e2133c678f9a5a9a88270af1ba327ecf11';
+    assert.equal(teachGate.unitHashes(html, null, page)[block], expected);
+    writeFileSync(requirements, '{"version":2}\n');
+    assert.equal(teachGate.unitHashes(html, null, page)[block], expected);
   });
-});
+}
 
-test('an edit to requirements.json reopens the step unit alone, and gate status --check exits 1', () => {
-  const vault = fixtureVault();
-  const { root, page, req } = taskRepo(vault);
-  assert.equal(reviewCli(root, vault, TASK_PAGE).code, 0);
-  acceptFixtureFit(root, page);
-  assert.equal(gateCli(root, vault, 'status', TASK_PAGE, '--check').code, 0);
-  editRequirements(req);
-  assert.equal(gateCli(root, vault, 'changed', TASK_PAGE).out, 'changed units: step\n');
-  const s = gateCli(root, vault, 'status', TASK_PAGE, '--check');
-  assert.equal(s.code, 1, s.out);
-});
-
-test('gate staged --check reports the lesson when only its requirements.json is staged', () => {
-  const vault = fixtureVault();
-  const { root, req } = taskRepo(vault);
-  const git = (...a) => spawnSync('git', ['-C', root, '-c', 'user.email=a@b', '-c', 'user.name=t', ...a], { env: testEnv(), encoding: 'utf8' });
-  git('init', '-q');
-  reviewCli(root, vault, TASK_PAGE);
-  git('add', '-A');
-  git('commit', '-qm', 'c');
-  editRequirements(req);
-  git('add', 'ws/evidence/0001/requirements.json');
-  const st = gateCli(root, vault, 'staged', '--check');
-  assert.equal(st.code, 1, st.out);
-  assert.equal(st.out, `${TASK_PAGE}: none\n`);
-});
-
-test('a lesson with no requirements.json hashes its step unit as today', () => {
-  const { page, req } = taskRepo();
-  const html = readFileSync(page);
-  const bare = teachGate.unitHashes(html).step;
-  assert.notEqual(teachGate.unitHashes(html, null, page).step, bare);
-  rmSync(req);
-  assert.equal(teachGate.unitHashes(html, null, page).step, bare);
-});
-
-test('a row written before units still gives a checked task\'s exact bytes their verdict', () => {
-  const { root, page } = taskRepo();
-  // Isolate the legacy step exception from the new script requirement.
-  writeFileSync(page, readFileSync(page, 'utf8').replace(/<script\b[^>]*\bsrc=[^>]*><\/script>/gi, ''));
-  appendFileSync(join(root, LEDGER_FILENAME), JSON.stringify({ event: 'claims', file: TASK_PAGE, sha256: contentHash(readFileSync(page)), verdict: 'PASS' }) + '\n');
-  assert.equal(teachGate.gateStatus(root, page).verdict, 'PASS');
-});
-
-test('an edit to the step block\'s text alone reopens the step unit, and gate status --check exits 1', () => {
-  const vault = fixtureVault();
-  const { root, page } = taskRepo(vault);
-  assert.equal(reviewCli(root, vault, TASK_PAGE).code, 0);
-  writeFileSync(page, readFileSync(page, 'utf8').replace('Reset the task\'s folder', 'Reset the task folder'));
-  assert.equal(gateCli(root, vault, 'changed', TASK_PAGE).out, 'changed units: step\n');
-  assert.equal(gateCli(root, vault, 'status', TASK_PAGE, '--check').code, 1);
-});
-
-test('taskFile is null for a page outside lessons/ and for a lesson with no four-digit number, beside an existing requirements file', () => {
-  const { root, page, req } = taskRepo();
-  assert.equal(teachGate.taskFile(page), req);
-  for (const rel of ['reference/0001-x.html', 'lessons/files/0001-x.html', 'lessons/x.html']) {
-    const f = join(root, 'ws', rel);
-    mkdirSync(dirname(f), { recursive: true });
-    writeFileSync(f, '<section data-block="step"><p>s</p></section>');
-    assert.equal(teachGate.taskFile(f), null, rel);
-  }
+test('an edit to a step block reopens that unit alone', (t) => {
+  const { root, page } = imageRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const text = '<section data-block="step"><p>Use a name.</p></section>';
+  writeFileSync(page, text);
+  claimsFixture(teachGate, root, page, 'PASS');
+  writeFileSync(page, text.replace('a name', 'a longer name'));
+  assert.deepEqual(teachGate.changedUnits(root, page), ['step']);
+  assert.equal(teachGate.gateStatus(root, page).verdict, null);
 });
 
 // R-10: literal pages keep the regression independent of the lesson fixtures.
@@ -2155,7 +2089,7 @@ test('R10 staged script alone selects its page without verdict', (t) => {
   const before = readFileSync(page), ledger = readFileSync(join(root, LEDGER_FILENAME));
   const result = gateCli(root, vault, 'staged', '--check');
   assert.equal(result.code, 1);
-  assert.equal(result.out, 'ws/lessons/0001-x.html: none\n');
+  assert.equal(result.out, 'ws/pages/0001-x.html: none\n');
   assert.deepEqual(readFileSync(page), before);
   assert.deepEqual(readFileSync(join(root, LEDGER_FILENAME)), ledger);
 });
@@ -2253,9 +2187,9 @@ test('gate evidence prints a review hash that changes with one byte of the draft
   assert.notEqual(after, before);
   const { root: lroot, page, png } = imageRepo();
   const pageBytes = readFileSync(page);
-  const one = reviewHashOf(gateCli(lroot, vault, 'evidence', 'ws/lessons/0001-x.html').out);
+  const one = reviewHashOf(gateCli(lroot, vault, 'evidence', 'ws/pages/0001-x.html').out);
   writeFileSync(png, PNG_B);
-  const two = reviewHashOf(gateCli(lroot, vault, 'evidence', 'ws/lessons/0001-x.html').out);
+  const two = reviewHashOf(gateCli(lroot, vault, 'evidence', 'ws/pages/0001-x.html').out);
   assert.deepEqual(readFileSync(page), pageBytes, 'the page itself is unchanged');
   assert.match(String(one), /^[0-9a-f]{64}$/);
   assert.match(String(two), /^[0-9a-f]{64}$/);
@@ -2296,12 +2230,12 @@ test('gate record --expect refuses, with one stderr line and the ledger unchange
   assert.equal(existsSync(join(root, LEDGER_FILENAME)), false, 'no ledger is created');
   // A ledger that exists keeps its bytes; the page is the same, only its image changed.
   const { root: lroot, png } = imageRepo();
-  assert.equal(reviewCli(lroot, vault, 'ws/lessons/0001-x.html', { reject: true }).code, 0);
+  assert.equal(reviewCli(lroot, vault, 'ws/pages/0001-x.html', { reject: true }).code, 0);
   const ledger = readFileSync(join(lroot, LEDGER_FILENAME));
-  const before = reviewHashOf(gateCli(lroot, vault, 'evidence', 'ws/lessons/0001-x.html', '--changed').out);
+  const before = reviewHashOf(gateCli(lroot, vault, 'evidence', 'ws/pages/0001-x.html', '--changed').out);
   assert.ok(before, 'evidence printed a review hash');
   writeFileSync(png, PNG_B);
-  const img = reviewCli(lroot, vault, 'ws/lessons/0001-x.html', { expect: before });
+  const img = reviewCli(lroot, vault, 'ws/pages/0001-x.html', { expect: before });
   assert.equal(img.code, 1, img.err);
   assert.match(img.err, /^[^\n]+\n$/, 'one stderr line');
   assert.deepEqual(readFileSync(join(lroot, LEDGER_FILENAME)), ledger, 'the ledger bytes are unchanged');
@@ -2344,27 +2278,21 @@ test('gate evidence --json carries reviewHash, the value of the printed review h
   assert.equal(JSON.parse(gateCli(root, vault, 'evidence', 'docs/reply.md', '--changed', '--json').out).reviewHash, printed);
 });
 
-test('the review hash of a lesson changes when only its loaded script changes, and again when only its requirements file does', () => {
+test('the review hash of a block page changes when only its loaded script changes', (t) => {
+  const { root, page } = imageRepo();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const vault = fixtureVault();
-  const { root, page, req } = taskRepo(vault);
-  const script = join(root, 'ws', 'assets', 'quiz.js');
-  mkdirSync(dirname(script));
+  appendFileSync(page, '<script src="../assets/listing.js"></script>');
+  const script = join(root, 'ws/assets/listing.js');
   writeFileSync(script, 'one\n');
-  const hash = () => {
-    const r = gateCli(root, vault, 'evidence', TASK_PAGE);
-    assert.equal(r.code, 0, r.err);
-    return reviewHashOf(r.out);
-  };
   const pageBytes = readFileSync(page);
-  const first = hash();
+  const first = reviewHashOf(gateCli(root, vault, 'evidence', page).out);
   writeFileSync(script, 'two\n');
-  const second = hash();
-  editRequirements(req);
-  const third = hash();
-  assert.deepEqual(readFileSync(page), pageBytes, 'the page itself is unchanged');
-  for (const h of [first, second, third]) assert.match(String(h), /^[0-9a-f]{64}$/);
-  assert.notEqual(second, first, 'the script bytes are in the hash');
-  assert.notEqual(third, second, 'the requirements file bytes are in the hash');
+  const second = reviewHashOf(gateCli(root, vault, 'evidence', page).out);
+  assert.deepEqual(readFileSync(page), pageBytes);
+  assert.match(first, /^[0-9a-f]{64}$/);
+  assert.match(second, /^[0-9a-f]{64}$/);
+  assert.notEqual(second, first);
 });
 
 test('gate record --expect takes the printed review hash in upper case', () => {

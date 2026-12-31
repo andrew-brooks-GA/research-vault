@@ -3,7 +3,6 @@ import { dirname, extname, isAbsolute, matchesGlob, relative, resolve, sep } fro
 import { codeFiles, codePathsRoot, extractCodeLinks, findWorkingCodeFile, langFor, readVersions, requireContainedCodeVault } from './codelinks.ts';
 import { isInside } from './containment.ts';
 import { expandFiles, insideFileFilter, SKIP_DIRS } from './files.ts';
-import type { SkippedDirectoryPredicate } from './files.ts';
 import { linkedWorktreeTop, runGit } from './git.ts';
 import type { GitOptions } from './git.ts';
 import type { GateDecision } from './gate-decision.ts';
@@ -51,10 +50,8 @@ function match(root: string, file: string, globs: readonly string[]): boolean {
 const isExcluded = (repoRoot: string, file: string, cfg: GateConfig | null | undefined) => match(repoRoot, file, cfg?.gates?.exclude ?? []);
 
 export type GateFileSetup = {
-  isSkippedDirectory: SkippedDirectoryPredicate;
-  ledgerKeyAlias: (path: string) => string;
   workspace: {
-    find: (repoRoot: string, vaultPath: string, isSkippedDirectory: SkippedDirectoryPredicate) => string[];
+    find: (repoRoot: string, vaultPath: string) => string[];
     globs: readonly string[];
   };
 };
@@ -67,7 +64,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
   gateStatus: (repoRoot: string, filePath: string, opts: GateOptions) => GateStatus;
   missingEvidence: (repoRoot: string, filePath: string, vaultPath: string, units: readonly string[], cache: ManifestCache, content: Buffer | undefined, now: Date, views?: VaultViews) => number;
 }) {
-  const { isSkippedDirectory, workspace } = files;
+  const { workspace } = files;
 
   // The binding of this repo root and the language of a code.globs file under it, else null. A
   // binding found above the root belongs to another repo and is not read.
@@ -79,7 +76,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
     const preferredRoot = codePathsRoot(repoRoot, linkedWorktreeTop(dirname(abs)));
     // ponytail: expands code.globs per call; switch to path.matchesGlob if large repos make this slow.
     const match = findWorkingCodeFile(repoRoot, preferredRoot, abs,
-      root => new Set(codeFiles(cfg, repoRoot, isSkippedDirectory, root)));
+      root => new Set(codeFiles(cfg, repoRoot, root)));
     return match && { cfg, codeRoot: match.root, lang: langFor(extname(match.file), cfg) };
   }
 
@@ -89,7 +86,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
   }
 
   function findWorkspaces(repoRoot: string, vaultPath: string): string[] {
-    return workspace.find(repoRoot, vaultPath, isSkippedDirectory);
+    return workspace.find(repoRoot, vaultPath);
   }
 
   function matchesCodePath(root: string, file: string, config: GateConfig | null | undefined): boolean {
@@ -113,8 +110,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
   // staged content by gateStatus's rule. A file git reports clean is judged by its working copy, the bytes gate record
   // hashed; one whose working copy differs or is gone, by the index blob as a checkout would write it (cat-file
   // --filters), so a changed file under a line-ending, ident or filter rule is judged in that checkout form. A gated
-  // page not staged is judged when its content, read the same way, references a staged image, script or requirements
-  // file (pageDeps, present or not). A page whose images, scripts or requirements file differ between the index and
+  // page not staged is judged when its content, read the same way, references a staged image or script (pageDeps, present or not). A page whose images or scripts differ between the index and
   // the working tree, an untracked one included, has no verdict and names them in `differs`; otherwise those files are
   // read from disk. A tracked code file with an attached pin is also judged when the pin's versions file is staged,
   // deleted or renamed. Declared versions come from the index, with a working-tree fallback for paths
@@ -210,7 +206,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
         root, globRoot, config, keys, cache, getVault,
         gates: (file: string, content: () => Buffer) => (rule ??= gateRule(globRoot, getVault(), config))(file, content),
         codeContext: (file: string): CodeContext | null => {
-          if (isSkippedDirectory(dirname(file)) || !matchesCodePath(globRoot, file, config)) return null;
+          if (!matchesCodePath(globRoot, file, config)) return null;
           if (config?.vault !== undefined) requireContainedCodeVault(root, config.vault);
           return { lang: langFor(extname(file), config), versions: versions ??= readVersions(config, globRoot, readStagedVersionsFile) };
         },
@@ -250,7 +246,6 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
     const others = tracked.filter((pagePath: string) => extname(pagePath) === '.html' && !staged.has(pagePath) && (dirty.has(pagePath) || existsSync(pagePath) && statSync(pagePath).isFile())
       && mayBeGated(pagePath) && depsOf(pagePath).some((dependency: string) => staged.has(dependency)) && isGated(pagePath));
     const affectedCode = (file: string) => {
-      if (isSkippedDirectory(dirname(file))) return false;
       let binding;
       // A tracked file alone does not make its binding relevant to the staged changes.
       try { binding = bindingOf(file); } catch { return false; }
@@ -291,7 +286,7 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
   // match: what gate staged applies to the index.
   function gateRule(repoRoot: string, vaultPath: string, cfg: GateConfig | null | undefined) {
     const workspaces = findWorkspaces(repoRoot, vaultPath);
-    return (file: string, read: () => Buffer) => !isSkippedDirectory(dirname(file)) && (
+    return (file: string, read: () => Buffer) => (
       workspaces.some((ws: string) => match(ws, file, workspace.globs)) || (match(repoRoot, file, cfg?.gates?.globs ?? []) && !isExcluded(repoRoot, file, cfg))
       || (matchesCodePath(repoRoot, file, cfg) && extractCodeLinks(read().toString('utf8'), langFor(extname(file), cfg)).some((link: ReturnType<typeof extractCodeLinks>[number]) => link.symbol))
     );
@@ -299,15 +294,15 @@ export function createGateFiles({ pluginRoot, files, pageDeps, ledgerKey, gateSt
 
   function gatedSelections(repoRoot: string, vaultPath: string, cfg?: GateConfig | null) {
     const inside = insideFileFilter(repoRoot);
-    const workspaceFiles = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(workspace.globs, ws, isSkippedDirectory)).filter(inside);
+    const workspaceFiles = findWorkspaces(repoRoot, vaultPath).flatMap((ws: string) => expandFiles(workspace.globs, ws)).filter(inside);
     const selections = new Map<string, boolean>(workspaceFiles.map(file => [file, false]));
     const globs = cfg?.gates?.globs ?? [];
     if (globs.length) {
-      for (const file of expandFiles(globs, resolve(repoRoot), isSkippedDirectory)) {
+      for (const file of expandFiles(globs, resolve(repoRoot))) {
         if (!selections.has(file) && inside(file) && !isExcluded(repoRoot, file, cfg)) selections.set(file, true);
       }
     }
-    for (const codeFile of codeFiles(cfg, repoRoot, isSkippedDirectory).filter(inside)) {
+    for (const codeFile of codeFiles(cfg, repoRoot).filter(inside)) {
       if (extractCodeLinks(readFileSync(codeFile, 'utf8'), langFor(extname(codeFile), cfg)).some(link => link.symbol)) selections.set(codeFile, false);
     }
     return Array.from(selections, ([file, globOnly]) => ({ file, globOnly }));

@@ -16,7 +16,6 @@ import { relative, resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { staleness, supersededReason } from './stale.ts';
 import { expandFiles } from './files.ts';
-import type { SkippedDirectoryPredicate } from './files.ts';
 import { isInside, realLocation } from './containment.ts';
 import { isRelativeInside } from './projectconfig.ts';
 import type { parseProjectConfig } from './projectconfig.ts';
@@ -150,14 +149,13 @@ export function codePathsRoot(bindingRoot: string, worktreeTop: string | null): 
 export function codeFiles(
   cfg: { vault?: string | undefined; code?: Pick<CodeConfig, 'globs'> | null } | null | undefined,
   repoRoot: string,
-  isSkippedDirectory: SkippedDirectoryPredicate,
   codeRoot: string = repoRoot,
 ): string[] {
   if (!cfg?.code) return [];
   const root = resolve(repoRoot);
   if (cfg.vault === undefined) throw new Error('codeFiles: expected a bound vault path');
   requireContainedCodeVault(root, cfg.vault);
-  return expandFiles(cfg.code.globs, codeRoot, isSkippedDirectory);
+  return expandFiles(cfg.code.globs, codeRoot);
 }
 
 // Match a file reached through an alias using the spelling of the glob expansion's root.

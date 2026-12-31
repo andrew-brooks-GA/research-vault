@@ -17,7 +17,6 @@ import { resolveVault } from '../lib/resolve.ts';
 import { loadProjectConfig, quotedGlob } from '../lib/projectconfig.ts';
 import { checkCitations, extractCitationsDetailed } from '../lib/citations.ts';
 import { expandFiles, insideFileFilter } from '../lib/files.ts';
-import { isFitScratchPath } from '../lib/fit-store.ts';
 import { langFor, codeFiles, codePathsRoot, findWorkingCodeFile, extractCodeLinks, codeUnits, codeRowsWithUnits, readVersions, checkCodeLinks } from '../lib/codelinks.ts';
 import { ledgerReader } from '../lib/gate-ledger.ts';
 import { linkedWorktreeTop } from '../lib/git.ts';
@@ -129,9 +128,9 @@ function withCodeApproval(
 }
 
 function expandBoundCodeGlob(glob: string, bindingRoot: string, worktreeRoot: string): string[] {
-  const matches = expandFiles([glob], worktreeRoot, isFitScratchPath);
+  const matches = expandFiles([glob], worktreeRoot);
   if (worktreeRoot === bindingRoot) return matches;
-  const bindingMatches = expandFiles([glob], bindingRoot, isFitScratchPath);
+  const bindingMatches = expandFiles([glob], bindingRoot);
   return [...matches, ...bindingMatches.filter(insideFileFilter(worktreeRoot))];
 }
 
@@ -202,7 +201,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   const expanded = patterns.map((glob: string, index: number) => {
     const all = fromBinding && index >= referenceGlobCount
       ? expandBoundCodeGlob(glob, repoRoot, preferredCodeRoot(cwd))
-      : expandFiles([glob], base, isFitScratchPath);
+      : expandFiles([glob], base);
     return { glob, all };
   });
   const matched = expanded.map(({ glob, all }: { glob: string; all: string[] }) => ({ glob, files: all.filter(inside) }));
@@ -219,7 +218,7 @@ export async function run(args: ReturnType<typeof parseArgs>): Promise<ExitCode>
   function filesAt(root: string) {
     const cached = codeByRoot.get(root);
     if (cached) return cached;
-    const code = new Set(codeFiles(cfg, repoRoot, isFitScratchPath, root));
+    const code = new Set(codeFiles(cfg, repoRoot, root));
     codeByRoot.set(root, code);
     return code;
   }

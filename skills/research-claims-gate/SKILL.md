@@ -1,13 +1,13 @@
 ---
 name: research-claims-gate
-description: Use when a draft that cites vault evidence is about to be shown, sent or taught (a teach lesson or reference doc, a vault synthesis, a document the project's binding gates). Checks citations, derives the evidence list from the vault, dispatches fresh research-vault:claims-reviewer agents, and records the verdict in the claims ledger (the repo's, or the vault's for an entry outside any bound repo) keyed to the draft's content hash. Not a style check and not the research itself.
+description: Use when a draft that cites vault evidence is about to be shown, sent or taught (a short lesson, a vault synthesis, a document the project's binding gates). Checks citations, derives the evidence list from the vault, dispatches fresh research-vault:claims-reviewer agents, and records the verdict in the claims ledger (the repo's, or the vault's for an entry outside any bound repo) keyed to the draft's content hash. Not a style check and not the research itself.
 argument-hint: "<draft path> [snippet and experiment ids]"
 ---
 # Claims gate
 
-A fresh reviewer checks changed units (all initially) against listed and omitted evidence. The ledger `.research-vault-ledger.jsonl` keys verdicts to the draft's content hash. It lives at the repo root or in the vault for an unbound entry. Changes to units, referenced images, scripts or `evidence/NNNN/requirements.json` reopen affected units. Run `gate status <file> --check` and `gate staged --check` before committing.
+A fresh reviewer checks changed units (all initially) against listed and omitted evidence. The ledger `.research-vault-ledger.jsonl` keys verdicts to the draft's content hash. It lives at the repo root or in the vault for an unbound entry. Changes to units, referenced images or scripts reopen affected units. Run `gate status <file> --check` and `gate staged --check` before committing.
 
-The Stop hook blocks the first stop each turn for changed gated files or existing changed dependencies (images, scripts or `requirements.json`) without `PASS` or `MERIT`. It names the file and `gate next` command, allows the next stop and reports errors as skips. Reminders end with a verdict or when the file stops differing. Background notifications start new turns. While review runs, report it pending and stop.
+The Stop hook blocks the first stop each turn for changed gated files or existing changed dependencies (images or scripts) without `PASS` or `MERIT`. It names the file and `gate next` command, allows the next stop and reports errors as skips. Reminders end with a verdict or when the file stops differing. Background notifications start new turns. While review runs, report it pending and stop.
 
 ## Paths
 

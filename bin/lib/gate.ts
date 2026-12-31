@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { assertInsideVault, compareContainment, isInside, realLocation } from './containment.ts';
 import { codeProvider, pinProblem, readVersions } from './codelinks.ts';
 import { excerptPrints } from './excerpt.ts';
-import { noExtraDirectoryExclusion } from './files.ts';
 import { isExcerptMap, isPassingRow, legacyGateDecision, passing } from './gate-decision.ts';
 import type { GateSnapshot } from './gate-decision.ts';
 import { createGateEvidence, pinPrints, vaultReplayView } from './gate-evidence.ts';
@@ -34,7 +33,6 @@ export type GateSetup = {
   dependencies: {
     referencedImages: (page: string) => string[];
     referencedScripts: (page: string) => string[];
-    taskFile: (page: string) => string | null;
     pageDeps: (text: string, page: string) => string[];
   };
 };
@@ -43,11 +41,10 @@ const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export function createGate(setup: GateSetup) {
   const { acceptsLegacyWholePass, files } = setup;
-  const { ledgerKeyAlias } = files;
-  const { referencedImages, referencedScripts, taskFile } = setup.dependencies;
+  const { referencedImages, referencedScripts } = setup.dependencies;
 
   function ledgerKey(repoRoot: string, filePath: string): string {
-    return relativeFile(repoRoot, ledgerKeyAlias(resolve(repoRoot, filePath)));
+    return relativeFile(repoRoot, resolve(repoRoot, filePath));
   }
 
   function draftCut(content: string | Buffer, page: string | null, language: CodeLanguage | null = null): GateCut {
@@ -164,7 +161,7 @@ export function createGate(setup: GateSetup) {
   }
 
   // What a claims row stores of the draft and the files beside it (its sha256 and its unit hashes, which hold the
-  // images, scripts and requirements file), with `reviewHash`, the SHA-256 over exactly those.
+  // images and scripts), with `reviewHash`, the SHA-256 over exactly those.
   // The printed review hash is the round hash, which includes this draft state.
   function draftState(repoRoot: string, filePath: string): DraftState {
     const page = resolve(repoRoot, filePath);
@@ -205,16 +202,6 @@ export function createGate(setup: GateSetup) {
     return status.sha256 === sha256 && (status.verdict === PASS || status.superseded?.length) ? status : undefined;
   }
 
-  // A PASS or MERIT for the file's current content, by gate status's rule and the ledger ledgerRoot finds;
-  // false when no ledger resolves or the file cannot be read. `teach next` and `teach export` ask this.
-  function hasVerdict(file: string, vaultPath: string, workspaceDir?: string | null, { ledger }: GateOptions = {}): boolean {
-    try {
-      const opts = { workspaceDir, vaultPath, ...(ledger && { ledger }) };
-      const root = ledgerRoot(file, vaultPath, opts);
-      return Boolean(root && gateStatus(root, file, opts).verdict);
-    } catch { return false; }
-  }
-
   function unitEvidence(file: string, vaultPath: string, now: Date) {
     const text = readFileSync(file, 'utf8');
     return readUnitEvidence(text, draftCut(text, file), vaultPath, now);
@@ -253,8 +240,8 @@ export function createGate(setup: GateSetup) {
 
   return {
     changedUnits, codeLang, draftCut, draftDecision, draftReview, draftState, evidenceFor, findWorkspaces, gatedFiles, gatedSelections, gateStatus, hasRecordedPass, workingCodeContext,
-    hasVerdict, ledgerKey, missingEvidence, record, recordContext, recordRunPass, referencedImages, referencedScripts,
-    renderChangedUnits, runApproval, stagedGates, taskFile, unitEvidence, unitHashes,
+    ledgerKey, missingEvidence, record, recordContext, recordRunPass, referencedImages, referencedScripts,
+    renderChangedUnits, runApproval, stagedGates, unitEvidence, unitHashes,
   };
 }
 
@@ -264,14 +251,11 @@ const coreSetup: GateSetup = {
   acceptsLegacyWholePass: () => false,
   logFolder: () => null,
   files: {
-    isSkippedDirectory: noExtraDirectoryExclusion,
-    ledgerKeyAlias: (path) => path,
     workspace: { find: noFiles, globs: [] },
   },
   dependencies: {
     referencedImages: noFiles,
     referencedScripts: noFiles,
-    taskFile: () => null,
     pageDeps: noFiles,
   },
 };

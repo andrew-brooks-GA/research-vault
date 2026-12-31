@@ -153,7 +153,7 @@ test('teach export leaves out recordings and retired assets and copies the cours
   assert.equal(readFileSync(join(out, 'assets', 'pic.svg'), 'utf8'), pic);
 });
 
-const NOTICE = 'the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n';
+const NOTICE = 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n';
 
 test('teach export sends the long lesson notice once per folder to stderr in old and mixed workspaces', TIME, (t) => {
   for (const hasCourse of [false, true]) {

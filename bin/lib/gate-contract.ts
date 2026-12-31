@@ -34,7 +34,7 @@ export type SupersededBasis = { id: string; superseded_by: string | null; units:
 export type GateUnit = {
   id: string;
   hashInput: string | Buffer;
-  invalidatesExactPass: 'always' | 'whenPreviouslyHashed' | 'never';
+  invalidatesExactPass: 'always' | 'never';
   shipped?: true;
   pins?: readonly GatePin[];
   earlier?: { hashInput: string; section: string; enclosing: readonly string[]; tables: number };

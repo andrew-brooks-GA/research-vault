@@ -719,7 +719,7 @@ test('a code link to an excerpt ends its verdict too', async (t) => {
 });
 
 test('teach refuses a short page whose verdict rests on an excerpt that no longer stands', async (t) => {
-  const { excerpt, write, pass, changeDoc, vault } = repo(t);
+  const { root, excerpt, write, pass, changeDoc, vault } = repo(t);
   const id = excerpt();
   write('course/MISSION.md', '# Mission\n');
   const page = write('course/short/0001-files.html', `<main>\n<section data-step="open" data-cite="${id}"><h1>Close files</h1><p>Close every file.</p></section>\n</main>\n`);
@@ -731,14 +731,14 @@ test('teach refuses a short page whose verdict rests on an excerpt that no longe
 });
 
 test('a long lesson whose verdict rests on an excerpt has none once it no longer stands', async (t) => {
-  const { excerpt, write, pass, changeDoc, vault } = repo(t);
+  const { root, excerpt, write, pass, changeDoc, vault } = repo(t);
   const id = excerpt();
   write('course/MISSION.md', '# Mission\n');
   const page = write('course/reference/files.html', `<div data-block="fact"><p>Close every file <a data-cite="${id}">1</a>.</p></div>\n`);
   assert.equal((await pass(page)).code, 0);
-  assert.equal(teachGate.hasVerdict(page, vault), true);
+  assert.equal(teachGate.gateStatus(root, page, { vaultPath: vault }).verdict, 'PASS');
   changeDoc();
-  assert.equal(teachGate.hasVerdict(page, vault), false);
+  assert.equal(teachGate.gateStatus(root, page, { vaultPath: vault }).verdict, null);
 });
 
 test('the Stop hook takes a verdict on an excerpt while it stands, and names the file when it does not', async (t) => {

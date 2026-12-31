@@ -102,7 +102,7 @@ When hooks are unavailable or disabled, use the pinned launcher for search befor
 ## Upgrade and uninstall
 <!-- evidence: 2026-11-13-codex-adapter-implementation 2026-11-13-codex-adapter-validation -->
 
-Run the install command again from the desired research-vault checkout to update the pinned copy. Inspect first with `--dry-run`. The launcher checks copied package hashes; the tests demonstrate rejection of a modified package file. Project relocation requires reinstalling because generated instructions contain absolute paths.
+Run the install command again from the desired research-vault checkout to update the pinned copy. For a teaching workspace, automatic claims checks cover numbered pages in `short/`. Use `gates.globs` to include reference documents, old drafts or `README.md`. Inspect first with `--dry-run`. The launcher checks copied package hashes; the tests demonstrate rejection of a modified package file. Project relocation requires reinstalling because generated instructions contain absolute paths.
 
 ```sh
 node bin/research-vault.mjs host status codex --at /absolute/path/to/your/project

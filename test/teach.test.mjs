@@ -649,7 +649,7 @@ test('teach path edges proposes a prerequisite for a term in an unbuilt title', 
   writeFileSync(join(ws, 'PATH.md'), '1. First term | terms: fox | after: floor\n2. A fox in the title | after: floor\n');
   const result = cli(['path', 'edges', ws]);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^  after: 1 \| title names "fox" \| line 1 introduces it(?: \(untaken\))?$/m);
+  assert.match(result.stdout, /^  after: 1 \| title names "fox" \| line 1 introduces it$/m);
 });
 
 for (const [folder, mixed] of [['lessons', false], ['drafts', false], ['lessons', true], ['drafts', true]]) {
@@ -669,7 +669,7 @@ for (const [folder, mixed] of [['lessons', false], ['drafts', false], ['lessons'
     const result = cli(['lint', ws]);
     assert.deepEqual([result.status, result.stderr], [0, ''], result.stdout);
     assert.deepEqual(result.stdout.split('\n').filter((line) => line.includes('WARN_LONG_LESSONS')), [
-      `warning WARN_LONG_LESSONS  ${folder}/: the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others`,
+      `warning WARN_LONG_LESSONS  ${folder}/: the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them. Move pages that a learning record names to parked/ under the same file name; you can delete the others`,
     ]);
     assert.deepEqual(vaultSnapshot(ws), before);
   });

@@ -6,7 +6,6 @@ import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, realpathS
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { run as gate } from '../bin/commands/gate.ts';
-import { recordFit, fitSubject } from '../bin/lib/fit.ts';
 import { inspectLedger, LEDGER_FILENAME, readLedgerState } from '../bin/lib/gate-ledger.ts';
 import { shortState, shortSubject } from '../bin/lib/short-checks.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
@@ -205,16 +204,14 @@ test("a transaction inside the vault's writer lock completes", { timeout: 10_000
 });
 
 function lessons(ctx, count, content) {
-  mkdirSync(join(ctx.root, 'lessons'));
+  mkdirSync(join(ctx.root, 'docs'));
   writeFileSync(join(ctx.root, 'MISSION.md'), '# Mission\n');
   const names = Array.from({ length: count }, (_, index) => `000${index + 1}-lesson`);
   const path = names.map((id, index) => `${index + 1}. Lesson ${index + 1} | after: ${index || 'floor'} | lesson: ${id}`).join('\n');
   writeFileSync(join(ctx.root, 'PATH.md'), `# Path\n\n${path}\n`);
   return names.map(id => {
-    const file = join(ctx.root, 'lessons', id + '.html');
+    const file = join(ctx.root, 'docs', id + '.html');
     writeFileSync(file, content);
-    assert.ok(fitSubject(file), 'the lesson must have a fit check');
-    assert.equal(recordFit(ctx.root, fitSubject(file)).verdict, 'FITS');
     return file;
   });
 }
@@ -225,7 +222,7 @@ test('gate status opens the ledger once for a draft with 200 units, 100 of them 
   const [page] = lessons(ctx, 1, `<html><body><section data-block="fact">${paragraphs.join('')}</section></body></html>\n`);
   for (const [index, text] of paragraphs.slice(0, 100).entries()) {
     appendFileSync(ctx.ledger, JSON.stringify({
-      event: 'claims', file: 'lessons/0001-lesson.html', verdict: 'PASS', sha256: hash('Earlier draft'),
+      event: 'claims', file: 'docs/0001-lesson.html', verdict: 'PASS', sha256: hash('Earlier draft'),
       units: { [`fact:${index}`]: hash(text) },
     }) + '\n');
   }
@@ -234,7 +231,6 @@ test('gate status opens the ledger once for a draft with 200 units, 100 of them 
     const result = await status(t);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stdout, /changed units: fact:100,/);
-    assert.match(result.stdout, /fit: FITS/);
   }), 1);
 });
 

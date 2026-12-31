@@ -15,8 +15,7 @@ const PROCESS_TIMEOUT = 10_000;
 const CITED_SOURCE = '2026-01-01-gate-source';
 const UNCOVERED_ID = '2026-01-01-gate-unknown';
 const EXTRA_ID = '2026-01-01-gate-extra';
-const LONG_PAGE = 'learn/lessons/0001-files.html';
-const REQUIREMENTS = 'learn/evidence/0001/requirements.json';
+const BLOCK_PAGE = 'learn/docs/0001-files.html';
 const MISSING_IMAGE = 'learn/assets/missing.svg';
 
 function repository(t, config = {}) {
@@ -119,10 +118,10 @@ Look for dotfiles.
   return { root, vault, file };
 }
 
-function longLesson(t) {
-  const { root, vault } = repository(t);
+function blockPage(t) {
+  const { root, vault } = repository(t, { gates: { globs: ['learn/docs/*.html'] } });
   writeDraft(root, 'learn/MISSION.md', '# Learn file listing\n');
-  const page = writeDraft(root, LONG_PAGE, `<!doctype html>
+  const page = writeDraft(root, BLOCK_PAGE, `<!doctype html>
 <html><head><title>Make a file</title></head>
 <body data-shape="task">
 <section data-block="fact"><p>A file has a name.</p><p>A directory holds files.</p></section>
@@ -143,10 +142,6 @@ function longLesson(t) {
   writeDraft(root, 'learn/assets/file.svg', '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="4" cy="4" r="3"/></svg>\n');
   writeDraft(root, 'learn/assets/listing.js', 'document.title = "Listing";\n');
   writeDraft(root, 'learn/assets/file.js', 'document.title = "File";\n');
-  writeDraft(root, REQUIREMENTS, `{ "version": 1, "timeout": 60,
-  "requirements": [{ "id": "hello-exists", "text": "The file hello.txt exists.", "records": [], "read": "0001-files.html" }]
-}
-`);
   return { root, vault, page };
 }
 
@@ -158,13 +153,13 @@ function stagedLesson(root, vault) {
   // A staged image removed from the working tree makes the missing target visible in differs.
   writeDraft(root, MISSING_IMAGE, '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
   git(root, 'init', '-q');
-  git(root, 'add', '--', LONG_PAGE, MISSING_IMAGE);
+  git(root, 'add', '--', BLOCK_PAGE, MISSING_IMAGE);
   rmSync(join(root, MISSING_IMAGE));
   const gateModule = new URL('../bin/lib/teach-gate.ts', import.meta.url).href;
   const result = execFileSync(process.execPath, ['--input-type=module', '-e', `
     import { teachGate } from ${JSON.stringify(gateModule)};
     const [root, vault, now] = process.argv.slice(1);
-    console.log(JSON.stringify(teachGate.stagedGates(root, vault, undefined, root, new Date(now))));
+    console.log(JSON.stringify(teachGate.stagedGates(root, vault, { gates: { globs: ['learn/docs/*.html'] } }, root, new Date(now))));
   `, root, vault, NOW.toISOString()], { cwd: root, env: testEnv(), timeout: PROCESS_TIMEOUT, encoding: 'utf8' });
   return JSON.parse(result);
 }
@@ -239,15 +234,15 @@ test('Markdown evidence keeps its ordered preamble, section and table row ranges
   ]);
 });
 
-test('long lesson keeps its ordered block and asset hashes and review hash', (t) => {
-  const { root, page } = longLesson(t);
+test('configured block page keeps its ordered unit hashes and review hash', (t) => {
+  const { root, page } = blockPage(t);
   assert.deepEqual(Object.entries(teachGate.unitHashes(readFileSync(page), null, page)), [
     ['fact:0', '2078e8bcb23d91159c320dc43338ebfd6f3d93cdebd6283c768538b94de94317'],
     ['fact:1', '879806359c2ffe82ae0f2320160b330354e46c817882637762e435f490b091d1'],
     ['quiz:0', '17cfa89ce6530e6c56bc2ad4e035e5bf04a7373f45e823e1b99b42cb2670345d'],
     ['quiz:1', 'fc84a59f24f55df322fc66a7e034aa3d70af426e4081117acbe7597785f88b2a'],
     ['note', 'e683e53ff7aa77199f90a31213874662c92aec2eca8f6a585c55ed16a4d38db2'],
-    ['task', 'd77c084b8a39e9f67a95a7ee3f466480f359eee890c917856ed1d1566955a68c'],
+    ['task', '1a361f6365d80141f95a37845febfceae666f46bb5edacda9d2abb5827ed7f4e'],
     ['note#2', 'ddda5daaa34476986e047f41b36adb65be3733975c822c5c498f4f3b50843c6a'],
     ['rest', 'fbc3604696494301af03d64cb79c9c8ddbbbe0ece52195fd6b63d6a733d02876'],
     ['script:../assets/listing.js', '0dd8f3581f89a123dc4c8d7dd40f2655a3676fa5894a98e36fa39d1853820641'],
@@ -256,28 +251,23 @@ test('long lesson keeps its ordered block and asset hashes and review hash', (t)
     ['img:../assets/missing.svg', 'f6fe5719408810cbfddb59e537251a6d0b4e084d6622dedf63b2b47e92b3efcf'],
     ['img:../assets/file.svg', '50203d5067ad3846bf257c10c56fa495e6143ea8e947196a29f16067e47926ca'],
   ]);
-  assert.equal(teachGate.draftState(root, page).reviewHash, 'ae41bfdf4b0c95ed4c06db0c43301c35d69d970bb15cbf6b45a5e29bf9c0d1f8');
+  assert.equal(teachGate.draftState(root, page).reviewHash, '88b4a81854c5855c62709bce47968535a350bbdd57db6dbf0e05beda430149a6');
 });
 
-test('referencedImages lists existing lesson images in markup order', (t) => {
-  const { root, page } = longLesson(t);
+test('referencedImages lists existing block page images in markup order', (t) => {
+  const { root, page } = blockPage(t);
   assert.deepEqual(teachGate.referencedImages(page), [join(root, 'learn/assets/listing.svg'), join(root, 'learn/assets/file.svg')]);
 });
 
-test('referencedScripts lists local lesson scripts in markup order', (t) => {
-  const { root, page } = longLesson(t);
+test('referencedScripts lists local block page scripts in markup order', (t) => {
+  const { root, page } = blockPage(t);
   assert.deepEqual(teachGate.referencedScripts(page), [join(root, 'learn/assets/listing.js'), join(root, 'learn/assets/file.js')]);
 });
 
-test('taskFile locates the requirements beside a numbered lesson', (t) => {
-  const { root, page } = longLesson(t);
-  assert.equal(teachGate.taskFile(page), join(root, REQUIREMENTS));
-});
-
-test('stagedGates reports changed lesson dependencies in page dependency order', (t) => {
-  const { root, vault } = longLesson(t);
+test('stagedGates reports changed block page dependencies in page dependency order', (t) => {
+  const { root, vault } = blockPage(t);
   assert.deepEqual(stagedLesson(root, vault), [{
-    file: 'learn/lessons/0001-files.html',
+    file: 'learn/docs/0001-files.html',
     verdict: null,
     differs: [
       'learn/assets/listing.svg',
@@ -285,7 +275,6 @@ test('stagedGates reports changed lesson dependencies in page dependency order',
       'learn/assets/file.svg',
       'learn/assets/listing.js',
       'learn/assets/file.js',
-      'learn/evidence/0001/requirements.json',
     ],
   }]);
 });
@@ -314,7 +303,7 @@ test('code evidence lists the linked declaration ranges and statuses in source o
 // The round hash literals below come from D6's array with TC7's draft identities
 // and reviewer hash, and with an empty evidence list for each asked unit.
 test('block page evidence lists only its existing images', async (t) => {
-  const { root, page, vault } = longLesson(t);
+  const { root, page, vault } = blockPage(t);
   const expected = [
     ['entries', []],
     ['uncovered', []],
@@ -330,7 +319,7 @@ test('block page evidence lists only its existing images', async (t) => {
   assert.equal(units.length, 11);
   assert.ok(units.every(unit => unit.handle && !unit.unit.startsWith('script:')));
   assert.deepEqual(size, { units: 11, entries: 0, bytes: 0, behindNotes: { entries: 0, bytes: 0 }, wholeFileUnits: [], uncitedUnits: [] });
-  assert.equal(reviewHash, '48cacddb4a893840ee855dc6d26aec246fa5552ab3639857e84e3d70766f817a');
+  assert.equal(reviewHash, '5a98cdbad46a18d5b56c0abb17eeb50d1aea2f9f1c64613d19dcdac2cdbd8762');
 });
 
 test('block page evidence includes an empty images array when no image exists', async (t) => {

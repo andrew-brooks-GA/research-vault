@@ -12,8 +12,6 @@ import { testEnv } from './helpers.mjs';
 import { isInside } from '../bin/lib/containment.ts';
 import { ledgerRoot } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { labPin, labRefusal, readLabs } from '../bin/lib/labs.ts';
-import { sha256Hex } from '../bin/lib/hash.ts';
 import { resolveVault } from '../bin/lib/resolve.ts';
 import * as store from '../bin/lib/teach.ts';
 import { imageTarget, serveFile } from '../bin/lib/serve-file.ts';
@@ -341,61 +339,22 @@ test('serve refuses decoded paths containing a backslash', async (t) => {
   }
 });
 
-test('image, cast and claims-gate lookups treat outside file links as absent', (t) => {
+test('image and claims-gate lookups treat outside file links as absent', (t) => {
   const { ws, outside } = fixture(t);
   const lessons = join(ws, 'lessons');
   const assets = join(ws, 'assets');
-  const evidence = join(ws, 'evidence', '0001');
-  for (const dir of [lessons, assets, evidence]) mkdirSync(dir, { recursive: true });
+  for (const dir of [lessons, assets]) mkdirSync(dir, { recursive: true });
   const file = join(outside, 'marker.txt');
-  for (const path of [join(assets, 'linked.svg'), join(assets, 'linked.cast'), join(evidence, 'requirements.json')]) {
+  for (const path of [join(assets, 'linked.svg')]) {
     if (!link(t, file, path)) return;
   }
   const page = join(lessons, '0001-lesson.html');
   writeFileSync(page, '<img src="../assets/linked.svg">');
   const dirs = ['assets'];
   assert.equal(imageTarget(ws, lessons, '../assets/linked.svg', { bytes: false, dirs }).ok, false);
-  assert.deepEqual(imageTarget(ws, lessons, '../assets/linked.cast', { dirs }), { path: 'assets/linked.cast', ok: false, body: null });
   assert.deepEqual(teachGate.referencedImages(page), []);
-  assert.equal(teachGate.taskFile(page), null);
   assert.deepEqual(readdirSync(outside), ['marker.txt']);
   assert.equal(readFileSync(file, 'utf8'), MARKER);
-});
-
-test('the lab manifest reader refuses an outside labs folder', (t) => {
-  const { ws, outside } = fixture(t);
-  writeFileSync(join(outside, 'labs.json'), '{"version":1,"labs":{}}');
-  link(t, outside, join(ws, 'labs'), 'dir');
-  assert.throws(() => readLabs(ws), /labs\/labs\.json is not a regular file inside the workspace/);
-});
-
-test('the lab manifest reader refuses an outside labs folder with no labs.json', (t) => {
-  const { ws, outside } = fixture(t);
-  link(t, outside, join(ws, 'labs'), 'dir');
-  assert.throws(() => readLabs(ws), /labs\/labs\.json is not a regular file inside the workspace/);
-});
-
-test('the lab pin check refuses lessons in a linked lessons directory', (t) => {
-  const { ws, outside } = fixture(t);
-  const id = 'demo';
-  const script = 'labs/fixture.txt';
-  const bytes = 'fixture bytes\n';
-  const command = { script, sha256: sha256Hex(bytes) };
-  const lab = { cost: 'Fixture only', timeout: 1, up: command, down: command };
-  mkdirSync(join(ws, 'labs'));
-  writeFileSync(join(ws, script), bytes);
-  writeFileSync(join(ws, 'labs', 'labs.json'), JSON.stringify({ version: 1, labs: { [id]: lab } }));
-  const page = `<section data-block="lab" data-lab="${id}"><data class="lab-pin" value="${labPin(id, lab)}"></data></section>`;
-  const dir = join(ws, 'lessons');
-  const name = '0001-fixture.html';
-  writeFileSync(join(outside, name), page);
-  mkdirSync(dir);
-  writeFileSync(join(dir, name), page);
-  assert.deepEqual(labRefusal(ws, 'run', id, testEnv()), [200, lab]);
-  rmSync(join(dir, name));
-  rmdirSync(dir);
-  link(t, outside, dir, 'dir');
-  assert.deepEqual(labRefusal(ws, 'run', id, testEnv()), [409, "no lesson stores this lab's current pin"]);
 });
 
 test('vault resolution skips an outside workspace binding and uses the parent binding', (t) => {
@@ -407,7 +366,7 @@ test('vault resolution skips an outside workspace binding and uses the parent bi
   assert.deepEqual(resolveVault({ cwd: ws, workspaceDir: ws, env: testEnv() }), { path: vault, source: 'project' });
 });
 
-test('hasVerdict skips an outside workspace binding and uses the parent ledger root', (t) => {
+test('ledger root skips an outside workspace binding and uses the parent ledger root', (t) => {
   const { root, ws, outside, vault } = fixture(t);
   const parent = join(root, '.research-vault.json');
   const binding = join(ws, '.research-vault.json');
@@ -417,7 +376,6 @@ test('hasVerdict skips an outside workspace binding and uses the parent ledger r
   if (!link(t, source, binding)) return;
   const file = join(ws, 'draft.md');
   writeFileSync(file, '# Draft\n');
-  assert.equal(ledgerRoot(file, vault, { workspaceDir: ws }), root);
   const openSync = fs.openSync;
   const readSync = fs.readSync;
   const closeSync = fs.closeSync;
@@ -440,7 +398,9 @@ test('hasVerdict skips an outside workspace binding and uses the parent ledger r
   });
   syncBuiltinESMExports();
   try {
-    assert.equal(teachGate.hasVerdict(file, vault, ws), false);
+    const selected = ledgerRoot(file, vault, { workspaceDir: ws });
+    assert.equal(selected, root);
+    assert.equal(teachGate.gateStatus(selected, file, { vaultPath: vault }).verdict, null);
     const parentOpen = open.mock.calls.find(({ arguments: [name] }) => name === parent);
     assert.ok(parentOpen);
     assert.ok(parentReads > 0, 'expected a read before closing the parent binding');

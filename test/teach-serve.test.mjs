@@ -365,7 +365,7 @@ test('teach serve checks the exact Host before refusing POST', { timeout: 10000 
   assert.deepEqual(vaultSnapshot(ws), before);
 });
 
-const NOTICE = 'the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n';
+const NOTICE = 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n';
 
 test('teach serve sends the long lesson notice once per folder to stderr in old and mixed workspaces', { timeout: 20000 }, async (t) => {
   for (const course of [false, true]) {

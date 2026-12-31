@@ -20,12 +20,8 @@ const isMcp = (file) => file.startsWith('mcp/');
 const isScript = (file) => file.startsWith('scripts/');
 
 const teachingFiles = new Set([
-  'bin/lib/fit-store.ts',
-  'bin/lib/fit.ts',
-  'bin/lib/labs.ts',
   'bin/lib/lesson-format.ts',
   'bin/lib/teach-lint.ts',
-  'bin/lib/rubric.ts',
   'bin/lib/serve-file.ts',
   'bin/lib/short-advice.ts',
   'bin/lib/short-checks.ts',
@@ -34,11 +30,10 @@ const teachingFiles = new Set([
   'bin/lib/short-reader.ts',
   'bin/lib/short-replay.ts',
   'bin/lib/short-run.ts',
-  'bin/lib/task-requirements.ts',
   'bin/lib/teach-export.ts',
   'bin/lib/teach-server.ts',
   'bin/lib/teach.ts',
-  'bin/lib/lesson-gate.ts',
+  'bin/lib/gate-html.ts',
   'bin/lib/short-gate.ts',
   'bin/lib/teach-gate.ts',
 ]);
@@ -192,15 +187,15 @@ test('the teaching rule reports one shortest chain per core importer', () => {
     { kind: 'import', from: "bin/lib/entry.ts", to: "bin/lib/indirect.ts" },
     { kind: 'import', from: "bin/lib/indirect.ts", to: "bin/lib/bridge.ts" },
     { kind: 'import', from: "bin/lib/entry.ts", to: "bin/lib/bridge.ts" },
-    { kind: 'import', from: "bin/lib/bridge.ts", to: 'bin/lib/fit-store.ts' },
-    { kind: 'import', from: 'bin/lib/fit-store.ts', to: 'bin/lib/teach-lint.ts' },
-    { kind: 'import', from: "bin/commands/fixture.ts", to: 'bin/lib/fit-store.ts' },
+    { kind: 'import', from: "bin/lib/bridge.ts", to: 'bin/lib/teach-gate.ts' },
+    { kind: 'import', from: 'bin/lib/teach-gate.ts', to: 'bin/lib/teach-lint.ts' },
+    { kind: 'import', from: "bin/commands/fixture.ts", to: 'bin/lib/teach-gate.ts' },
   ]);
-  const teaching = new Set(['bin/lib/fit-store.ts', 'bin/lib/teach-lint.ts']);
+  const teaching = new Set(['bin/lib/teach-gate.ts', 'bin/lib/teach-lint.ts']);
   assert.deepEqual(teachingImportChains(imports, teaching), [
-    "bin/lib/bridge.ts -> bin/lib/fit-store.ts",
-    "bin/lib/entry.ts -> bin/lib/bridge.ts -> bin/lib/fit-store.ts",
-    "bin/lib/indirect.ts -> bin/lib/bridge.ts -> bin/lib/fit-store.ts",
+    "bin/lib/bridge.ts -> bin/lib/teach-gate.ts",
+    "bin/lib/entry.ts -> bin/lib/bridge.ts -> bin/lib/teach-gate.ts",
+    "bin/lib/indirect.ts -> bin/lib/bridge.ts -> bin/lib/teach-gate.ts",
   ]);
 });
 

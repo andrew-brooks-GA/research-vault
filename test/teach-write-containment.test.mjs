@@ -104,7 +104,7 @@ async function withServe(root, ws, verify, onExit = '') {
     else child.kill('SIGTERM');
     assert.deepEqual(await closed, [0, null], stderr);
     // These fixtures also exercise the attempt writer, so the server sees one retired folder.
-    assert.equal(stderr, 'the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n');
+    assert.equal(stderr, 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them. Move pages that a learning record names to parked/ under the same file name; you can delete the others\n');
   } finally {
     clearTimeout(timer);
     if (child.exitCode === null && child.signalCode === null) child.kill();

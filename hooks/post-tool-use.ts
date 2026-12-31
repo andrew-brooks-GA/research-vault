@@ -13,7 +13,6 @@ import { resolveVault } from '../bin/lib/resolve.ts';
 import { displayPath, isInside, quotedPath } from '../bin/lib/containment.ts';
 import { fixVault, lintAndCompare, lintAndRebuild } from '../bin/lib/lintrules.ts';
 import { expandFiles, insideFileFilter } from '../bin/lib/files.ts';
-import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { checkCitations, extractCitations } from '../bin/lib/citations.ts';
 import { advisoryManifest } from '../bin/lib/manifest-stamp.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
@@ -44,10 +43,10 @@ export function citationWarnings(editedPath: string, repoRoot: string, vaultPath
   const file = resolve(editedPath);
   // ponytail: expands every glob per edit; switch to path.matchesGlob if large repos make this slow.
   const inside = insideFileFilter(repoRoot);
-  const code = codeFiles(cfg, repoRoot, isFitScratchPath).filter(inside);
+  const code = codeFiles(cfg, repoRoot).filter(inside);
   const versionRows = Object.entries(cfg?.code?.versions ?? {}).map(([key, versionSpec]) => ({ key, file: resolve(repoRoot, versionSpec.file) }));
   const versionFiles = versionRows.map((versionRow) => versionRow.file);
-  const references = expandFiles(cfg?.references?.globs ?? [], resolve(repoRoot), isFitScratchPath).filter(inside);
+  const references = expandFiles(cfg?.references?.globs ?? [], resolve(repoRoot)).filter(inside);
   const watched = [...references, ...teachGate.gatedFiles(repoRoot, vaultPath, cfg), ...code, ...versionFiles];
   if (!watched.includes(file)) return '';
   const key = teachGate.ledgerKey(repoRoot, file);

@@ -132,7 +132,7 @@ export function listedPages(ws: string, dir: string, nameMatches: (name: string)
   });
 }
 
-export const LONG_LESSONS_NOTICE: string = 'the long lesson format was removed: teach no longer checks, serves or exports these pages. Move pages that a learning record names to parked/ under the same file name; you can delete the others';
+export const LONG_LESSONS_NOTICE: string = 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them. Move pages that a learning record names to parked/ under the same file name; you can delete the others';
 
 export function retiredLessonFolders(ws: string): string[] {
   return [LESSONS_DIR, DRAFTS_DIR].filter((folder) => {

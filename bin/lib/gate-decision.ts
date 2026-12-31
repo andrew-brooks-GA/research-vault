@@ -109,9 +109,7 @@ export function contentApproval(snapshot: GateSnapshot, passingRows = standingRo
   const pending = pendingUnitNames(snapshot, passingRows);
   const pendingIds = new Set(pending);
   // A dependency can invalidate the pass even when the draft's own bytes are unchanged.
-  const hitUnits = hit?.units;
-  if (hit && !snapshot.units.some(({ id, invalidatesExactPass }) => pendingIds.has(id) &&
-    (invalidatesExactPass === 'always' || (invalidatesExactPass === 'whenPreviouslyHashed' && isRecord(hitUnits) && hitUnits[id])))) {
+  if (hit && !snapshot.units.some(({ id, invalidatesExactPass }) => pendingIds.has(id) && invalidatesExactPass === 'always')) {
     return { verdict: hit.verdict, ts: hit.ts, units: [], pending };
   }
   if (pending.length) {

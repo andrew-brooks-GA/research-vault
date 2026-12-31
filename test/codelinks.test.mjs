@@ -8,7 +8,6 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { testEnv } from './helpers.mjs';
 import { ID_RE } from '../bin/lib/citations.ts';
 import * as codelinks from '../bin/lib/codelinks.ts';
-import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { parseProjectConfig, compilePattern } from '../bin/lib/projectconfig.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -527,12 +526,12 @@ test('codeFiles is empty without a code block and refuses a bound vault outside 
   mkdirSync(join(repo, 'src'));
   mkdirSync(join(repo, 'research'));
   writeFileSync(join(repo, 'src', 'a.lua'), '');
-  assert.deepEqual(codeFiles(parseProjectConfig(JSON.stringify({ vault: 'research' }), SCHEMA), repo, isFitScratchPath), []);
-  assert.deepEqual(codeFiles(null, repo, isFitScratchPath), []);
-  assert.deepEqual(codeFiles(cfg({ globs: ['src/*.lua'] }), repo, isFitScratchPath), [join(repo, 'src', 'a.lua')]);
+  assert.deepEqual(codeFiles(parseProjectConfig(JSON.stringify({ vault: 'research' }), SCHEMA), repo), []);
+  assert.deepEqual(codeFiles(null, repo), []);
+  assert.deepEqual(codeFiles(cfg({ globs: ['src/*.lua'] }), repo), [join(repo, 'src', 'a.lua')]);
   const outside = mkdtempSync(join(tmpdir(), 'rv-outside-'));
   execFileSync('ln', ['-s', outside, join(repo, 'linked')], { env: testEnv() });
-  assert.throws(() => codeFiles(cfg({ globs: ['src/*.lua'] }, 'linked'), repo, isFitScratchPath), /code links need a project-specific vault inside the repo; .* resolves outside /);
+  assert.throws(() => codeFiles(cfg({ globs: ['src/*.lua'] }, 'linked'), repo), /code links need a project-specific vault inside the repo; .* resolves outside /);
 });
 
 // Guard the plugin entry points and libraries against project-specific names in dormant branches.

@@ -128,8 +128,9 @@ test('a 0.29.0 failed row still supplies its finding and kept support', async t 
 test('gate status finds no verdict in kept support, and every unit open', async (t) => {
   const { root, vault, file, fail } = repo(t);
   await fail(BETA_FAILS);
-  assert.deepEqual(teachGate.gateStatus(root, file).units, UNITS);
-  assert.equal(teachGate.hasVerdict(file, vault), false);
+  const status = teachGate.gateStatus(root, file, { vaultPath: vault });
+  assert.equal(status.verdict, null);
+  assert.deepEqual(status.units, UNITS);
 });
 
 test('a protected run finds no pass in a failed row that keeps units', async (t) => {

@@ -16,10 +16,8 @@ import { resolveVault } from '../bin/lib/resolve.ts';
 import { loadProjectConfig } from '../bin/lib/projectconfig.ts';
 import { loadSchema } from '../bin/lib/schema.ts';
 import { insideFileFilter } from '../bin/lib/files.ts';
-import { isFitScratchPath } from '../bin/lib/fit-store.ts';
 import { ledgerReader, relativeFile } from '../bin/lib/gate-ledger.ts';
 import { teachGate } from '../bin/lib/teach-gate.ts';
-import { fitSubject, lessonFits } from '../bin/lib/fit.ts';
 import { cleanFiles } from '../bin/lib/git-clean.ts';
 import { langFor, codeFiles, codeUnits, extractCodeLinks, readVersions, pinProblem } from '../bin/lib/codelinks.ts';
 import { installedLauncher, shellQuote } from '../bin/lib/host-install.ts';
@@ -41,8 +39,7 @@ type OutdatedPin = {
   sha256?: undefined; missing?: undefined; replayLimited?: undefined; sharedReplayLimited?: undefined;
 };
 type UnverifiedPin = Omit<OutdatedPin, 'declared'> & { unit: string };
-type MissingFit = { file: string; gate: 'fit' };
-type MissingGate = MissingVerdict | OutdatedPin | UnverifiedPin | MissingFit;
+type MissingGate = MissingVerdict | OutdatedPin | UnverifiedPin;
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long version values and error messages in the hook's text.
@@ -51,11 +48,10 @@ const OUTPUT_TEXT_MAX = 4096;
 const CHANGE_WINDOW_HOURS = 12;
 export const TWELVE_HOURS: number = CHANGE_WINDOW_HOURS * MS_PER_HOUR;
 
-// Findings cover changed drafts, fit verdicts and pins affected by a changed versions file.
+// Findings cover changed drafts and pins affected by a changed versions file.
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
   const pages = teachGate.gatedSelections(repoRoot, vaultPath, cfg).map(({ file, globOnly }) => ({
-    file, globOnly, paths: [file, ...teachGate.referencedImages(file), ...teachGate.referencedScripts(file), teachGate.taskFile(file)]
-      .filter((path): path is string => path !== null),
+    file, globOnly, paths: [file, ...teachGate.referencedImages(file), ...teachGate.referencedScripts(file)],
   }));
   const versionFiles = Object.entries(cfg?.code?.versions ?? {})
     .map(([key, spec]) => ({ key, file: resolve(repoRoot, spec.file) }));
@@ -84,12 +80,11 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
       out.push({ file, sha256, ...(missing && { missing }), ...(superseded && { superseded }),
         ...(replayLimited && { replayLimited }), ...(sharedReplayLimited && { sharedReplayLimited }) });
     }
-    if (fitSubject(gatedFile) && !lessonFits(gatedFile, vaultPath, { ledger })) out.push({ file, gate: 'fit' });
   }
   const keys = versionFiles.filter(({ file }) => changed.has(file)).map(({ key }) => key);
   if (keys.length) {
     const versions = readVersions(cfg, repoRoot);
-    for (const codeFile of codeFiles(cfg, repoRoot, isFitScratchPath).filter(insideFileFilter(repoRoot))) {
+    for (const codeFile of codeFiles(cfg, repoRoot).filter(insideFileFilter(repoRoot))) {
       const content = readFileSync(codeFile);
       const text = content.toString('utf8');
       const lang = langFor(extname(codeFile), cfg);
@@ -128,7 +123,6 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
 
 function formatReasonLine(finding: MissingGate, codex?: { launcher: string; repoRoot: string }): string {
   const file = screenName(finding.file);
-  if ('gate' in finding) return `- ${file}: fit gate needs a current FITS verdict`;
   const invocation = codex
     ? `node ${shellQuote(codex.launcher)} ${GATE_NEXT_COMMAND} ${shellQuote(resolve(codex.repoRoot, finding.file))}`
     : `research-vault ${GATE_NEXT_COMMAND} ${shellQuote(finding.file.startsWith('-') ? './' + finding.file : finding.file)}`;
@@ -183,8 +177,7 @@ export function main(): never {
       const repoRoot = dirname(hit.path);
       const missing = missingGates(repoRoot, vaultPath, hit.config, since, now);
       if (missing.length) {
-        const header = missing.some((finding) => 'gate' in finding)
-          ? 'Gated drafts need a verdict for their current content:' : 'Gated drafts changed without a claims verdict for their current content:';
+        const header = 'Gated drafts changed without a claims verdict for their current content:';
         const launcher = installedLauncher(PLUGIN_ROOT);
         const codex = launcher ? { launcher, repoRoot } : undefined;
         const reason = [header, ...missing.map(finding => formatReasonLine(finding, codex))].join('\n');

@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import * as gate from '../bin/commands/gate.ts';
-import { gateReplyText, outsideVaultRepo, testEnv } from './helpers.mjs';
+import { gateReplyText, outsideVaultRepo, REPO_ROOT, testEnv, tmpVault, vaultSnapshot } from './helpers.mjs';
 
 const hash = 'A'.repeat(64);
 const dispatch = 'b'.repeat(64);
@@ -29,7 +29,7 @@ function runSeam(script, input) {
 const invalidRequests = [
   ['a missing subcommand', [], {}],
   ['an unknown subcommand', ['unknown', draft], {}],
-  ...['evidence', 'changed', 'record', 'rubric', 'fit', 'status'].map((subcommand) =>
+  ...['evidence', 'changed', 'record', 'status'].map((subcommand) =>
     [`a missing ${subcommand} file`, [subcommand], {}]),
   ['a missing record verdict', ['record', draft], {}],
   ['--bare without --changed', ['evidence', draft], { bare: true }],
@@ -74,8 +74,6 @@ const validRequests = [
   ['changed', [draft, 'ignored'], { json: true }, { file: draft }],
   ['record', [draft], { expect: hash, reply: 'reply.md', extra: 'id-one', requested: 'test/high' },
     { file: draft, note: undefined, expect: hash, reply: 'reply.md', extra: ['id-one'], requested: 'test/high', observed: undefined, manual: false, ackScripts: false }],
-  ['rubric', ['drafts/lesson.html'], { check: true }, { file: 'drafts/lesson.html' }],
-  ['fit', ['short/0001-lesson.html'], { json: true }, { file: 'short/0001-lesson.html' }],
   ['status', [draft], { check: true, changed: true }, { file: draft, check: true }],
   ['staged', ['ignored'], { check: true, json: true }, { check: true }],
 ];
@@ -205,3 +203,25 @@ test('gate record refuses a Codex report whose response exceeds the UTF-8 byte l
     stderr: 'gate: draft.md: the response in the --reply report is over 262144 bytes; nothing recorded\n',
   });
 });
+
+for (const verb of ['rubric', 'fit']) {
+  test(`gate ${verb} exits 2 with the gate usage and writes nothing`, { timeout: 10000 }, async (t) => {
+    const cwd = tmpVault('rv-removed-gate-');
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    mkdirSync(join(cwd, 'lessons'));
+    mkdirSync(join(cwd, 'research'));
+    writeFileSync(join(cwd, '.research-vault.json'), '{"vault":"research"}\n');
+    writeFileSync(join(cwd, 'MISSION.md'), '# Mission\n\n## Success looks like\n\n- Read the lesson.\n');
+    writeFileSync(join(cwd, 'PATH.md'), '1. Read the lesson | after: floor | lesson: 0001-lesson\n');
+    writeFileSync(join(cwd, 'lessons/0001-lesson.html'), '<p>Lesson.</p>\n');
+    const before = vaultSnapshot(cwd);
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, 'bin/research-vault.mjs'), 'gate', verb, 'lessons/0001-lesson.html'], {
+      cwd, env: testEnv(), encoding: 'utf8', timeout: 10000,
+    });
+    assert.ifError(result.error);
+    assert.deepEqual([result.status, result.stdout], [2, '']);
+    assert.match(result.stderr, /^usage: research-vault gate evidence/);
+    assert.doesNotMatch(result.stderr, /\| (?:rubric|fit) /);
+    assert.deepEqual(vaultSnapshot(cwd), before);
+  });
+}
