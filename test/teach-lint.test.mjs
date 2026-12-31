@@ -333,6 +333,12 @@ test('missionFloor strips backticks from a known term', (t) => {
   assert.deepEqual(missionFloor(dir).knownTerms, new Set(['function']));
 });
 
+test('missionFloor ignores terms inside HTML comments', (t) => {
+  const dir = labWs({ 'MISSION.md': '## New to me\n- Visible\n<!--\n- Hidden\n-->\n' });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.deepEqual(missionFloor(dir).newTerms, new Set(['visible']));
+});
+
 test('missionFloor distinguishes absent headings from headings with no bullets', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'rv-mission-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

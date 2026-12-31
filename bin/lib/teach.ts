@@ -288,7 +288,7 @@ export function readMissionList(workspaceDir: string, heading: RegExp): Set<stri
   let found = false;
   let inSection = false;
   const terms = new Set<string>();
-  for (const line of readFileSync(missionFile, 'utf8').split(/\r?\n/)) {
+  for (const { line } of missionLines(readFileSync(missionFile, 'utf8'))) {
     if (/^#{1,6}\s/.test(line)) {
       inSection = heading.test(line);
       if (inSection) found = true;

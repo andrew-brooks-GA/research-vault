@@ -597,6 +597,8 @@ The secret check looks only for token shapes in regular files under `assets/`, `
 
 `teach path candidates [--topic a,b] [workspace]` (pools the vault's non-superseded entries on the given topics, default the binding's `defaults.topics`, and on every mission or path term or tool whose slug, or that slug plus `s`, is a vocabulary topic, and prints each pool entry a short lesson has yet to cite, plus uncited notes and syntheses within two `related` hops of a cited entry, under the `PATH.md` line it would follow or under `no line`, with the `search` or `related` query behind it, then every New to me term no line covers and each Known term no line covers that has a pool entry; it writes nothing in the workspace; exit 2 with no topic).
 
+Mission terms in HTML comments are ignored by `teach path candidates` and `teach lint`.
+
 ### teach path edges
 
 <!-- evidence: 2026-11-03-follow-up-probe-cp-n-progress 2026-11-03-lines-behind-research-teach-skill-claims 2026-11-03-path-verbs-probe-candidates-pool-edges 2026-11-03-path-verbs-probe-runner-at-e9a1559 2026-11-03-second-lines-behind-checked-tasks-follow 2026-11-03-second-lines-behind-issue-3-teach 2026-11-03-teach-row-probe-lint-exit-codes 2026-11-03-teach-verbs-fixture-workspace-at-b4b01f7 2026-11-03-third-lines-behind-checked-tasks-follow 2026-11-11-clean-up-probe-two-teach-path -->

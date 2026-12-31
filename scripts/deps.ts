@@ -2043,6 +2043,7 @@ export const COUPLINGS: Coupling[] = [
   ['bin/commands/teach.ts', 'SECURITY.md', 'serve and export check the mission path before listening or writing'],
   ['bin/lib/teach-lint.ts', 'docs/REFERENCE.md', 'the lint violation for refused workspace paths', 'WORKSPACE_LINK'],
   ['bin/lib/teach-lint.ts', 'test/teach-containment.test.mjs', 'the tests check the lint violation for each refused workspace path', 'WORKSPACE_LINK'],
+  ['bin/lib/teach.ts', 'docs/REFERENCE.md', 'mission term lists omit HTML comments when used by teaching lint and path candidates'],
   ['bin/lib/teach.ts', 'test/teach-serve.test.mjs', 'the old-workspace notice verbatim', 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them.'],
   ['bin/lib/teach.ts', 'test/teach-export.test.mjs', 'the old-workspace notice verbatim', 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them.'],
   ['bin/lib/teach.ts', 'test/teach-write-containment.test.mjs', 'the state-file fixtures also show the old-workspace notice', 'the long lesson format was removed: teach no longer checks, serves or exports these pages, and the gate no longer adds them.'],
