@@ -225,14 +225,22 @@ export function gateReport({ notGated, refusals }: Pick<PageSelection, 'notGated
 
 // Export checks the copied source, including examples and link targets. Match whole tokens before comparing them.
 const ID_TOKEN = /[\p{L}\p{N}_-]+/gu;
-const ADDRESS_TOKEN = /(?<![\w+.-])[a-z][a-z\d+.-]*:[^\s<>"`]+/gi;
+const ADDRESS_TOKEN = /(?<![a-z\d+.-])[a-z][a-z\d+.-]*:[^\s<>"`]+/gi;
+const ADDRESS_CLOSER = /[)\]|#']/;
+const MAX_CLOSING_MARKS = 8;
 
-function citedAddress(value: string, before: string | undefined): string {
-  if (before === "'" && value.endsWith("'")) return value.slice(0, -1);
-  if (before === '"' || before === '`') return value;
-  const trimmed = value.replace(/[.,;:]+$/, '');
-  if (before === '(' && trimmed.endsWith(')') || before === '[' && trimmed.endsWith(']')) return trimmed.slice(0, -1);
-  return trimmed;
+// Where an address ends in prose or Markdown is a guess, so each likely end is looked up. Only an exact match counts.
+function possibleAddresses(token: string): string[] {
+  const candidates: string[] = [];
+  for (const start of [token, token.split(ADDRESS_CLOSER, 1)[0] ?? '']) {
+    let address = start;
+    for (let mark = 0; mark <= MAX_CLOSING_MARKS; mark++) {
+      candidates.push(address);
+      if (!/[^\p{L}\p{N}/]$/u.test(address)) break;
+      address = address.slice(0, -1);
+    }
+  }
+  return candidates;
 }
 
 function privateCitations(vaultPath: string, files: ExportFiles, now: Date): string[] {
@@ -244,12 +252,14 @@ function privateCitations(vaultPath: string, files: ExportFiles, now: Date): str
   for (const [path, body] of files) {
     if (!isHtml(path) && path !== 'GLOSSARY.md') continue;
     const text = decodeHtmlEntities(body.toString('utf8'));
-    for (const [token] of text.matchAll(ID_TOKEN)) if (labelled.has(token)) cited.add(token);
-    for (const match of text.matchAll(ADDRESS_TOKEN)) {
-      const value = match[0];
-      const address = citedAddress(value, text[match.index - 1]);
-      const entries = byUrl.get(normalizeUrlSafe(value)) ?? byUrl.get(normalizeUrlSafe(address)) ?? [];
-      for (const { id } of entries) cited.add(id);
+    for (const [token] of text.matchAll(ID_TOKEN)) {
+      const id = token.replace(/^_+|_+$/g, '');
+      if (labelled.has(id)) cited.add(id);
+    }
+    for (const [token] of text.matchAll(ADDRESS_TOKEN)) {
+      for (const address of possibleAddresses(token)) {
+        for (const { id } of byUrl.get(normalizeUrlSafe(address)) ?? []) cited.add(id);
+      }
     }
   }
   return [...cited].sort();

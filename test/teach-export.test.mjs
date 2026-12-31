@@ -73,6 +73,25 @@ for (const [place, markup, address] of [
   });
 }
 
+for (const [form, text] of [
+  ['brackets after a word', `see (at ${PRIVATE_URL}) now`],
+  ['a Markdown link of itself', `[${PRIVATE_URL}](${PRIVATE_URL})`],
+  ['bold type', `**${PRIVATE_URL}**`],
+  ['single quotes', `'${PRIVATE_URL}'.`],
+  ['a table cell', `|${PRIVATE_URL}|next|`],
+  ['an address with a fragment', `${PRIVATE_URL}#part`],
+  ['italics', `_${PRIVATE_URL}_`],
+  ['an id in italics', `_${PRIVATE_ID}_`],
+]) {
+  test(`teach export refuses a private citation in the glossary as ${form}`, TIME, t => {
+    const { ws, vault, out } = course(t, { edit: ws => writeFileSync(join(ws, 'GLOSSARY.md'), `# Glossary\n\n${text}\n`) });
+    put(vault, 'source', PRIVATE_ID, { private: true, source_url: PRIVATE_URL });
+    const result = run([ws, '--out', out]);
+    refused(result, out);
+    assert.equal(result.stderr, `teach export: private entries cited: ${PRIVATE_ID}; nothing written\n`);
+  });
+}
+
 test('teach export refuses a private citation in the glossary it copies', TIME, t => {
   const { ws, vault, out } = course(t, { edit(ws) {
     writeFileSync(join(ws, 'GLOSSARY.md'), '# Glossary\n\nSee `2026-01-01-private&#45;item`.\n');
@@ -85,7 +104,7 @@ test('teach export refuses a private citation in the glossary it copies', TIME, 
   assert.deepEqual(vaultSnapshot(ws), before);
 });
 
-for (const [kind, longer] of [['id', `${PRIVATE_ID}--public`], ['address', `${PRIVATE_URL})public ${PRIVATE_URL}'public`]]) {
+for (const [kind, longer] of [['id', `${PRIVATE_ID}--public`], ['address', `${PRIVATE_URL}s ${PRIVATE_URL}/public ${PRIVATE_URL}?public=1`]]) {
   test(`teach export allows a longer ${kind} with a private prefix`, TIME, t => {
     const page = `<title>Course</title><p>${longer}</p>`;
     const { ws, vault, out } = course(t, { edit(ws) {
