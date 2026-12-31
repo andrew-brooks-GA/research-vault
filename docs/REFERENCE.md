@@ -320,7 +320,7 @@ Single-entry capture warns on stderr with the line and kind of a token-shaped va
 
 ### Source addresses
 
-Capture accepts full addresses with any scheme, including `mcp://`, `file://` and `urn:`. It refuses text that cannot be parsed as an address, a scheme one typo from `http` or `https`, bare `localhost` or `localhost:` followed by any text, and a host followed by a colon, one to five digits and a slash. `rfc:2616` is allowed. A refusal says `invalid address <address>: <problem>` and exits 2 for single capture. A batch plan reports a `failed` item and exits 1. The versioned vault interface returns `invalid-input`. An invalid-address diagnostic redacts an address containing a recognized token shape.
+Capture accepts full addresses with other schemes too, such as `mcp://`, `file://` and `urn:`. It refuses text that cannot be parsed as an address, a scheme one typo from `http` or `https`, bare `localhost` or `localhost:` followed by any text, and a host followed by a colon, one to five digits and a slash. Handle and ARK addresses such as `hdl:2027/mdp.39015` and `ark:12148/btv1b8449691v`, and RFC identifiers such as `rfc:2616`, are allowed. A refusal says `invalid address <address>: <problem>` and exits 2 for single capture. A batch plan reports a `failed` item and exits 1. The versioned vault interface returns `invalid-input`. An invalid-address diagnostic redacts an address containing a recognized token shape.
 
 ### Versioned vault interface
 

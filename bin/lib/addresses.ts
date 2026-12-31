@@ -2,6 +2,8 @@
 
 const WEB_SCHEMES = ['http', 'https'];
 const SWAPPED = 2;
+// Schemes whose ids can begin with digits and a slash, like a host's port and path.
+const NUMBERED_SCHEMES = new Set(['ark', 'hdl']);
 
 // Whether one character added, left out or replaced, or two neighbours swapped, turns one text into the other.
 function isOneTypoFrom(typed: string, meant: string): boolean {
@@ -20,8 +22,11 @@ function isOneTypoFrom(typed: string, meant: string): boolean {
 // What is wrong with the address of a source, or null. Any scheme may stand, since a source can be a file, a book or an
 // item of an MCP server; a slip for http or https may not, nor a host with its port and no scheme.
 export function addressProblem(address: string): string | null {
-  if (/^localhost(?::|$)/i.test(address) || /^[^\s/?#:]+:\d{1,5}\//.test(address)) return 'it has no scheme; begin it with https:// or http://';
   const scheme = URL.parse(address)?.protocol.slice(0, -1);
+  const isNumbered = scheme !== undefined && NUMBERED_SCHEMES.has(scheme);
+  if (/^localhost(?::|$)/i.test(address) || (!isNumbered && /^[^\s/?#:]+:\d{1,5}\//.test(address))) {
+    return 'it has no scheme; begin it with https:// or http://';
+  }
   if (scheme === undefined) return 'it is not a full address, such as https://example.org/page';
   return !WEB_SCHEMES.includes(scheme) && WEB_SCHEMES.some(meant => isOneTypoFrom(scheme, meant)) ? `its scheme is "${scheme}"; did you mean https?` : null;
 }

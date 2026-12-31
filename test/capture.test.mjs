@@ -1439,6 +1439,16 @@ for (const [label, address] of [
   });
 }
 
+for (const [kind, url] of [['a Handle', 'hdl:2027/mdp.39015'], ['an ARK', 'ark:12148/btv1b8449691v']]) {
+  test(`capture --url accepts ${kind} address`, async t => {
+    const { opts, output } = plainCaptureFixture(t);
+    assert.equal(await run({ ...opts, url, json: true }), 0, output.stdout + output.stderr);
+    const { state, path } = JSON.parse(output.stdout);
+    assert.equal(state, 'created');
+    assert.equal(readEntry(path).data.source_url, url);
+  });
+}
+
 test('capture --json warns about a stored token on stderr and succeeds', t => {
   const vault = freshVault();
   t.after(() => rmSync(dirname(vault), { recursive: true, force: true }));
