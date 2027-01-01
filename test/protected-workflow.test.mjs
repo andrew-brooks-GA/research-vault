@@ -123,6 +123,20 @@ test('the reader task explains the one-line title rule and gives a title with a 
   assert.match(task, /Use a title like Node releases: current support/);
 });
 
+test('the repository records reader task names the GitHub lookups and release quote rule', async () => {
+  const { calls } = await run({}, { question: 'Which physics library should we use?', lanes: ['repository records', args.lanes[1]] });
+  const { task } = calls.find(({ tag, options }) => tag === 'Read' && options.label === 'reader 1');
+  const guidance = task.split('\n').find(line => line.startsWith('If this kind of source is repository records'));
+  assert.ok(guidance, 'repository records guidance');
+  for (const text of [
+    '`https://api.github.com/repos/<owner>/<repo>`',
+    'its `/license` (download_url is the licence file) and its `/releases/latest`',
+    'Quote a release record from "published_at" into the release text; this is the one quote that need not be a whole sentence.',
+  ]) {
+    assert.ok(guidance.includes(text), text);
+  }
+});
+
 test('a run with no usable pages stops before calling the judge', async () => {
   const empty = answer('no-pages', 'sources', { slots: ['empty', 'empty'] });
   const { calls, result } = await run({ Sources: [empty] });

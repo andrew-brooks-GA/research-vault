@@ -190,6 +190,7 @@ export const COUPLINGS: Coupling[] = [
   ['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/SKILL.md', 'the skill invokes the protected workflow and supplies its args', /pagesPerLane/],
   ['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/SKILL.md', 'the skill starts the workflow by its declared name', 'research-orchestrate-protected'],
   ['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/SKILL.md', 'the skill calls again when the script had no args', 'args-missing'],
+  ['workflows/research-orchestrate-protected.js', 'skills/research-orchestrate/workflow', 'both reader tasks give the GitHub repository lookup and release quote instructions', 'Quote a release record from "published_at" into the release text'],
   ['bin/commands/research.ts', 'skills/research-orchestrate/SKILL.md', 'the skill invokes the research resume command', 'research resume'],
   ['bin/lib/research-resume.ts', 'workflows/research-orchestrate-protected.js', 'the workflow recognises the resumed argument', 'resumed'],
   ...['agent stalled on', 'agent lost its reply on', 'agent abandoned after'].map<Coupling>(prefix =>

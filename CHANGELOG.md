@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Research about which library to use offers a repository records lane. Its reader uses GitHub repository, licence and release records to choose pages.
+
 ### Changed
 
 - `gate record` prints totals, provisional reasons and findings before the claim table, with contradictions first.
