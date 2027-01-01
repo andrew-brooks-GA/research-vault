@@ -38,9 +38,22 @@ export const SPAN_RE: RegExp = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
 // HTML code: a lesson's commands and output live in <pre> and <code> elements.
-const HTML_CODE_RE = /<(pre|code)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+export const HTML_CODE_RE = /<(pre|code)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 // A markdown image is a picture (a badge, a figure), not a citation of its URL; it is dropped, not skipped.
 const IMAGE_RE = /!\[[^\]\n]*\]\([^)\s]+(?:\s+"[^"]*")?\)/g;
+
+export function openingFence(line: string): string | undefined {
+  const match = FENCE_OPEN.exec(line)?.[0];
+  if (match === undefined) return undefined;
+  const opening = match.trimStart();
+  // A backtick fence's info string cannot contain a backtick.
+  return opening[0] === '`' && line.slice(match.length).includes('`') ? undefined : opening;
+}
+
+export function closesFence(line: string, fence: string): boolean {
+  const closing = FENCE_CLOSE.exec(line)?.[0].trim();
+  return closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length;
+}
 
 function trimTrailing(url: string) {
   return url.replace(/[.,;:`]+$/, '');
@@ -56,20 +69,15 @@ function splitCode(text: string) {
     if (fence) {
       code.push(line);
       prose.push('');
-      const closing = FENCE_CLOSE.exec(line)?.[0].trim();
-      if (closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length) fence = null;
+      if (closesFence(line, fence)) fence = null;
       continue;
     }
-    const match = FENCE_OPEN.exec(line)?.[0];
-    // A backtick fence's info string cannot contain a backtick; that line is an inline span.
-    if (match !== undefined) {
-      const opening = match.trimStart();
-      if (!(opening[0] === '`' && line.slice(match.length).includes('`'))) {
-        fence = opening;
-        code.push(line);
-        prose.push('');
-        continue;
-      }
+    const opening = openingFence(line);
+    if (opening !== undefined) {
+      fence = opening;
+      code.push(line);
+      prose.push('');
+      continue;
     }
     prose.push(line);
   }

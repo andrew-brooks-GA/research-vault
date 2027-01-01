@@ -2,6 +2,7 @@ import { sha256Tagged } from './hash.ts';
 
 const MIN_FENCE = 3; // at least three backticks
 const ASCII_PUNCTUATION = /[!-\/:-@\[-`{-~]/g;
+const ESCAPED_PUNCTUATION = new RegExp(String.raw`\\(${ASCII_PUNCTUATION.source})`, 'g');
 const TITLE_CONTROLS = /[\p{Cc}\u2028\u2029]+/gu;
 
 export const withoutCarriageReturns = (text: string) => text.replace(/\r/g, '');
@@ -17,6 +18,8 @@ export function fencedBlock(text: string, language: string = ''): string {
 export function literalMarkdown(text: string, trim = true): string {
   return (trim ? text.trim() : text).replace(ASCII_PUNCTUATION, punctuation => '\\' + punctuation);
 }
+
+export const unescapeLiteralMarkdown = (text: string): string => text.replace(ESCAPED_PUNCTUATION, '$1');
 
 export function sourceHeading(title: string): string {
   return `# ${literalMarkdown(title.replace(TITLE_CONTROLS, ' '), false)}\n`;

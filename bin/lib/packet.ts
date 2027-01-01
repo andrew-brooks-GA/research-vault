@@ -8,6 +8,7 @@ import { assertInsideVault, mayBeInside } from './containment.ts';
 import { textValue } from './escape.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
+import { BODY_HASH_HEX_DIGITS, readQuoteRow, RUN_KEY } from './quotes.ts';
 import type { ShapedFields } from './validate.ts';
 
 type PacketItem = {
@@ -18,15 +19,10 @@ type PacketItem = {
 };
 type Remove = (path: string) => void;
 
-export const RUN_KEY: RegExp = /^run-[A-Za-z0-9]{6,}$/;
+export { BODY_HASH_HEX_DIGITS, RUN_KEY };
 // As in the prototype measured in spec 54 (T9): a source of 8,000 bytes or less is copied whole.
 export const PACKET_SMALL_BYTES = 8000;
 const AROUND = 3;
-// A `quote-matched` row for a quote found in a stored body: `<quote hash 8> L<line>@<body hash 8>[ <run key>]: <quote>`.
-const LINE_ROW = /^[0-9a-f]{8} L(\d+)@([0-9a-f]{8})(?: (run-[A-Za-z0-9]+))?: /;
-export const BODY_HASH_HEX_DIGITS = 8;
-const QUOTE_BODY_HASH_GROUP = 2;
-const QUOTE_RUN_KEY_GROUP = 3;
 const hasTypeFolder = (type: string): type is keyof typeof TYPE_FOLDER => Object.hasOwn(TYPE_FOLDER, type);
 
 // Recursive mkdir can create some parents before failing.
@@ -67,15 +63,14 @@ export function buildPacket(vaultPath: string, entries: readonly { id: string }[
     if (!hasTypeFolder(type)) throw new Error(`no packet: ${entry.id} has type ${screenText(entry.data.type)}, which is no entry type`);
     const item: PacketItem = { abs, e: entry, typeFolder: TYPE_FOLDER[type], lines: null };
     if (entry.data.type === 'source') {
-      const rows = (entry.data.verifications || []).filter((verification: Record<string, unknown>) => verification.method === 'quote-matched').map((verification: Record<string, unknown>) => LINE_ROW.exec(`${verification.notes || ''}`)).filter((match: RegExpExecArray | null) => match !== null);
-      const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
-      const other = rows.find((match: RegExpExecArray) => match[QUOTE_RUN_KEY_GROUP] !== runKey || match[QUOTE_BODY_HASH_GROUP] !== bodyHash);
-      if (other) throw new Error(`no packet: ${entry.id} has a quote row ${other[QUOTE_RUN_KEY_GROUP] !== runKey ? `of ${other[QUOTE_RUN_KEY_GROUP] || 'no run'}, not of ${runKey}` : 'for an earlier text of its body'}`);
-      if (rows.length && Buffer.byteLength(entry.body) > PACKET_SMALL_BYTES) item.lines = rows.map((match: RegExpExecArray) => {
-        const line = match[1];
-        if (line === undefined) throw new Error('buildPacket: expected a quote line capture');
-        return Number(line);
+      const rows = (entry.data.verifications || []).flatMap(verification => {
+        const row = readQuoteRow(verification);
+        return row?.line === undefined ? [] : [{ ...row, line: row.line }];
       });
+      const bodyHash = sha256Hex(entry.body).slice(0, BODY_HASH_HEX_DIGITS);
+      const other = rows.find(row => row.runKey !== runKey || row.bodyHash !== bodyHash);
+      if (other) throw new Error(`no packet: ${entry.id} has a quote row ${other.runKey !== runKey ? `of ${other.runKey || 'no run'}, not of ${runKey}` : 'for an earlier text of its body'}`);
+      if (rows.length && Buffer.byteLength(entry.body) > PACKET_SMALL_BYTES) item.lines = rows.map(row => row.line);
     }
     plan.push(item);
   }

@@ -14,7 +14,7 @@ export const commandRegistry: readonly Command[] = [
   { name: 'init', load: () => import('./commands/init.ts'), options: ['code-links domain globs meta-overwrite topics volatility', 'force meta-add project refresh-docs set-default'] },
   { name: 'lint', load: () => import('./commands/lint.ts'), options: ['', 'check fix json topics'] },
   { name: 'capture', load: () => import('./commands/capture.ts'), options: ['answer-summary authority-basis authority-tier batch body-file by-id captured-via confidence content content-file content-hash contributing-ids cwd date-run domain excerpt fill language model-id operation-id outcome passages provider question read-from related series source-type sources state subject-name subject-version summary synthesis-basis task title topics type url volatility',
-    'ack-data-egress ack-no-writers remove-writer-lock continue discard force json large replace scaffold store-body tested'] },
+    'ack-data-egress ack-no-writers remove-writer-lock continue discard force json large replace scaffold store-body suggest tested'] },
   { name: 'verify', load: () => import('./commands/verify.ts'), options: ['answer-summary answered-by by-id id method notes quotes result run superseded-by', 'json stale succession'] },
   { name: 'search', load: () => import('./commands/search.ts'), options: ['cwd domain limit now semantic series sort text topic type body', 'ack-data-egress include-superseded json'] },
   { name: 'related', load: () => import('./commands/related.ts'), options: ['depth direction format rel', ''] },

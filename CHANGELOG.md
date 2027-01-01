@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `capture --excerpt <source id> --suggest` prints passages for an excerpt, taken from the quotations that notes and quote checks have recorded. It writes nothing.
+
 ## [0.34.0] - 2027-01-01
 
 A review is no longer lost to a missing colon or a missing empty list in the reviewer's reply, and the message for a reply of the wrong shape names the place. The Stop hook blocks once for each finding in a session and then only shows a message until the content changes, when the host gives a session id and the hook can save its state. After updating the plugin, run `host install codex` again for each Codex installation.

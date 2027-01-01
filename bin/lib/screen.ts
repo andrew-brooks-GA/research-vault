@@ -26,8 +26,12 @@ export const WORKSPACE_TEXT_MAX = 4096;
 // format characters or default-ignorable characters.
 export type ScreenedLine = string & { readonly screenedLineBrand: never };
 
+export function hasScreenedCharacters(text: string): boolean {
+  return UNSCREENED_RE.test(text);
+}
+
 function isScreenedLine(text: string): text is ScreenedLine {
-  return !UNSCREENED_RE.test(text);
+  return !hasScreenedCharacters(text);
 }
 
 // Cuts by code points and ends a cut value with `\u2026`.

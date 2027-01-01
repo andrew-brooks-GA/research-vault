@@ -17,6 +17,7 @@ import type { HeldVault, LockRefusal } from '../lib/writer-lock.ts';
 import { captureOperation } from '../lib/capture-operation.ts';
 import { extractText } from '../lib/extract.ts';
 import { captureExcerpt } from '../lib/excerpt-capture.ts';
+import { suggestExcerpts } from '../lib/excerpt-suggest.ts';
 import { FILL_LARGE_MAX_BYTES, FILL_MAX_BYTES, fillFromPage } from '../lib/fill.ts';
 import { screenText } from '../lib/screen.ts';
 import { textFlag } from '../lib/args.ts';
@@ -304,6 +305,20 @@ async function captureJsonErrors(args: Args, work: () => Promise<number>): Promi
   }
 }
 
+function runExcerptSuggestions(args: Args): number {
+  const excerpt = textFlag(args, 'excerpt');
+  if (!excerpt || args._.length !== 1 || [...EXCERPT_ALONE, 'passages', 'title', 'summary'].some(flag => Object.hasOwn(args, flag))) {
+    process.stderr.write('usage: research-vault capture --excerpt <source id> --suggest\n');
+    return EXIT_ERROR;
+  }
+  const resolved = resolveVault({ flag: args.vault ?? null, cwd: textFlag(args, 'cwd') ?? process.cwd() });
+  reportFallback(resolved);
+  const { passages, report } = suggestExcerpts(resolved.path, excerpt);
+  if (passages !== null) printJson(passages);
+  process.stderr.write(report.map(line => `capture: ${line}\n`).join(''));
+  return passages?.length ? EXIT_OK : EXIT_FAIL;
+}
+
 // Before every other form of the command, so that none of them runs when flags of two are given.
 async function runExcerpt(args: Args): Promise<number> {
   const excerpt = textFlag(args, 'excerpt'), passages = textFlag(args, 'passages'), title = textFlag(args, 'title');
@@ -331,6 +346,7 @@ async function runExcerpt(args: Args): Promise<number> {
 }
 
 export async function run(args: ReturnType<typeof parseArgs>): Promise<number> {
+  if (args.suggest !== undefined) return runExcerptSuggestions(args);
   const readFrom = textFlag(args, 'read-from');
   const large = Boolean(args.large);
   if (('read-from' in args || large) &&

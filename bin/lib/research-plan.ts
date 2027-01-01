@@ -10,7 +10,7 @@ import { fencedBlock as buildFence, literalMarkdown } from './stored-body.ts';
 
 export const PLAN_BY_ID = 'research-orchestrate';
 const TOPICS_MAX = 8; // at most 8 topics
-const QUOTE_SOURCE = 'Source: '; // Source: <source ID> (fixture: Source: 2025-12-01-first-source)
+export const QUOTE_SOURCE = 'Source: '; // Source: <source ID> (fixture: Source: 2025-12-01-first-source)
 const FENCE_ENDINGS = /[\u2028\u2029]/g;
 
 type Block = Proposal['notes'][number]['blocks'][number];

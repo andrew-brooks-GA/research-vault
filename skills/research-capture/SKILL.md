@@ -38,7 +38,7 @@ For a synthesis, use the ids of the entries it draws on.
 node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" capture --type synthesis --title "<title>" --summary "<one-line claim>" --confidence medium --contributing-ids "<note-id>,<source-id>"
 ```
 
-For an excerpt, save a JSON array of quotes from the source's stored text in `passages.json`. The command keeps the whole paragraphs that contain the quotes. Together they must hold at least 200 characters.
+For excerpts, save stored-text quotes as a JSON array in `passages.json`, or use `capture --excerpt <source-id> --suggest > passages.json` and review it. Capture keeps whole paragraphs. Together they must hold at least 200 characters.
 
 ```sh
 node "${CLAUDE_PLUGIN_ROOT}/bin/research-vault.mjs" capture --excerpt "<source-id>" --passages passages.json --title "<title>"

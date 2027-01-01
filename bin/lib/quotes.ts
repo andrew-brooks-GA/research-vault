@@ -12,7 +12,6 @@ import { HTTP_ERROR_MIN } from './http-status.ts';
 import { extractText } from './extract.ts';
 import { hasStoredBody, mcpSourceNotice } from './stored-body.ts';
 import { cleanHiddenCharacters } from './hidden-characters.ts';
-import { RUN_KEY, BODY_HASH_HEX_DIGITS } from './packet.ts';
 import { screenText } from './screen.ts';
 import { sha256Hex } from './hash.ts';
 import { errorCode, isRecord } from './unknowns.ts';
@@ -60,6 +59,8 @@ const QUOTE_CONTEXT_LINES = 2;
 const QUOTE_CONTEXT_START_OFFSET = QUOTE_CONTEXT_LINES + 1;
 const QUOTE_CONTEXT_CHARS_MAX = 900;
 const QUOTE_HASH_HEX_DIGITS = 8;
+export const RUN_KEY: RegExp = /^run-[A-Za-z0-9]{6,}$/;
+export const BODY_HASH_HEX_DIGITS = 8;
 export const PAGE_UNREACHABLE = 'page unreachable: ';
 export const STORED_MISS = 'not on one line or over adjacent lines of the stored text';
 export const STORED_MISS_SEPARATOR = '; ';
@@ -226,6 +227,16 @@ export async function findQuotes(vaultPath: string, id: unknown, quotes: unknown
     found.push({ result, row });
   }
   return search;
+}
+
+const QUOTE_ROW = /^[0-9a-f]{8}(?: L(?<line>\d+)@(?<bodyHash>[0-9a-f]{8})(?: (?<runKey>run-[A-Za-z0-9]+))?)?: (?<quote>[\s\S]*)$/;
+
+export function readQuoteRow(row: Verification) {
+  if (row.method !== 'quote-matched') return null;
+  const fields = QUOTE_ROW.exec(String(row.notes || ''))?.groups;
+  if (fields?.quote === undefined) return null;
+  const { quote, line, bodyHash, runKey } = fields;
+  return { quote, line: line === undefined ? undefined : Number(line), bodyHash, runKey };
 }
 
 const quoteHash = (row: Verification): string | undefined => /^[0-9a-f]{8}/.exec(`${row.notes || ''}`)?.[0];

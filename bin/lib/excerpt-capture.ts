@@ -26,27 +26,49 @@ type Stored = ReturnType<typeof storedLines>;
 // The entry's file as a person sees it: its name, and how many lines stand in it before the body.
 type SeenLines = { file: string; before: number };
 
-// The paragraph a passage stands in, by lines of the body, so that none is kept without the rest of its paragraph; and
-// that of the heading it is said to stand under, the nearest whole line above it that reads so. Or why it is refused.
-// `line`, and the lines a refusal names, count from the first line of the entry's file; ranges are lines of the body.
-function paragraphOf(item: unknown, stored: Stored, seen: SeenLines): LineRange[] | string {
-  const quote = quoteText(item);
-  const short = quoteRefusal(quote);
-  if (short) return short;
-  const find = (from: number) => matchText(stored.lines.slice(from - 1, stored.to))(quote);
-  const hits = find(stored.from)?.lines.map((line: number) => line + stored.from - 1) ?? [];
-  if (!hits.length) return 'not in the stored text, on one line or over adjacent lines';
-  const line = isRecord(item) ? item.line : undefined;
-  const places = hits.map((hit: number) => hit + seen.before).join(', ');
-  if (line === undefined && hits.length > 1) return `stands more than once, at lines ${places} of ${seen.file}; give it as {"quote": "...", "line": <one of them>}`;
-  const at = line === undefined ? hits[0] : hits.find((hit: number) => hit + seen.before === line);
-  if (at === undefined) return `does not stand at line ${screenText(String(line))} of ${seen.file}, counted from the first line of the file, but at ${places}`;
-  const length = find(at)?.end ?? 1;
-  const kept = paragraphAround(stored, { from: at, to: at + length - 1 });
-  const under = isRecord(item) && item.under !== undefined ? quoteText(String(item.under)) : null;
-  if (under === null) return [kept];
-  const heading = under ? stored.lines.slice(0, kept.from - 1).findLastIndex((text: string, i: number) => i >= stored.from - 1 && quoteText(text) === under) + 1 : 0;
-  return heading ? [paragraphAround(stored, { from: heading, to: heading }), kept] : `no line above it reads ${screenText(under)}`;
+export function readExcerptSource(vaultPath: string, parentId: string) {
+  const parentFile = sourceFile(vaultPath, parentId);
+  const parent = parentFile && readEntry(parentFile, { vaultPath, includeRaw: true });
+  if (!parent || parent.data.type !== 'source') return { reason: `not a source entry of this vault: ${screenText(parentId)}${sameWords(vaultPath, parentId, 'source')}` };
+  if (parent.data.excerpt_of) return { reason: `${parentId} is itself an excerpt; cut from ${screenText(parent.data.excerpt_of)}` };
+  if ((parent.data.status || 'active') !== 'active') return { reason: `${parentId} is ${screenText(parent.data.status)}` };
+  if (bodyText(parent.body).length < MIN_BODY_CHARS) return { reason: `${parentId} holds no stored text; store it first (capture --fill)` };
+  const before = parent.raw.split('\n').length - parent.body.split('\n').length;
+  const seen: SeenLines = { file: `${TYPE_FOLDER.source}/${parentId}.md`, before };
+  return { parent, seen, stored: storedLines(parent.body) };
+}
+
+type Passage = { kind: 'found'; ranges: LineRange[] } |
+  { kind: 'ambiguous'; lines: number[]; reason: string } |
+  { kind: 'short' | 'missing' | 'line' | 'heading'; reason: string };
+
+// Input and diagnostic line numbers count from the first line of the file. Ranges count from the first line of its body.
+export function passageFinder(stored: Stored, seen: SeenLines): (item: unknown) => Passage {
+  const find = (from: number) => matchText(stored.lines.slice(from - 1, stored.to));
+  const first = find(stored.from);
+  return item => {
+    const quote = quoteText(item);
+    const short = quoteRefusal(quote);
+    if (short) return { kind: 'short', reason: short };
+    const match = first(quote);
+    if (!match) return { kind: 'missing', reason: 'not in the stored text, on one line or over adjacent lines' };
+    const lines = match.lines.map(line => line + stored.from - 1 + seen.before);
+    const line = isRecord(item) ? item.line : undefined;
+    const places = lines.join(', ');
+    if (line === undefined && lines.length > 1) {
+      return { kind: 'ambiguous', lines, reason: `stands more than once, at lines ${places} of ${seen.file}; give it as {"quote": "...", "line": <one of them>}` };
+    }
+    const at = line === undefined ? lines[0] : lines.find(hit => hit === line);
+    if (at === undefined) return { kind: 'line', reason: `does not stand at line ${screenText(String(line))} of ${seen.file}, counted from the first line of the file, but at ${places}` };
+    const from = at - seen.before;
+    const to = at === lines[0] ? match.end + stored.from - 1 : from + (find(from)(quote)?.end ?? 1) - 1;
+    const kept = paragraphAround(stored, { from, to });
+    const under = isRecord(item) && item.under !== undefined ? quoteText(String(item.under)) : null;
+    if (under === null) return { kind: 'found', ranges: [kept] };
+    const heading = under ? stored.lines.slice(0, kept.from - 1).findLastIndex((text, i) => i >= stored.from - 1 && quoteText(text) === under) + 1 : 0;
+    return heading ? { kind: 'found', ranges: [paragraphAround(stored, { from: heading, to: heading }), kept] }
+      : { kind: 'heading', reason: `no line above it reads ${screenText(under)}` };
+  };
 }
 
 function merged(ranges: readonly LineRange[]): LineRange[] {
@@ -57,6 +79,15 @@ function merged(ranges: readonly LineRange[]): LineRange[] {
     else out.push({ ...range });
   }
   return out;
+}
+
+export function passageParagraphs(stored: Stored, passages: readonly LineRange[]) {
+  const ranges = merged(passages);
+  const cut = ranges.map(range => cutText(stored.lines, range)).join('\n');
+  return {
+    ranges, cutBytes: Buffer.byteLength(cut), storedBytes: Buffer.byteLength(cutText(stored.lines, stored)),
+    short: cut.trim().length < MIN_BODY_CHARS,
+  };
 }
 
 function newestChecks(checks: Parameters<typeof inheritedChecks>[1]) {
@@ -73,23 +104,16 @@ function newestChecks(checks: Parameters<typeof inheritedChecks>[1]) {
 
 export function captureExcerpt(vaultPath: HeldVault, parentId: string, passages: unknown, { title, summary, now = new Date(), pluginRoot }: ExcerptOptions): ExcerptResult {
   const refuse = (reason: string, state: 'failed' | 'conflict' = 'failed'): ExcerptResult => ({ state, refused: [reason] });
-  const parentFile = sourceFile(vaultPath, parentId);
-  const parent = parentFile && readEntry(parentFile, { vaultPath, includeRaw: true });
-  if (!parent || parent.data.type !== 'source') return refuse(`not a source entry of this vault: ${screenText(parentId)}${sameWords(vaultPath, parentId, 'source')}`);
-  if (parent.data.excerpt_of) return refuse(`${parentId} is itself an excerpt; cut from ${screenText(parent.data.excerpt_of)}`);
-  if ((parent.data.status || 'active') !== 'active') return refuse(`${parentId} is ${screenText(parent.data.status)}`);
-  if (bodyText(parent.body).length < MIN_BODY_CHARS) return refuse(`${parentId} holds no stored text; store it first (capture --fill)`);
+  const source = readExcerptSource(vaultPath, parentId);
+  if (source.reason !== undefined) return refuse(source.reason);
   if (!Array.isArray(passages) || !passages.length) return refuse('--passages takes a file holding a JSON array of passages');
 
-  const stored = storedLines(parent.body);
-  const lineBreaks = (text: string) => text.split('\n').length;
-  const seen: SeenLines = { file: `${TYPE_FOLDER.source}/${parentId}.md`, before: lineBreaks(parent.raw) - lineBreaks(parent.body) };
-  const found = passages.map((item: unknown) => paragraphOf(item, stored, seen));
-  const refused = found.flatMap((ranges: LineRange[] | string, i: number) => typeof ranges === 'string' ? [`passage ${i + 1}: ${ranges}`] : []);
+  const { parent, stored, seen } = source;
+  const found = passages.map(passageFinder(stored, seen));
+  const refused = found.flatMap((passage, i) => passage.kind === 'found' ? [] : [`passage ${i + 1}: ${passage.reason}`]);
   if (refused.length) return { state: 'failed', refused };
-  const ranges = merged(found.flatMap((ranges: LineRange[] | string) => typeof ranges === 'string' ? [] : ranges));
-  const cut = ranges.map((range: LineRange) => cutText(stored.lines, range)).join('\n');
-  if (cut.trim().length < MIN_BODY_CHARS) return refuse(`the passages and their paragraphs hold fewer than ${MIN_BODY_CHARS} characters; add the text around them`);
+  const { ranges, short, cutBytes, storedBytes } = passageParagraphs(stored, found.flatMap(passage => passage.kind === 'found' ? passage.ranges : []));
+  if (short) return refuse(`the passages and their paragraphs hold fewer than ${MIN_BODY_CHARS} characters; add the text around them`);
 
   const day = isoDay(now);
   const id = entryIdOrNull(makeId(day, title));
@@ -114,7 +138,7 @@ export function captureExcerpt(vaultPath: HeldVault, parentId: string, passages:
     throw error;
   }
   const shown = ranges.map(({ from, to }: LineRange) => rangeText({ from: from + seen.before, to: to + seen.before }));
-  const result = { id, path, parent: seen.file, lines: shown, cutBytes: Buffer.byteLength(cut), storedBytes: Buffer.byteLength(cutText(stored.lines, stored)) };
+  const result = { id, path, parent: seen.file, lines: shown, cutBytes, storedBytes };
   try { rebuildManifest(vaultPath, now); }
   catch (error) { return { ...result, ...manifestRepair(error) }; }
   return { ...result, state: 'created' };
