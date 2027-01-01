@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.0] - 2027-01-01
+
+Two read-only commands help to prepare a draft for a claims review: one lists numbers that the evidence does not hold, and one proposes passages for an excerpt. A long draft can leave out units whose inherited list of citations only grew. `MERIT --expect` no longer covers, without a new review, a unit whose last answer supported it and that has changed since. After updating the plugin, run `host install codex` again for each Codex installation.
+
 ### Added
 
 - `capture --excerpt <source id> --suggest` prints passages for an excerpt, taken from the quotations that notes and quote checks have recorded. It writes nothing.
