@@ -7,15 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2027-01-01
+
+A review is no longer lost to a missing colon or a missing empty list in the reviewer's reply, and the message for a reply of the wrong shape names the place. The Stop hook blocks once for each finding in a session and then only shows a message until the content changes, when the host gives a session id and the hook can save its state. After updating the plugin, run `host install codex` again for each Codex installation.
+
 ### Added
 
-- Research about which library to use offers a repository records lane. Its reader uses GitHub repository, licence and release records to choose pages.
+- Research about which library to use offers a repository records lane. Its reader is told to choose pages from GitHub repository, licence and release records.
 
 ### Changed
 
 - `gate record` prints totals, provisional reasons and findings before the claim table, with contradictions first.
 - `gate record --replies` clears the temporary review copy after a usable recording and keeps the prompts and replies.
-- The Stop hook blocks once per session for each draft or pin finding. Later stops show repeat findings to the user and block again when the content changes.
+- The Stop hook blocks once per session for each draft or pin finding. Later stops show repeat findings to the user and block again when the content changes. Without a session id or a place to save its state, the hook blocks at each turn as before.
 
 ### Fixed
 
