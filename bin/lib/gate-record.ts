@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { evidenceFileProblems } from './evidence-files.ts';
 import { evidenceSize } from './evidence-size.ts';
-import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT, UNRECORDED_PART_REPLIES } from './gate-contract.ts';
+import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, CLAIM_VERDICTS, FAIL_AS_SENT, FINDING_ID_DIGITS, FINDING_ID_SOURCE, MERIT, PASS, QUOTE_RESULTS, ROW_FORMAT, UNRECORDED_PART_REPLIES } from './gate-contract.ts';
 import { contentHash } from './gate-format.ts';
 import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
@@ -25,6 +25,7 @@ const HASH_DISPLAY_DIGITS = 12;
 export const REVIEW_DETAIL = /^[a-zA-Z0-9._-]{1,64}\/[a-zA-Z0-9._-]{1,64}$/;
 const WITHHELD = 'words not kept, see the reply';
 export const OPEN_COMPARISON = 'open-comparison';
+const [SUPPORTED, EXCEEDS_EVIDENCE, UNSUPPORTED, CONTRADICTED] = CLAIM_VERDICTS;
 
 type Gate = Parameters<typeof prepareRound>[0] & {
   recordContext: (root: string, file: string) => {
@@ -219,19 +220,28 @@ function findingsOf(reply: ValidatedReply, round: PlannedRound, compare: boolean
     id: `F-${contentHash(JSON.stringify([round.reviewHash, unit, claim])).slice(0, FINDING_ID_DIGITS)}`,
     unit, claim: screenText(claim), fix: screenText(fix), verdict,
   });
-  return [
-    ...reply.units.flatMap(unit => unit.claims.filter(claim => claim.verdict !== 'supported')
+  return {
+    claims: reply.units.flatMap(unit => unit.claims.filter(claim => claim.verdict !== SUPPORTED)
       .map(claim => {
         const item = finding(unit.unit, claim.claim, claim.fix ?? '', claim.verdict);
-        if (!compare || claim.verdict !== 'contradicted' || round.compare?.get(unit.unit)?.some(({ id }) => id === claim.pin)) return item;
+        if (!compare || claim.verdict !== CONTRADICTED || round.compare?.get(unit.unit)?.some(({ id }) => id === claim.pin)) return item;
         const entries = [...new Set(claim.evidence.map(({ id }) => id))];
         const prefix = entries.length ? `Contradicted by ${entries.join(', ')}: ` : '';
         return { ...finding(unit.unit, `${prefix}"${claim.claim}". ${claim.fix ?? ''}`, '', claim.verdict), compare: true };
       })),
-    ...reply.outside.map(item => ({
-      ...finding(item.unit, item.finding, '', 'contradicted'), ...(compare && { compare: true }),
+    outside: reply.outside.map(item => ({
+      ...finding(item.unit, item.finding, '', CONTRADICTED), ...(compare && { compare: true }),
     })),
-  ];
+  };
+}
+
+function printedFindings({ claims, outside }: ReturnType<typeof findingsOf>): string[] {
+  return [
+    ...claims.filter(({ verdict }) => verdict === CONTRADICTED),
+    ...outside,
+    ...claims.filter(({ verdict }) => verdict === UNSUPPORTED),
+    ...claims.filter(({ verdict }) => verdict === EXCEEDS_EVIDENCE),
+  ].map(item => renderGateLine('finding', findingLine(item)));
 }
 
 // A reviewer can quote a repository file. Keep the places and entries that a finding names, for the next comparison.
@@ -290,7 +300,8 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
   const covers = [...new Set([...round.asked, ...round.kept.keys(), ...scripts])];
   const coverage = decision === PASS ? passingCoverage(prepared, round, covers, false) : {};
   if (coverage.problem) return refusal(prepared, coverage.problem);
-  const findings = findingsOf(answer, round, header.parts !== undefined);
+  const findingGroups = findingsOf(answer, round, header.parts !== undefined);
+  const findings = [...findingGroups.claims, ...findingGroups.outside];
   const storedFindings = prepared.review.cut.evidenceFiles ? findings.map(item => withoutWords(item, prepared, round)) : findings;
   const quotes = quotesOf(prepared, round, answer);
   const answers = new Map(answer.units.map(item => [item.unit, item]));
@@ -328,10 +339,10 @@ function decideAnswer(prepared: Prepared, round: PlannedRound, request: RecordRe
     quotes: quotes.counts,
   };
   const result = recorded(prepared, row, decision, [
-    claimsTable(answer, round.reply),
     claimTotals(answer),
     ...(decision === 'provisional' ? provisionalLines(round, answer) : []),
-    ...findings.map(item => renderGateLine('finding', findingLine(item))),
+    ...printedFindings(findingGroups),
+    claimsTable(answer, round.reply),
     ...quotes.lines,
   ]);
   return decision === PASS ? result : { ...result, supported: [...kept, ...supported] };

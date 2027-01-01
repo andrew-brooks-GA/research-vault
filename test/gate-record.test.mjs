@@ -449,7 +449,7 @@ test('a clean packet reply records nothing', t => {
   });
 });
 
-test('record prints claim totals separately from outside findings after the table', async t => {
+test('record prints claim totals before the table and counts outside findings separately', async t => {
   const fixture = setup(t);
   const round = fixture.plan();
   const answers = { 'sec:first': { result: 'reviewed', claims: [
@@ -460,7 +460,38 @@ test('record prints claim totals separately from outside findings after the tabl
   ] } };
   const result = await recordCommand(t, fixture, round, fixture.bytes(round, answers, [{ line: 7, finding: 'Another contradiction.' }]));
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /^\| Another contradiction\. \| sec:second \(line 7\) \| contradicted \|  \|\nclaims: supported 1, exceeds-evidence 1, unsupported 1, contradicted 2; outside findings 1$/m);
+  assert.match(result.stdout, /^recorded claims FAIL-as-sent [^\n]+\nclaims: contradicted 2, unsupported 1, exceeds-evidence 1, supported 1; outside findings 1$/m);
+});
+
+test('record prioritises findings only in the printed summary', async t => {
+  const fixture = setup(t);
+  const round = fixture.plan();
+  const answers = { 'sec:first': { result: 'reviewed', claims: [
+    { claim: 'Overstated.', verdict: 'exceeds-evidence', evidence: [], fix: guidance },
+    { claim: 'Unsupported.', verdict: 'unsupported', evidence: [], fix: guidance },
+    { claim: 'First contradiction.', verdict: 'contradicted', evidence: [], fix: guidance },
+    { claim: 'Second contradiction.', verdict: 'contradicted', evidence: [], fix: guidance },
+  ] } };
+  const outside = [{ line: 7, finding: 'First outside finding.' }, { line: 7, finding: 'Second outside finding.' }];
+  const result = await recordCommand(t, fixture, round, fixture.bytes(round, answers, outside));
+  assert.equal(result.status, 0, result.stderr);
+  const lines = result.stdout.split('\n');
+  assert.match(lines[1], /^claims: /);
+  const table = lines.indexOf('| Claim | Location | Verdict | Evidence |');
+  assert.deepEqual(lines.slice(2, table).map(line => line.replace(/^finding: F-[a-f0-9]{8} /, '')), [
+    'sec:first: [contradicted] First contradiction. Supply evidence.',
+    'sec:first: [contradicted] Second contradiction. Supply evidence.',
+    'sec:second: [contradicted] First outside finding.',
+    'sec:second: [contradicted] Second outside finding.',
+    'sec:first: [unsupported] Unsupported. Supply evidence.',
+    'sec:first: [exceeds-evidence] Overstated. Supply evidence.',
+  ]);
+  const [row] = fixture.rows();
+  assert.equal(row.verdict, 'FAIL-as-sent');
+  assert.deepEqual(row.findings.map(({ claim }) => claim), [
+    'Overstated.', 'Unsupported.', 'First contradiction.', 'Second contradiction.',
+    'First outside finding.', 'Second outside finding.',
+  ]);
 });
 
 test('a failing packet reply keeps no unit', t => {

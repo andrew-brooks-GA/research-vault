@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `gate record` prints totals, provisional reasons and findings before the claim table, with contradictions first.
+
 ### Fixed
 
 - Whole and part claims replies accept whitespace other than a line feed in place of the colon after `VERDICT`.

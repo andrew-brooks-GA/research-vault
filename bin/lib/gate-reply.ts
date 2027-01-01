@@ -506,5 +506,5 @@ export function claimTotals(reply: ValidatedReply): string {
   for (const unit of reply.units) {
     for (const claim of unit.claims) counts[claim.verdict]++;
   }
-  return `claims: ${CLAIM_VERDICTS.map(verdict => `${verdict} ${counts[verdict]}`).join(', ')}; outside findings ${reply.outside.length}`;
+  return `claims: ${CLAIM_VERDICTS.toReversed().map(verdict => `${verdict} ${counts[verdict]}`).join(', ')}; outside findings ${reply.outside.length}`;
 }

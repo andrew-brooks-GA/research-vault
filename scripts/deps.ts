@@ -1615,6 +1615,8 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/evidence-files.ts', 'SECURITY.md', 'the review copy holds all vault entries and repository files', 'review-copy'],
   ['bin/lib/evidence-files.ts', 'bin/lib/gate-reply.ts', 'the reply explains which file each generated entry represents', 'repository-file-'],
   ['bin/lib/gate-record.ts', 'bin/lib/gate-reply.ts', 'later comparisons use the line numbers and entry IDs kept in a finding', 'open finding'],
+  ['bin/lib/gate-record.ts', 'docs/REFERENCE.md', 'the recorder prints provisional reasons and findings before the claim table', /provisional|finding/],
+  ['bin/lib/gate-reply.ts', 'test/gate-record.test.mjs', 'printed claim totals count outside findings separately', 'outside findings'],
   ...['docs/REFERENCE.md', 'test/research-review.test.mjs'].map<Coupling>(endpoint =>
     ['bin/lib/gate-record.ts', endpoint, 'the review repair code for a run PASS blocked by an open comparison', 'open-comparison']),
   ['bin/commands/gate.ts', 'skills/research-claims-gate/SKILL.md', 'gate record takes the review hash with --expect', '--expect'],
