@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `capture --excerpt <source id> --suggest` prints passages for an excerpt, taken from the quotations that notes and quote checks have recorded. It writes nothing.
+- `gate numbers <draft>` lists numbers that the evidence of their unit does not hold, or holds only in another scale. It writes nothing and gives no verdict. An empty list does not show that the numbers are right.
 
 ## [0.34.0] - 2027-01-01
 

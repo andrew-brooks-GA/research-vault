@@ -190,7 +190,7 @@ test('short lesson keeps its ordered unit hashes and review hash', (t) => {
 
 test('short lesson evidence keeps rest ranges before, between and after the steps', (t) => {
   const { page, vault } = shortLesson(t);
-  assert.deepEqual(teachGate.unitEvidence(page, vault, NOW).ranges, [
+  assert.deepEqual(teachGate.unitEvidence(page, vault, NOW).evidence.ranges, [
     { unit: 'rest', start: 1, end: 3 },
     { unit: 'sec:list-files', start: 4, end: 7 },
     { unit: 'rest', start: 8, end: 8 },
@@ -225,7 +225,7 @@ test('Markdown hashes its markdown-2 preamble, headings and row tuples in docume
 
 test('Markdown evidence keeps its ordered preamble, section and table row ranges', (t) => {
   const { file, vault } = markdownDraft(t);
-  assert.deepEqual(teachGate.unitEvidence(file, vault, NOW).ranges, [
+  assert.deepEqual(teachGate.unitEvidence(file, vault, NOW).evidence.ranges, [
     { unit: 'sec:preamble', start: 1, end: 1 },
     { unit: 'sec:list-files', start: 3, end: 10 },
     { unit: 'sec:list-files/ls', start: 9, end: 9, row: true },

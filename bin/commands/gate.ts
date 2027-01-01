@@ -16,7 +16,8 @@ import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts
 import { draftHistory, listLedgers } from '../lib/gate-history.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
-import { evidenceFileProblems } from '../lib/evidence-files.ts';
+import { evidenceFileProblems, isMarkdownDraft } from '../lib/evidence-files.ts';
+import { checkNumbers } from '../lib/gate-numbers.ts';
 import { removeReviewCopy, REVIEW_COPY, writeReviewCopy } from '../lib/review-copy.ts';
 import { CORRECT_PART_REPLIES, gateInvocation, nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
@@ -66,7 +67,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | status <file> [--check] | history [<draft>] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | numbers <draft> [--json] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | status <file> [--check] | history [<draft>] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -82,6 +83,7 @@ type EvidenceRequest = GateFile & {
   packet: { directory: string; run: string | undefined } | undefined;
 };
 type NextRequest = GateFile & { subcommand: 'next'; extra: string[]; json: boolean };
+type NumbersRequest = GateFile & { subcommand: 'numbers'; json: boolean };
 type ChangedRequest = GateFile & { subcommand: 'changed' };
 type RecordRequest = GateFile & {
   subcommand: 'record';
@@ -100,14 +102,14 @@ type RecordRequest = GateFile & {
 type StatusRequest = GateFile & { subcommand: 'status'; check: boolean };
 type HistoryRequest = GateLocation & { subcommand: 'history'; file: string | undefined };
 type ReplyRequest = Pick<GateLocation, 'cwd'> & { subcommand: 'reply'; file: string; destination: { out: string } | { replies: string } };
-type GateRequest = ReplyRequest | StagedRequest | EvidenceRequest | NextRequest | ChangedRequest | RecordRequest | StatusRequest | HistoryRequest;
+type GateRequest = ReplyRequest | StagedRequest | EvidenceRequest | NextRequest | NumbersRequest | ChangedRequest | RecordRequest | StatusRequest | HistoryRequest;
 type UsageRefusal = { subcommand: 'usage' };
 
 export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
   const cwd = textFlag(args, 'cwd');
   const [, subcommand, file, verdict, note, ...surplus] = args._;
   const usage: UsageRefusal = { subcommand: 'usage' };
-  if (!subcommand || !['evidence', 'next', 'changed', 'record', 'status', 'history', 'staged', 'reply'].includes(subcommand)) return usage;
+  if (!subcommand || !['evidence', 'numbers', 'next', 'changed', 'record', 'status', 'history', 'staged', 'reply'].includes(subcommand)) return usage;
   const location = { cwd, vault: args.vault };
   if (subcommand === 'reply') {
     const out = textFlag(args, 'out');
@@ -137,6 +139,9 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
     }
     case 'next':
       return verdict === undefined ? { subcommand, ...draft, extra: csvList(args.extra), json: Boolean(args.json) } : usage;
+    case 'numbers':
+      return verdict === undefined && Object.keys(args).every(key => ['_', 'json', 'vault', 'cwd'].includes(key))
+        ? { subcommand, ...draft, json: Boolean(args.json) } : usage;
     case 'changed':
       return { subcommand, ...draft };
     case 'record': {
@@ -206,6 +211,42 @@ function stagedPolicy({ vault, check }: StagedRequest, cwd: string, now: Date): 
 function packetRefusal(error: unknown): GateResult {
   const message = error instanceof Error || isRecord(error) ? error.message : undefined;
   return refusal(`gate: ${screenText(message, ERROR_DISPLAY_MAX)}`);
+}
+
+function numbersPolicy({ json }: NumbersRequest, { absoluteFile, repoRoot, vaultPath, now }: DraftContext): GateResult {
+  const wrongDraft = () => refusal('gate numbers: only a Markdown draft with headings or a declared repository file can be checked', EXIT_ERROR);
+  if (!isMarkdownDraft(absoluteFile) || teachGate.codeLang(repoRoot, absoluteFile)) return wrongDraft();
+  const { text, cut, evidence } = teachGate.unitEvidence(absoluteFile, vaultPath, now);
+  const problems = evidenceFileProblems({ cut, evidence });
+  if (problems.length) return refusal(problems.map(problem => `gate: ${problem}`).join('\n'));
+  if (!cut.markdown) return wrongDraft();
+
+  const files = cut.evidenceFiles?.files.map(({ id }) => id) ?? [];
+  const byUnit = new Map(cut.units.map(({ id: unit }) => [unit,
+    [...new Set([...evidence.list([unit]).ids, ...files])].flatMap(id => {
+      const text = evidence.text(id);
+      return text === undefined ? [] : [{ id, text }];
+    }),
+  ]));
+  const { lines, counts, numbers, withoutEvidence } = checkNumbers(text, cut.ranges, byUnit);
+  if (json) return result(EXIT_OK, { stream: 'json', value: {
+    file: screenName(teachGate.ledgerKey(repoRoot, absoluteFile)), counts,
+    numbers: numbers.map(number => ({ ...number, unit: screenName(number.unit) })),
+    withoutEvidence: withoutEvidence.map(item => ({ ...item, unit: screenName(item.unit) })),
+  } });
+
+  const uncited = new Set(withoutEvidence.map(({ unit }) => unit));
+  const summary = `numbers: ${counts.checked} checked in ${counts.units} ${counts.units === 1 ? 'unit' : 'units'}; ${counts.occurs} occur, ${counts.rounded} rounded, ${counts.scaled} scaled, ${counts.none} in no evidence`;
+  const findings = numbers.flatMap(number => {
+    const { unit, line, result } = number;
+    const start = `${screenName(unit)} line ${line}: ${number.number}`;
+    if (result === 'scaled') return [`${start} scaled: the evidence has ${number.evidence.join(', ')}`];
+    if (result !== 'none' || uncited.has(unit)) return [];
+    return [`${start} in no evidence of this unit: ${JSON.stringify(screenText(lines[line - 1]))}`];
+  });
+  const noEvidence = withoutEvidence.map(({ unit, count }) => `no evidence: ${screenName(unit)} (${count} ${count === 1 ? 'number' : 'numbers'})`);
+  return result(EXIT_OK, stdout([summary, ...findings, ...noEvidence,
+    'An occurrence is no support: the number can stand there about something else.', ''].join('\n')));
 }
 
 function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repoRoot, vaultPath }: DraftContext,
@@ -514,6 +555,7 @@ function gatePolicy(request: GateRequest | UsageRefusal, now: Date): GateResult 
   const context = { cwd, absoluteFile, repoRoot, vaultPath, now };
   switch (request.subcommand) {
     case 'evidence': return evidencePolicy(request, context);
+    case 'numbers': return numbersPolicy(request, context);
     case 'next': return nextPolicy(request, context);
     case 'changed': return changedPolicy(context);
     case 'record': return recordPolicy(request, context);

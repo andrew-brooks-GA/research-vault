@@ -34,55 +34,76 @@ const URL_RE = /https?:\/\/[^\s)<>\]"']+/g;
 export const ID_RE: RegExp = /\b\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\b/g;
 
 // An inline code span: a run of backticks, content, and the same run again, on one line.
-export const SPAN_RE: RegExp = /(?<!`)(`+)(?!`)([^\n]*?[^`\n])\1(?!`)/g;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
+export const SPAN_RE: RegExp = /(?<!`)(?<ticks>`+)(?!`)([^\n]*?[^`\n])\k<ticks>(?!`)/g;
+// Fence lines are delimited only by LF. Capture the marker separately from its info string.
+const FENCE_START = / {0,3}(?:(?<backticks>`{3,})(?!`)[^`\n]*|(?<tildes>~{3,})[^\n]*)(?![^\n])/;
+const FENCE_END = / {0,3}(?<closing>`{3,}|~{3,})[^\S\n]*(?![^\n])/;
+const FENCE_OPEN = new RegExp(`^${FENCE_START.source}`);
+const FENCE_CLOSE = new RegExp(`^${FENCE_END.source}`);
+const AFTER_LF_OR_START = /(?<![^\n])/;
 // HTML code: a lesson's commands and output live in <pre> and <code> elements.
-export const HTML_CODE_RE = /<(pre|code)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+export const HTML_CODE_RE = /<(?<tag>pre|code)\b[^>]*>[\s\S]*?<\/\k<tag>\s*>/gi;
 // A markdown image is a picture (a badge, a figure), not a citation of its URL; it is dropped, not skipped.
 const IMAGE_RE = /!\[[^\]\n]*\]\([^)\s]+(?:\s+"[^"]*")?\)/g;
+const COMMENT_RE = /<!--[\s\S]*?(?:-->|(?![\s\S]))/;
 
 export function openingFence(line: string): string | undefined {
-  const match = FENCE_OPEN.exec(line)?.[0];
-  if (match === undefined) return undefined;
-  const opening = match.trimStart();
-  // A backtick fence's info string cannot contain a backtick.
-  return opening[0] === '`' && line.slice(match.length).includes('`') ? undefined : opening;
+  const marks = FENCE_OPEN.exec(line)?.groups;
+  return marks?.backticks ?? marks?.tildes;
 }
 
 export function closesFence(line: string, fence: string): boolean {
-  const closing = FENCE_CLOSE.exec(line)?.[0].trim();
-  return closing !== undefined && closing[0] === fence[0] && closing.length >= fence.length;
+  return FENCE_CLOSE.exec(line)?.groups?.closing?.startsWith(fence) ?? false;
 }
 
 function trimTrailing(url: string) {
   return url.replace(/[.,;:`]+$/, '');
 }
 
-// Split text into prose and code (fenced blocks, then inline spans). An unclosed fence runs to the end.
+// The legacy citation order is HTML code, fenced lines, then spans in the remaining prose.
 function splitCode(text: string) {
   const prose: string[] = [];
   const code: string[] = [];
-  let fence: string | null = null;
-  text = text.replace(HTML_CODE_RE, (el: string) => { code.push(el); return ' '; }).replace(IMAGE_RE, ' ');
+  text = text.replace(HTML_CODE_RE, element => { code.push(element); return ' '; }).replace(IMAGE_RE, ' ');
+  let fence: string | undefined;
   for (const line of text.split('\n')) {
-    if (fence) {
+    if (fence !== undefined) {
       code.push(line);
       prose.push('');
-      if (closesFence(line, fence)) fence = null;
-      continue;
+      if (closesFence(line, fence)) fence = undefined;
+    } else {
+      fence = openingFence(line);
+      if (fence !== undefined) code.push(line);
+      prose.push(fence === undefined ? line : '');
     }
-    const opening = openingFence(line);
-    if (opening !== undefined) {
-      fence = opening;
-      code.push(line);
-      prose.push('');
-      continue;
-    }
-    prose.push(line);
   }
-  const rest = prose.join('\n').replace(SPAN_RE, (span: string) => { code.push(span); return ' '; });
+  const rest = prose.join('\n').replace(SPAN_RE, span => { code.push(span); return ' '; });
   return { prose: rest, code: code.join('\n') };
+}
+
+function fenceEnd(text: string, marks: string, after: number): number {
+  const closer = new RegExp(AFTER_LF_OR_START.source + FENCE_END.source, 'g');
+  closer.lastIndex = after;
+  for (let match = closer.exec(text); match; match = closer.exec(text)) {
+    if (match.groups?.closing?.startsWith(marks)) return closer.lastIndex;
+  }
+  return text.length;
+}
+
+export function maskCodeAndComments(text: string): string {
+  const inline = [HTML_CODE_RE, SPAN_RE, IMAGE_RE, COMMENT_RE].map(part => part.source);
+  const masks = new RegExp([AFTER_LF_OR_START.source + FENCE_START.source, ...inline].join('|'), 'gi');
+  const prose: string[] = [];
+  let end = 0;
+  for (let match = masks.exec(text); match; match = masks.exec(text)) {
+    prose.push(text.slice(end, match.index));
+    const fence = match.groups?.backticks ?? match.groups?.tildes;
+    if (fence !== undefined) masks.lastIndex = fenceEnd(text, fence, masks.lastIndex);
+    end = masks.lastIndex;
+    prose.push(text.slice(match.index, end).replace(/[^\r\n]+/g, ' '));
+  }
+  prose.push(text.slice(end));
+  return prose.join('');
 }
 
 export function hasProseLine(text: string, line: string): boolean {

@@ -220,7 +220,8 @@ export function createGate(setup: GateSetup) {
 
   function unitEvidence(file: string, vaultPath: string, now: Date) {
     const text = readFileSync(file, 'utf8');
-    return readUnitEvidence(text, draftCut(text, file, null, vaultPath), vaultPath, now);
+    const cut = draftCut(text, file, null, vaultPath);
+    return { text, cut, evidence: readUnitEvidence(text, cut, vaultPath, now) };
   }
 
   const { evidenceFor, missingEvidence, unitEvidence: readUnitEvidence } = createGateEvidence({

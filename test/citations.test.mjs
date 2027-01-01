@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inTestWorker } from './helpers.mjs';
 import { checkCitations } from '../bin/lib/citations.ts';
-import { extractCitations } from '../bin/lib/citations.ts';
+import { evidenceFileDeclarations, extractCitations, hasProseLine } from '../bin/lib/citations.ts';
 
 test('extracts the URL from a markdown link', () => {
   const c = extractCitations('see [Vulkan tutorial](https://docs.vulkan.org/tutorial/latest/x.html) here');
@@ -139,6 +139,21 @@ test('a date-prefixed id in a repository evidence path does not count as a citat
   assert.deepEqual(extractCitationsDetailed('<!-- evidence-file: source 2026-01-02-case/facts.md -->\nSee 2026-01-03-other.\n'), {
     citations: [{ type: 'id', value: '2026-01-03-other' }], skipped: [],
   });
+});
+
+for (const [name, text, skipped, declarations] of [
+  ['backticks in a tilde fence info string', '~~~```info\nhttps://example.test/code\n~~~\nhttps://example.test/prose',
+    [{ type: 'url', value: 'https://example.test/code' }], []],
+  ['a fence marker after a lone CR', 'heading\r~~~\n<!-- evidence-file: bogus stuff -->\nhttps://example.test/prose',
+    [], [{ invalid: '<!-- evidence-file: bogus stuff -->' }]],
+  ['a fence marker before U+2028 and more text', '~~~\n~~~\u2028tail\nhttps://example.test/code\n~~~\nhttps://example.test/prose',
+    [{ type: 'url', value: 'https://example.test/code' }], []],
+]) test(`legacy citation splitting handles ${name}`, () => {
+  assert.deepEqual(extractCitationsDetailed(text), {
+    citations: [{ type: 'url', value: 'https://example.test/prose' }], skipped,
+  });
+  assert.equal(hasProseLine(text, 'https://example.test/prose'), true);
+  assert.deepEqual(evidenceFileDeclarations(text), declarations);
 });
 
 test('a malformed repository evidence line with 20,000 spaces returns within three seconds', { timeout: 10_000 }, async () => {
