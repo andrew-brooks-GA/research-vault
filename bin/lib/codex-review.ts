@@ -11,16 +11,15 @@ import { resolveVault } from './resolve.ts';
 import { FAIL_AS_SENT, PASS } from './gate-contract.ts';
 import { ledgerRoot } from './gate-ledger.ts';
 import { gateInvocation, isPrintableCommand } from './gate-next.ts';
-import { acceptsParts, cutParts, partReplyName } from './gate-parts.ts';
+import { cutParts, matchPartRound, partPromptCodes, partReplyName } from './gate-parts.ts';
 import { renderRound } from './gate-render.ts';
-import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
+import { acceptsParts, changedRoundCandidates, planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import { REPLY_MAX_BYTES, readReply, replySchema } from './gate-reply.ts';
 import type { ReplyRound, ValidatedReply } from './gate-reply.ts';
 import type { createGate } from './gate.ts';
 import { evidenceFileProblems } from './evidence-files.ts';
 import { REVIEW_COPY, writeReviewCopy } from './review-copy.ts';
 import type { EvidenceFile } from './gate-contract.ts';
-import { replyDestination } from './reply-transcript.ts';
 import { walkEntries } from './fsutil.ts';
 import { onParentExit } from './parent-exit.ts';
 import { loadSchema } from './schema.ts';
@@ -39,6 +38,7 @@ export const UNUSABLE_CLAIMS_REPLY = 'UNUSABLE_CLAIMS_REPLY';
 export const CODEX_REVIEW_ROLE = 'claims-reviewer';
 const REVIEW_HOST = 'codex';
 const REVIEW_MECHANISM = 'fresh-cli-read-only';
+const STALE_PARTS = 'this folder is not of the present round. Run gate evidence --parts with a new folder';
 
 type Gate = ReturnType<typeof createGate>;
 
@@ -117,19 +117,19 @@ export function reviewRequest(gate: Gate, { draft, vault, extra = [], model = 'g
     throw new Error(code ? 'code evidence is not clean; run check --check' : 'citations are not clean; run check --check on the draft');
   }
   const attempt = 1 + roundAttempts(prepared.rows);
-  const plan = (changed: boolean) => planRound(prepared, { attempt, changed, extra, final });
-  let planned = plan(true);
+  let planned = planRound(prepared, { attempt, changed: true, extra, final });
   if (planned.finalProblem) throw new Error(planned.finalProblem);
   if (part !== undefined) {
-    const parts = cutParts(prepared, planned);
-    let selected = parts[part - 1];
-    if (files.length && reviewVault && !final) {
-      const folder = dirname(reviewVault);
-      if (!roundPartOutput(folder, part, selected?.round.reply.code)) {
-        const whole = cutParts(prepared, plan(false))[part - 1];
-        if (roundPartOutput(folder, part, whole?.round.reply.code)) selected = whole;
-      }
+    let parts;
+    if (reviewVault) {
+      const candidates = final ? [planned] : changedRoundCandidates(prepared, planned);
+      try { parts = matchPartRound(prepared, partPromptCodes(dirname(reviewVault)), candidates)?.parts; }
+      catch { /* The folder has no usable prompts. */ }
+      if (!parts) throw new Error(STALE_PARTS);
+    } else {
+      parts = cutParts(prepared, planned);
     }
+    const selected = parts[part - 1];
     if (!selected) throw new Error(`--part ${part}: this round has ${parts.length} parts`);
     planned = selected.round;
   }
@@ -210,16 +210,8 @@ function reviewOutput(out: string): string {
   return out;
 }
 
-function roundPartOutput(folder: string, number: number, code: string | undefined): string | undefined {
-  let out;
-  try { if (code) out = replyDestination(folder, code); }
-  catch { /* A prompt for this part could not be read from the folder. */ }
-  return out === join(folder, partReplyName(number)) ? out : undefined;
-}
-
-function partOutput(folder: string, number: number, code: string | undefined): string {
-  const out = roundPartOutput(folder, number, code);
-  if (!out) throw new Error('this folder is not of the present round. Run gate evidence --parts with a new folder');
+function partOutput(folder: string, number: number): string {
+  const out = join(folder, partReplyName(number));
   if (lstatSync(out, { throwIfNoEntry: false })) throw new Error(`${out} exists; rename the unusable reply first`);
   return out;
 }
@@ -231,7 +223,7 @@ export function runCodexReview(gate: Gate, options: RunReviewOptions, { spawn = 
     const reviewVault = join('replies' in options ? resolve(options.replies) : cwd, REVIEW_COPY);
     const request = reviewRequest(gate, { ...options, reviewVault });
     const part = request.round.reply.part;
-    const out = 'replies' in options ? partOutput(resolve(options.replies), options.part, request.round.reply.code)
+    const out = 'replies' in options ? partOutput(resolve(options.replies), options.part)
       : reviewOutput(resolve(options.out));
     const unusable = part ? out : `${out}.unusable.txt`;
     if (request.files.length && !part) {

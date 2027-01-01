@@ -1,5 +1,5 @@
 // Plan one review from the draft, ledger and current evidence.
-import { resolve } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { CLAIMS_EVENT, CLAIMS_PROVISIONAL, CLAIMS_UNUSABLE, ROW_FORMAT } from './gate-contract.ts';
 import type { GateDecision, GateSnapshot } from './gate-decision.ts';
 import type { CodeContext, Evidence, UnitEvidence } from './gate-evidence.ts';
@@ -31,7 +31,7 @@ type Gate = {
   ledgerKey: (root: string, file: string) => string;
   workingCodeContext: (root: string, file: string) => CodeContext | null;
 };
-type RoundOptions = { attempt: number; changed?: boolean; final?: boolean; mode?: 'vault' | 'packet'; extra?: readonly string[] };
+type RoundOptions = { attempt: number; changed?: boolean; defer?: boolean; final?: boolean; mode?: 'vault' | 'packet'; extra?: readonly string[] };
 
 export function roundAttempts(rows: readonly { row: Record<string, unknown> }[]): number {
   let attempts = 0;
@@ -58,8 +58,13 @@ export function prepareRound(gate: Gate, root: string, file: string, vaultPath: 
   return { review, rows, code, now };
 }
 
+export function acceptsParts(file: string, prepared: ReturnType<typeof prepareRound>): boolean {
+  return !prepared.code && prepared.review.cut.markdown === true &&
+    ['.md', '.markdown'].includes(extname(file).toLowerCase());
+}
+
 export function planRound(prepared: ReturnType<typeof prepareRound>, {
-  attempt, changed = false, final = false, mode = 'vault', extra: requested = [],
+  attempt, changed = false, defer = false, final = false, mode = 'vault', extra: requested = [],
 }: RoundOptions) {
   const { review } = prepared;
   if (review.replayLimited) throw new Error(REPLAY_LIMIT_REASON);
@@ -77,6 +82,12 @@ export function planRound(prepared: ReturnType<typeof prepareRound>, {
   if (!asked.length && !needsDecision.length && !final && kept.size) {
     asked = askable;
     kept.clear();
+  }
+  const deferrable = changed && !final && mode === 'vault' ? unitsToDefer(prepared, asked) : [];
+  const deferred = defer ? deferrable : [];
+  if (deferred.length) {
+    const omitted = new Set(deferred);
+    asked = asked.filter(unit => !omitted.has(unit));
   }
   const evidence = review.evidence.render({ extra, changed: asked, decision, includeCodeAgeExemptions: true });
   const entryPrints = evidence.entries.map(({ id }): [string, string | null] => [id, review.evidence.fingerprint(id)]);
@@ -118,10 +129,24 @@ export function planRound(prepared: ReturnType<typeof prepareRound>, {
       : { markdown: false, other: new Map(others.map((unit, index) => [`o${index + 1}`, unit])) }),
   };
   const finalProblem = final && (reduced.final ? 'the file has had its final round' : !needsDecision.length && 'no unit needs a decision');
-  return { ...round, reviewHash, changed, pending, finalProblem, reply };
+  return { ...round, reviewHash, changed, pending, finalProblem, reply, deferred, deferrable };
 }
 
 export type PlannedRound = ReturnType<typeof planRound>;
+
+function unitsToDefer(prepared: ReturnType<typeof prepareRound>, asked: readonly string[]): string[] {
+  const { review } = prepared;
+  if (!acceptsParts(review.snapshot.file, prepared)) return [];
+  const grown = asked.filter(name => review.reduced.units.get(name)?.inheritedListGrew);
+  return grown.length < asked.length ? grown : [];
+}
+
+export function* changedRoundCandidates(prepared: ReturnType<typeof prepareRound>, ordinary: PlannedRound) {
+  yield ordinary;
+  const { attempt, extra } = ordinary;
+  if (ordinary.deferrable.length) yield planRound(prepared, { attempt, changed: true, defer: true, extra });
+  if (prepared.review.cut.evidenceFiles) yield planRound(prepared, { attempt, extra });
+}
 
 type RoundHashInput = {
   file: string;

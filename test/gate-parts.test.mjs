@@ -439,6 +439,8 @@ test('a long unusable parts reason accounts for the replies to replace in record
 test('the same unusable set is a new attempt when the draft round changes', async t => {
   const fixture = setup(t);
   await fixture.fill();
+  rmSync(join(fixture.folder, 'part-1-prompt.md'));
+  rmSync(join(fixture.folder, 'part-2-prompt.md'));
   writeFileSync(fixture.replyPath(1), 'bad syntax first');
   writeFileSync(fixture.replyPath(2), 'bad syntax second');
   assert.match((await fixture.record()).stderr, /unusable claims replies/);
@@ -516,12 +518,13 @@ test('a contradicted part claim stays open for comparison', async t => {
     } else {
       assert.equal(whole(fixture, fixture.plan()).row.event, 'claims-provisional');
       assert.deepEqual(open(fixture).map(item => item.id), [reported.id]);
-      const [{ number, round }] = cutParts(fixture.prepare(), fixture.plan());
-      rmSync(fixture.replyPath(2));
-      fixture.writeReply(number, JSON.parse(answer(round, new Map([
+      const [{ round }] = cutParts(fixture.prepare(), fixture.plan());
+      const folder = join(fixture.root, 'comparison');
+      const [reply] = await prepareReplies(fixture, folder, false);
+      writeFileSync(reply, answer(round, new Map([
         ['sec:alpha', [comparison(reported.id, 'contradicted')]],
-      ]))));
-      assert.equal((await fixture.record()).status, 0);
+      ])));
+      assert.equal((await fixture.command('record', '--replies', folder)).status, 0);
       assert.equal(fixture.rows().at(-1).verdict, 'FAIL-as-sent');
       assert.deepEqual(open(fixture).map(item => item.id), [reported.id]);
       const next = JSON.parse((await fixture.command('next', '--json')).stdout);
@@ -846,6 +849,20 @@ test('a Codex part refuses a folder for the previous draft before starting a chi
   assert.equal(fixture.read(), undefined);
 });
 
+test('a Codex part refuses an empty replies folder before starting a child', t => {
+  const fixture = setup(t);
+  const reviewer = partReviewer(fixture);
+  mkdirSync(fixture.folder);
+  const before = vaultSnapshot(fixture.folder);
+  const ledger = fixture.read();
+  const result = reviewer.run(reviewer.flags(1, []));
+  assert.equal(result.input !== undefined, false, 'Codex process started');
+  assert.deepEqual(vaultSnapshot(fixture.folder), before);
+  assert.deepEqual(fixture.read(), ledger);
+  assert.equal(result.status, 2, result.stderr);
+  assert.equal(result.stderr, 'error: this folder is not of the present round. Run gate evidence --parts with a new folder\n');
+});
+
 test('a Codex part refuses an existing reply before starting a child', async t => {
   const fixture = setup(t);
   const reviewer = partReviewer(fixture);
@@ -1039,8 +1056,9 @@ test('next names all final-round decision units beside MERIT, including units wi
   appendFileSync(fixture.draft, '\nClarify Alpha.\n');
   const review = JSON.parse((await fixture.command('next', '--json')).stdout);
   assert.equal(review.action, 'review');
-  assert.deepEqual(review.decisionUnits, ['sec:zebra']);
-  assert.ok(review.commands.some(command => command.includes(' MERIT ')));
+  assert.deepEqual(review.reviewUnits, ['sec:alpha']);
+  assert.equal(review.decisionUnits, undefined);
+  assert.ok(review.commands.every(command => !command.includes(' MERIT ')));
 });
 
 test('a final parts folder requires --final', async t => {

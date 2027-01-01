@@ -22,10 +22,10 @@ import { removeReviewCopy, REVIEW_COPY, writeReviewCopy } from '../lib/review-co
 import { CORRECT_PART_REPLIES, gateInvocation, nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
-import { planRound, prepareRound, roundAttempts } from '../lib/gate-round.ts';
+import { acceptsParts, changedRoundCandidates, planRound, prepareRound, roundAttempts } from '../lib/gate-round.ts';
 import { runGit } from '../lib/git.ts';
 import { buildPacket } from '../lib/packet.ts';
-import { acceptsParts, cutParts, partPromptName } from '../lib/gate-parts.ts';
+import { cutParts, partPromptName } from '../lib/gate-parts.ts';
 import { mayBeInside } from '../lib/containment.ts';
 import { evidenceSize, LARGE_EVIDENCE_BYTES, renderEvidenceSize, renderLargestEntries } from '../lib/evidence-size.ts';
 import { renderGateLine, screenName, screenText } from '../lib/screen.ts';
@@ -67,7 +67,7 @@ const label = (gateState: Pick<StagedGate, 'verdict' | 'reviewerChanged' | 'ende
   ].filter(Boolean);
   return why.length ? `none (${why.join('; ')})` : 'none';
 };
-const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | numbers <draft> [--json] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | status <file> [--check] | history [<draft>] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
+const USAGE = 'usage: research-vault gate evidence <draft> [--extra ids] [--changed [--final | --defer] [--bare]] [--json] [--parts <new dir> | --packet <dir> --run <key>] | numbers <draft> [--json] | next <draft> [--extra ids] [--json] | changed <draft> | record <file> --reply <file> --expect <hash> [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] [--ack-scripts] | record <file> --replies <dir> [--final] [--extra ids] [--requested <model>/<effort>] [--observed <model>/<effort>] [--host <host>/<mechanism>] | record <file> MERIT <heading> (--manual | --expect <hash> [--extra ids] [--ack-scripts]) | status <file> [--check] | history [<draft>] | reply <transcript> (--out <new file> | --replies <folder>) | staged [--check]';
 
 type GateLocation = { cwd: string | undefined; vault: ParsedArgs['vault'] };
 type GateFile = GateLocation & { file: string };
@@ -76,6 +76,7 @@ type EvidenceRequest = GateFile & {
   subcommand: 'evidence';
   extra: string[];
   changed: boolean;
+  defer?: true;
   final: boolean;
   json: boolean;
   bare?: true;
@@ -121,6 +122,7 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
     return usage;
   }
   if ('out' in args) return usage;
+  if ('defer' in args && subcommand !== 'evidence') return usage;
   if (('parts' in args && subcommand !== 'evidence') || ('replies' in args && subcommand !== 'record')) return usage;
   if (subcommand === 'staged') return { subcommand, ...location, check: Boolean(args.check) };
   if (subcommand === 'history') return verdict === undefined ? { subcommand, ...location, file } : usage;
@@ -133,9 +135,10 @@ export function parseGateRequest(args: ParsedArgs): GateRequest | UsageRefusal {
       const packet = directory ? { directory, run: textFlag(args, 'run') } : undefined;
       const parts = textFlag(args, 'parts');
       if (args.final && !args.changed) return usage;
+      if (args.defer && (!args.changed || args.final || 'packet' in args)) return usage;
       if (args.bare && (!args.changed || args.json || 'parts' in args || 'packet' in args)) return usage;
       if ('parts' in args && (!parts || 'packet' in args || verdict !== undefined)) return usage;
-      return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), final: Boolean(args.final), json: Boolean(args.json), packet, ...(args.bare && { bare: true }), ...(parts && { parts }) };
+      return { subcommand, ...draft, extra: csvList(args.extra), changed: Boolean(args.changed), final: Boolean(args.final), json: Boolean(args.json), packet, ...(args.defer && { defer: true }), ...(args.bare && { bare: true }), ...(parts && { parts }) };
     }
     case 'next':
       return verdict === undefined ? { subcommand, ...draft, extra: csvList(args.extra), json: Boolean(args.json) } : usage;
@@ -249,6 +252,10 @@ function numbersPolicy({ json }: NumbersRequest, { absoluteFile, repoRoot, vault
     'An occurrence is no support: the number can stand there about something else.', ''].join('\n')));
 }
 
+function deferralWarnings(deferred: readonly string[]) {
+  return deferred.length ? [stderr(`gate: left out, only the list they inherit grew: ${deferred.map(screenName).join(', ')}. They are asked about in a later round.\n`)] : [];
+}
+
 function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repoRoot, vaultPath }: DraftContext,
   prepared: ReturnType<typeof prepareRound>, round: ReturnType<typeof planRound>,
 ): GateResult {
@@ -270,7 +277,7 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repo
     }
   }
   const reviewVault = files.length ? join(folder, REVIEW_COPY) : vaultPath;
-  const { reviewHash, extra } = round;
+  const { reviewHash, extra, deferred } = round;
   const kept = [...round.kept.keys()];
   const size = evidenceSize(round.evidence, round.asked);
   const command = `research-vault gate record ${shellQuote(absoluteFile)} --replies ${shellQuote(folder)} --vault ${shellQuote(vaultPath)}` +
@@ -296,7 +303,7 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repo
     return fail(`writing prompts in ${folder} failed: ${screenText(error instanceof Error ? error.message : error, ERROR_DISPLAY_MAX)}`);
   }
   const summary = prompts.map(({ text: _text, ...part }) => part);
-  const warnings = [stderr(renderEvidenceSize(size) + '\n')];
+  const warnings = [...deferralWarnings(deferred), stderr(renderEvidenceSize(size) + '\n')];
   if (kept.length) warnings.unshift(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));
   if (round.needsDecision.length && !round.final) warnings.push(stderr(`gate: decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`));
   for (const part of parts) {
@@ -308,13 +315,13 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repo
     const advice = inherited ? "name entries in the rows that need them and take them off the section's comment, or to cite excerpts" : 'cite excerpts';
     warnings.push(stderr(`gate: part ${part.number} is over ${LARGE_EVIDENCE_BYTES} bytes: ${screenName(first)}${rows}. It may help to ${advice}.\n`));
   }
-  if (json) return result(EXIT_OK, { stream: 'json', value: { reviewHash, size, kept, parts: summary } }, ...warnings);
+  if (json) return result(EXIT_OK, { stream: 'json', value: { reviewHash, size, kept, ...(deferred.length && { deferred }), parts: summary } }, ...warnings);
   return result(EXIT_OK, ...summary.map(({ path, units, entries, bytes }) =>
     stdout(`${path}: ${units.length} units, ${entries} entries, ${bytes} bytes\n`)), stdout(command + '\n'), ...warnings);
 }
 
 function evidencePolicy(
-  { extra, changed, final, json, bare, packet: packetRequest, parts }: EvidenceRequest,
+  { extra, changed, defer, final, json, bare, packet: packetRequest, parts }: EvidenceRequest,
   context: DraftContext,
 ): GateResult {
   const { cwd, absoluteFile, repoRoot, vaultPath, now } = context;
@@ -325,10 +332,10 @@ function evidencePolicy(
   const problems = evidenceFileProblems(prepared.review, extra);
   if (problems.length) return refusal(problems.map(problem => `gate: ${problem}`).join('\n'));
   if (named && !parts) return refusal("gate: this draft names files of its repository; add --parts '<new folder>'");
-  const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, extra, final, mode: packetRequest ? 'packet' : 'vault' });
+  const round = planRound(prepared, { attempt: 1 + roundAttempts(prepared.rows), changed, defer: defer === true, extra, final, mode: packetRequest ? 'packet' : 'vault' });
   if (round.finalProblem) return refusal(`gate: ${round.finalProblem}`);
   if (parts) return partsPolicy(parts, json, context, prepared, round);
-  const { evidence, reviewHash, asked } = round;
+  const { evidence, reviewHash, asked, deferred } = round;
   let packet = null;
   if (packetRequest) {
     try { packet = buildPacket(vaultPath, evidence.entries, resolve(cwd, packetRequest.directory), packetRequest.run, PLUGIN_ROOT, now); }
@@ -336,18 +343,20 @@ function evidencePolicy(
   }
   const size = evidenceSize(evidence, asked);
   const largest = size.bytes > LARGE_EVIDENCE_BYTES ? [stderr(renderLargestEntries(evidence))] : [];
+  const warnings = deferralWarnings(deferred);
   const kept = [...round.kept.keys()];
   if (json) {
     const { wholeFileUnits: _wholeFileUnits, uncitedUnits: _uncitedUnits, codeAgeExemptIds: _codeAgeExemptIds, ...list } = evidence;
     return result(EXIT_OK, { stream: 'json', value: { ...list, units: roundUnits(round), size,
-      ...(changed && { changed: asked }), ...(packet && { packet }), ...(kept.length && { kept }), reviewHash } }, ...largest);
+      ...(changed && { changed: asked }), ...(packet && { packet }), ...(kept.length && { kept }),
+      ...(deferred.length && { deferred }), reviewHash } }, ...warnings, ...largest);
   }
   let text = renderRound(prepared.review.snapshot.file, round, bare ? 'bare' : 'fenced');
   if (packet) text += `packet: ${screenName(packet.dir)} (${packet.excerpted} of ${packet.entries} entries cut to the lines around this run's quotes; a round on it can fail the draft and cannot pass it)\n`;
   const output = [stdout(text + `review hash: ${reviewHash}\n`)];
   if (kept.length) output.push(stderr(`gate: not asked again, supported in a failed round: ${kept.map(screenName).join(', ')}\n`));
   if (round.needsDecision.length && !final) output.push(stderr(`gate: decision needed: ${round.needsDecision.map(screenName).join(', ')}\n`));
-  output.push(stderr(`${renderEvidenceSize(size)}\n`), ...largest);
+  output.push(...warnings, stderr(`${renderEvidenceSize(size)}\n`), ...largest);
   return { exitCode: EXIT_OK, output };
 }
 
@@ -382,6 +391,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   let review;
   let replies;
   let partRepliesPending = false;
+  let deferrable = 0;
   let finalOptions = '--changed --final';
   let options = '--changed';
   if (!repair && !decision.verdict && !citations.length) {
@@ -394,12 +404,16 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
     if (markdown && final && !final.finalProblem && (named || evidenceSize(final.evidence, final.asked).bytes > LARGE_EVIDENCE_BYTES)) {
       finalOptions += " --parts '<new folder>'";
     }
-    const waiting = last && pendingParts(last, round, final);
-    partRepliesPending = Boolean(waiting || prepared.rows.some(({ row }) => pendingParts(row, round, final)));
+    const unusable = prepared.rows.filter(({ row }) => row.event === CLAIMS_UNUSABLE && typeof row.parts === 'number');
+    const candidates = unusable.length ? [...changedRoundCandidates(prepared, round)] : [];
+    if (final) candidates.push(final);
+    const waiting = last && pendingParts(last, candidates);
+    partRepliesPending = Boolean(waiting || unusable.some(({ row }) => pendingParts(row, candidates)));
     if (waiting) {
       replies = invocation('record', "--replies '<same folder>'") + (waiting.final ? ' --final' : '');
     }
     review = { reviewUnits: round.asked, keptUnits: round.kept.size };
+    deferrable = round.deferrable.length;
     const toReview = units.filter(unit => unit.needs === 'review');
     const mayDecide = toReview.every(({ unit }) => reduced.units.get(unit)?.mayDecide);
     const unreviewed = toReview.filter(({ unit }) => reduced.units.get(unit)?.unreviewed).map(({ unit }) => unit);
@@ -411,7 +425,7 @@ function nextForDraft({ cwd, repoRoot, absoluteFile, vaultPath, now }: DraftCont
   return nextAction({
     file, verdict: typeof decision.verdict === 'string' ? decision.verdict : null, final: reduced.final,
     ...(repair && { ledger: { path: join(repoRoot, LEDGER_FILENAME), lines, ...(replayLimited && { replayLimited }) } }),
-    citations, rows, draftReviewHash: state.reviewHash, log, units, partRepliesPending,
+    citations, rows, draftReviewHash: state.reviewHash, log, units, partRepliesPending, deferrable,
     ...(!decision.verdict && { superseded }), ...(review && { review }),
     commands: {
       ...(replies && { replies }),

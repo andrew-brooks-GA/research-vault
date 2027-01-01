@@ -148,11 +148,13 @@ export function evidenceFileDeclarations(text: string): EvidenceFileDeclaration[
   return /<!--\s*evidence-file/i.test(text) ? splitText(text).declarations : [];
 }
 
+export const citationKey = ({ type, value }: Citation): string => `${type} ${value}`;
+
 function extractAll(text: string) {
   const seen = new Set<string>();
   const out: Citation[] = [];
   const push = (type: Citation['type'], value: string) => {
-    const key = `${type} ${value}`;
+    const key = citationKey({ type, value });
     if (seen.has(key)) return;
     seen.add(key);
     out.push({ type, value });
@@ -166,8 +168,8 @@ function extractAll(text: string) {
 export function extractCitationsDetailed(text: string): { citations: Citation[]; skipped: Citation[] } {
   const { prose, code } = splitText(text);
   const citations = extractAll(prose);
-  const cited = new Set(citations.map((proseCitation: Citation) => `${proseCitation.type} ${proseCitation.value}`));
-  const skipped = extractAll(code).filter((codeCitation: Citation) => !cited.has(`${codeCitation.type} ${codeCitation.value}`));
+  const cited = new Set(citations.map(citationKey));
+  const skipped = extractAll(code).filter(citation => !cited.has(citationKey(citation)));
   return { citations, skipped };
 }
 

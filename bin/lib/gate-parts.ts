@@ -1,20 +1,71 @@
-import { extname } from 'node:path';
+import { lstatSync, readdirSync, readlinkSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { evidenceSize, LARGE_EVIDENCE_BYTES } from './evidence-size.ts';
 import { contentHash } from './gate-format.ts';
 import type { Evidence } from './gate-evidence.ts';
+import { readReplyFile } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
 import { ROUND_CODE_DIGITS } from './gate-round.ts';
 import type { PlannedRound, prepareRound } from './gate-round.ts';
 
+const PART_PROMPT_MAX_BYTES = 33_554_432;
+const PART_PROMPT_NAME = /^part-([1-9]\d*)-prompt\.md$/;
+const PROMPT_ROUND_LINE = new RegExp(`^  "round": "(r-[0-9a-f]{${ROUND_CODE_DIGITS}})",\r?$`, 'gm');
 export const PART_REPLY_NAME = /^part-(\d+)-reply\.md$/;
 export const partReplyName = (number: number) => `part-${number}-reply.md`;
 export const partPromptName = (number: number) => `part-${number}-prompt.md`;
 
 type Prepared = ReturnType<typeof prepareRound>;
 
-export function acceptsParts(file: string, prepared: Prepared): boolean {
-  return !prepared.code && prepared.review.cut.markdown === true &&
-    ['.md', '.markdown'].includes(extname(file).toLowerCase());
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+function reportLink(path: string): never {
+  const target = resolve(dirname(path), readlinkSync(path));
+  throw new Error(`${path} is a link; pass the file it points to: ${target}`);
+}
+
+export function checkReplyDirectory(path: string): void {
+  const ancestors = [];
+  for (let directory = path; ; directory = dirname(directory)) {
+    ancestors.push(directory);
+    if (dirname(directory) === directory) break;
+  }
+  for (const directory of ancestors.reverse()) {
+    const stat = lstatSync(directory);
+    if (stat.isSymbolicLink()) reportLink(directory);
+    if (!stat.isDirectory()) throw new Error(`${directory} must be a real directory`);
+  }
+}
+
+export function readReplyText(path: string, maxBytes: number): string {
+  const bytes = readReplyFile(path, maxBytes, reportLink);
+  try { return decoder.decode(bytes); }
+  catch { throw new Error(`${path} is not valid UTF-8`); }
+}
+
+export function partPromptCodes(folder: string) {
+  checkReplyDirectory(folder);
+  const codes = new Map<number, string>();
+  for (const name of readdirSync(folder)) {
+    const match = PART_PROMPT_NAME.exec(name);
+    if (!match) continue;
+    const number = Number(match[1]);
+    if (!Number.isSafeInteger(number)) throw new Error(`${name} has an invalid part number`);
+    const rounds = [...readReplyText(join(folder, name), PART_PROMPT_MAX_BYTES).matchAll(PROMPT_ROUND_LINE)];
+    const code = rounds[0]?.[1];
+    if (rounds.length !== 1 || code === undefined) throw new Error(`${name} must name exactly one round`);
+    codes.set(number, code);
+  }
+  return codes;
+}
+
+export function matchPartRound(prepared: Prepared, codes: ReadonlyMap<number, string>, candidates: Iterable<PlannedRound>) {
+  if (!codes.size) return undefined;
+  for (const round of candidates) {
+    const parts = cutParts(prepared, round);
+    if ([...codes].every(([number, code]) => parts[number - 1]?.round.reply.code === code)) return { round, parts };
+  }
+  return undefined;
 }
 
 export function cutParts({ review }: Prepared, round: PlannedRound) {

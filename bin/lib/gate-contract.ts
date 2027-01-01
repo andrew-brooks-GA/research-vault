@@ -37,6 +37,7 @@ export type GateUnit = {
   invalidatesExactPass: 'always' | 'never';
   shipped?: true;
   pins?: readonly GatePin[];
+  withEarlierCitations?: (keys: ReadonlySet<string>) => string | undefined;
   earlier?: { hashInput: string; section: string; enclosing: readonly string[]; tables: number };
 };
 export type GateRange = { unit: string; start: number; end: number; row?: true; skippedWhenUncited?: true };

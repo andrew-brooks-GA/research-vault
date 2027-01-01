@@ -1,4 +1,4 @@
-import { extractCitations, hasProseLine } from './citations.ts';
+import { citationKey, extractCitations, hasProseLine } from './citations.ts';
 import type { EvidenceBasis, GateCut, GateFormatProvider, GateUnit } from './gate-contract.ts';
 
 type UnitStart = { unit: string; start: number };
@@ -151,8 +151,12 @@ export function markdownEvidence(cut: GateCut, all: readonly Citation[]): UnitSe
 type IdentityEvidence = {
   unit: string;
   basis: string;
-  citations: readonly { type: string; value: string }[];
+  citations: readonly Citation[];
 };
+
+function encodeCitations(citations: readonly Citation[]): string {
+  return JSON.stringify([...new Set(citations.map(citationKey))].sort());
+}
 
 // Build the next identity alongside the existing provider. The resolver supplies the citations
 // so the identity and the eventual evidence list use the same inheritance rules.
@@ -183,16 +187,22 @@ export function markdownIdentities(text: string, evidence: readonly IdentityEvid
     let inherited = '[]';
     if (selection && selection.basis !== 'own' && selection.citations.length) {
       const citations = selection.citations;
-      const encoded = encodedCitations.get(citations) ??
-        JSON.stringify([...new Set(citations.map(({ type, value }) => `${type} ${value}`))].sort());
+      const encoded = encodedCitations.get(citations) ?? encodeCitations(citations);
       encodedCitations.set(citations, encoded);
       inherited = encoded;
     }
     const header = tables.headers.get(range.start) ?? '';
-    const prefix = JSON.stringify(['markdown-2', range.row ? 'row' : 'section', path, header, hashInput]);
+    const prefix = JSON.stringify(['markdown-2', range.row ? 'row' : 'section', path, header, hashInput]).slice(0, -1);
+    const withList = (list: string) => `${prefix},${list}]`;
     return {
       ...unit,
-      hashInput: prefix.slice(0, -1) + ',' + inherited + ']',
+      hashInput: withList(inherited),
+      ...((selection?.basis === 'section' || selection?.basis === 'parent') && selection.citations.length && {
+        withEarlierCitations: (keys: ReadonlySet<string>) => {
+          const earlier = selection.citations.filter(citation => citation.type === 'url' || keys.has(citationKey(citation)));
+          return earlier.length < selection.citations.length ? withList(encodeCitations(earlier)) : undefined;
+        },
+      }),
       earlier: { hashInput, section, enclosing, tables: tables.counts.get(section) ?? 0 },
     };
   });

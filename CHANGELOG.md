@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `capture --excerpt <source id> --suggest` prints passages for an excerpt, taken from the quotations that notes and quote checks have recorded. It writes nothing.
 - `gate numbers <draft>` lists numbers that the evidence of their unit does not hold, or holds only in another scale. It writes nothing and gives no verdict. An empty list does not show that the numbers are right.
+- `gate evidence --changed --defer` can leave out supported units that only gained citations in the list they inherit. They still need a review before the draft can pass. It is meant for long drafts that need several rounds. In a short one it can add a round.
+
+### Changed
+
+- `gate record MERIT --expect` asks for a new review of a unit whose last answer supported it when its text, its evidence or its citations have changed since. Before, a decision after a final round could cover such a unit.
+- `gate record --replies` and `host review codex --part` tell the round of a parts folder by the codes in its prompts. A folder with a prompt of another round, or with a prompt that cannot be read, is refused.
 
 ## [0.34.0] - 2027-01-01
 

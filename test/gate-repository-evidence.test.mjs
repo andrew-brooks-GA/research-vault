@@ -818,6 +818,31 @@ test('a Codex part refuses a folder without a review copy', async t => {
   assert.deepEqual(vaultSnapshot(fixture.parent), before);
 });
 
+test('a Codex part refuses a promptless review copy after a declared file changes', async t => {
+  const fixture = setup(t);
+  await fixture.pass();
+  const replies = join(fixture.parent, 'parts');
+  await makeParts(fixture, replies);
+  rmSync(join(replies, 'part-1-prompt.md'));
+  writeFileSync(fixture.file, 'The fixture switch is off.\n');
+  const ledger = readFileSync(fixture.ledger);
+  const before = vaultSnapshot(fixture.parent);
+  let started = false;
+  const review = () => runCodexReview(teachGate, { draft: fixture.draft, vault: fixture.vault, replies, part: 1 }, {
+    spawn: (_command, _args, { input }) => {
+      started = true;
+      return codexReply(partAnswer(input));
+    },
+  });
+  try {
+    assert.throws(review, { message: 'this folder is not of the present round. Run gate evidence --parts with a new folder' });
+  } finally {
+    assert.equal(started, false);
+    assert.deepEqual(readFileSync(fixture.ledger), ledger);
+    assert.deepEqual(vaultSnapshot(fixture.parent), before);
+  }
+});
+
 test('Codex writes no report when a repository evidence file changes during review', t => {
   const fixture = setup(t);
   const out = join(fixture.parent, 'report.json');

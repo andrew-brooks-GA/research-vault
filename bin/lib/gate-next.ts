@@ -27,6 +27,7 @@ type NextState = {
   log: string;
   review?: { reviewUnits: readonly string[]; keptUnits: number };
   partRepliesPending?: boolean;
+  deferrable?: number;
   commands: { replies?: string; evidence: string; final: string; merit: { command: string; reviewHash: string; unreviewed?: readonly string[] } | null };
 };
 type Action = keyof typeof GATE_ACTIONS;
@@ -56,16 +57,20 @@ export function nextAction(state: NextState) {
   const commands = merit ? [merit.command + scripts] : [];
   const reviewHash = merit?.reviewHash ?? null;
   const deciding = units.filter(unit => unit.needs === 'decision').map(({ unit }) => unit);
+  const { deferrable } = state;
   const result = (action: Action, reasons: readonly string[] = [], suggestions: readonly string[] = [],
     reviewHash: string | null = null, review?: NextState['review'], unreviewed?: readonly string[]) => {
     const printable = suggestions.filter(isPrintableCommand);
     const decisionUnits = action === 'decide' || printable.some(command => commands.includes(command)) ? deciding : [];
+    const deferral = deferrable && (action === 'review' || action === 'correct')
+      ? [`${deferrable} supported ${deferrable === 1 ? 'unit' : 'units'} only gained citations in the list ${deferrable === 1 ? 'it inherits' : 'they inherit'}. --defer leaves ${deferrable === 1 ? 'it' : 'them'} for a later round, which pays when more failing rounds are likely.`]
+      : [];
     return {
       ...base, ...review, ...(unreviewed?.length && { unreviewed }), action, commands: printable, ...(action === 'repair-ledger' && ledger && { ledger }),
       ...(final && action !== 'none' && action !== 'repair-ledger' && { finalHeld: true }),
       ...(decisionUnits.length && { decisionUnits }),
       ...(state.partRepliesPending && { partRepliesPending: UNRECORDED_PART_REPLIES }),
-      reasons: printable.length === suggestions.length ? reasons : [...reasons, 'Cannot safely print the command. Use plain paths and arguments.'],
+      reasons: [...reasons, ...deferral, ...(printable.length === suggestions.length ? [] : ['Cannot safely print the command. Use plain paths and arguments.'])],
       reviewHash: printable.length && printable[0] === suggestions[0] ? reviewHash : null,
     };
   };

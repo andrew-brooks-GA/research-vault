@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ID_RE } from './citations.ts';
 import { evidenceFileProblems } from './evidence-files.ts';
@@ -9,12 +9,12 @@ import { installedReviewerHashes, ledgerTransaction } from './gate-ledger.ts';
 import type { LedgerRow } from './gate-ledger.ts';
 import { atxHeading } from './gate-markdown.ts';
 import { REPLAY_LIMIT_REASON } from './gate-work.ts';
-import { checkQuotes, claimsTable, claimTotals, readReply, readReplyFile, replyRoundCode, REPLY_MAX_BYTES } from './gate-reply.ts';
+import { checkQuotes, claimsTable, claimTotals, readReply, readReplyFile, REPLY_MAX_BYTES, replyRoundCode } from './gate-reply.ts';
 import type { ValidatedReply } from './gate-reply.ts';
 import { findingLine } from './gate-state.ts';
-import { planRound, prepareRound, roundAttempts } from './gate-round.ts';
+import { acceptsParts, changedRoundCandidates, planRound, prepareRound, roundAttempts } from './gate-round.ts';
 import type { PlannedRound } from './gate-round.ts';
-import { acceptsParts, cutParts, joinReplies, PART_REPLY_NAME, partReplyName } from './gate-parts.ts';
+import { cutParts, matchPartRound, joinReplies, PART_REPLY_NAME, partPromptCodes, partReplyName } from './gate-parts.ts';
 import { pluginVersion } from './manifest-stamp.ts';
 import { RUN_KEY } from './research-run.ts';
 import { isPlainName, renderGateLine, screenName, screenText } from './screen.ts';
@@ -117,6 +117,7 @@ function roundOutcome(round: PlannedRound, reply: ValidatedReply, ackScripts: bo
 function provisionalLines(round: PlannedRound, reply: ValidatedReply): string[] {
   const reasons = [
     ...(round.final ? ['a final round is never recorded as a PASS'] : []),
+    ...(round.deferred.length ? [`${round.deferred.length === 1 ? '1 unit was' : `${round.deferred.length} units were`} left out and still ${round.deferred.length === 1 ? 'needs' : 'need'} a round`] : []),
     ...reply.units.flatMap(unit => unit.state === 'unanswered'
       ? [`${screenName(unit.unit)} has no usable answer: ${unit.reason}`] : []),
     ...(round.mode === 'packet' ? ['a packet round only settles open findings. The draft still needs a review against the vault'] : []),
@@ -356,15 +357,6 @@ function partFiles(folder: string) {
   }).sort((left, right) => left.number - right.number);
 }
 
-// A review of every unit has other codes than one of the changed units. The first reply shows which it is.
-function roundOfFolder(prepared: Prepared, folder: string, current: PlannedRound, plan: () => PlannedRound): PlannedRound {
-  let code;
-  try { code = replyRoundCode(readReplyFile(join(folder, partReplyName(1)), REPLY_MAX_BYTES).toString('utf8')); }
-  catch { return current; }
-  const whole = plan();
-  return code === cutParts(prepared, whole)[0]?.round.reply.code ? whole : current;
-}
-
 function summarizeUnusableParts(unusable: readonly string[]): string {
   let details = '';
   let summary = `${unusable.length} more to replace`;
@@ -379,13 +371,35 @@ function summarizeUnusableParts(unusable: readonly string[]): string {
   return summary;
 }
 
-function decideParts(prepared: Prepared, round: PlannedRound, request: RecordRequest, file: string, folder: string): Decision {
+function waitingForParts(prepared: Prepared, round: PlannedRound) {
+  const flag = round.final ? ' --final' : '';
+  return refusal(prepared, `this round has part replies; use --replies${flag} to submit the corrected files`);
+}
+
+function decideParts(prepared: Prepared, candidates: readonly PlannedRound[], request: RecordRequest, file: string, folder: string, waiting: PlannedRound | undefined): Decision {
   if (!acceptsParts(file, prepared)) return refusal(prepared, 'only a Markdown draft with headings is reviewed in parts');
   let files;
   try { files = partFiles(folder); }
   catch (error) { return refusal(prepared, `--replies: ${screenText(error instanceof Error ? error.message : error)}`); }
 
-  const parts = cutParts(prepared, round);
+  const ordinary = candidates[0];
+  if (!ordinary) throw new Error('expected a parts round');
+  let matched;
+  try {
+    const directory = realpathSync(folder);
+    const codes = partPromptCodes(directory);
+    if (!codes.size) {
+      try {
+        const code = replyRoundCode(readReplyFile(join(directory, partReplyName(1)), REPLY_MAX_BYTES).toString('utf8'));
+        if (typeof code === 'string') codes.set(1, code);
+      } catch { /* An unreadable first reply can still be recorded as unusable. */ }
+    }
+    matched = codes.size ? matchPartRound(prepared, codes, candidates) : { round: ordinary, parts: cutParts(prepared, ordinary) };
+  }
+  catch { /* Keep the ordinary round's refusal or an idempotent retry. */ }
+  const round = matched?.round ?? ordinary;
+  if (waiting && waiting.reviewHash !== round.reviewHash) return waitingForParts(prepared, waiting);
+  const parts = matched?.parts ?? cutParts(prepared, round);
   const complete = files.length > 0 && files.every(({ name, number }, index) =>
     number === index + 1 && name === partReplyName(number));
   const records = complete ? prepared.rows.filter(({ row }) =>
@@ -444,6 +458,7 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
     }
   }
   if (badFiles.length) return refusal(prepared, badFiles.join('; '));
+  if (!matched) return refusal(prepared, 'the folder names a different part or round');
   const header = replyRow(prepared, round, replyHash, parts.length);
   if (unusable.length) {
     const reason = summarizeUnusableParts(unusable);
@@ -456,11 +471,9 @@ function decideParts(prepared: Prepared, round: PlannedRound, request: RecordReq
   return decideAnswer(prepared, joined.round, request, joined.answer, header);
 }
 
-export function pendingParts(row: Readonly<Record<string, unknown>>, ordinary: PlannedRound, final?: PlannedRound) {
+export function pendingParts(row: Readonly<Record<string, unknown>>, rounds: readonly PlannedRound[]) {
   if (row.format !== ROW_FORMAT || row.event !== CLAIMS_UNUSABLE || typeof row.parts !== 'number') return undefined;
-  if (row.round === ordinary.reviewHash) return ordinary;
-  if (final && !final.finalProblem && row.round === final.reviewHash) return final;
-  return undefined;
+  return rounds.find(round => !round.finalProblem && row.round === round.reviewHash);
 }
 
 export function createGateRecorder(gate: Gate) {
@@ -503,16 +516,13 @@ export function createGateRecorder(gate: Gate) {
       const unusableParts = prepared.rows.filter(({ row }) => row.event === CLAIMS_UNUSABLE && typeof row.parts === 'number');
       const final = request.final || unusableParts.length
         ? planRound(prepared, { attempt, changed: true, final: true, extra: request.extra }) : undefined;
-      const waiting = unusableParts.findLast(({ row }) => pendingParts(row, current, final));
-      const submission = request.final && final ? final
-        : request.replies && prepared.review.cut.evidenceFiles
-          ? roundOfFolder(prepared, request.replies, current, () => planRound(prepared, { attempt, extra: request.extra }))
-          : current;
-      if (waiting && (request.reply || request.replies) && (!request.replies || waiting.row.round !== submission.reviewHash)) {
-        const flag = waiting.row.round === final?.reviewHash ? ' --final' : '';
-        result = refusal(prepared, `this round has part replies; use --replies${flag} to submit the corrected files`);
+      const parts = request.replies || unusableParts.length ? [...changedRoundCandidates(prepared, current)] : [];
+      const pending = final ? [...parts, final] : parts;
+      const waiting = unusableParts.map(({ row }) => pendingParts(row, pending)).findLast(round => round !== undefined);
+      if (waiting && request.reply) {
+        result = waitingForParts(prepared, waiting);
       } else if (request.replies) {
-        result = decideParts(prepared, submission, request, file, request.replies);
+        result = decideParts(prepared, request.final && final ? [final] : parts, request, file, request.replies, waiting);
       } else if (!payload || !replyHash) {
         result = decideMerit(prepared, current, context.logFolder ?? root, { ...request, expect }, Boolean(waiting));
       } else {
@@ -520,7 +530,12 @@ export function createGateRecorder(gate: Gate) {
           { changed: false }, { changed: true, mode: 'packet' }, { changed: false, mode: 'packet' },
           { changed: true, final: true }, { changed: true, final: true, mode: 'packet' },
         ] satisfies Omit<Parameters<typeof planRound>[1], 'attempt'>[];
-        let round = current.reviewHash === expect ? current : undefined;
+        let round;
+        for (const candidate of changedRoundCandidates(prepared, current)) {
+          if (candidate.reviewHash !== expect) continue;
+          round = candidate;
+          break;
+        }
         for (const candidate of candidates) {
           if (round) break;
           const next = final && candidate.final && !candidate.mode ? final

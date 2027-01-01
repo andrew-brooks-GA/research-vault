@@ -134,7 +134,7 @@ export function createGate(setup: GateSetup) {
         };
       };
       const result = gateDecision({
-        ...snapshot, cut, reviewer: snapshot.reviewerHashes[0] ?? null, entryPrints, basis: evidence.basis, evidence: evidenceForUnit,
+        ...snapshot, cut, reviewer: snapshot.reviewerHashes[0] ?? null, entryPrints, basis: evidence.basis, evidence: evidenceForUnit, checkDeferral: round,
         supersededBasis: evidence.supersededBasis, supersededSince: evidence.supersededSince,
       }, pinProblem, charge);
       const superseded = new Map<string, SupersededBasis>();

@@ -140,7 +140,14 @@ export function evidenceFileProblems({ cut, evidence }: { cut: GateCut; evidence
 export function withEvidenceFiles(cut: GateCut, text: string, evidenceFiles: NamedFiles): GateCut {
   const { files, problems } = evidenceFiles;
   const digest = contentHash(JSON.stringify([files.map(({ type, path, sha256 }) => [type, path, sha256]), problems]));
-  const units = cut.units.map(unit => ({ ...unit, hashInput: JSON.stringify(['evidence-files-1', digest, contentHash(unit.hashInput)]) }));
+  const wrap = (input: string | Buffer) => JSON.stringify(['evidence-files-1', digest, contentHash(input)]);
+  const units = cut.units.map(unit => {
+    const { withEarlierCitations } = unit;
+    return { ...unit, hashInput: wrap(unit.hashInput), ...(withEarlierCitations && { withEarlierCitations: (keys: ReadonlySet<string>) => {
+      const earlier = withEarlierCitations(keys);
+      return earlier === undefined ? undefined : wrap(earlier);
+    } }) };
+  });
   if (cut.ranges.length) return { ...cut, units, evidenceFiles };
   // A draft without a heading is one section, so that it can be reviewed in parts.
   return { units: units.map(unit => ({ ...unit, earlier: { hashInput: text, section: unit.id, enclosing: [], tables: 0 } })),

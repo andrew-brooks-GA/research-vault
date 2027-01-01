@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { checkIndexedCitations, citationIndex, extractCitations } from './citations.ts';
+import { checkIndexedCitations, citationIndex, citationKey, extractCitations } from './citations.ts';
 import { checkCodeLinks, codeRowsWithUnits, codeUnits, extractCodeLinks, worstStatus } from './codelinks.ts';
 import { assertInsideVault, compareContainment } from './containment.ts';
 import { evidenceFileEntry } from './evidence-files.ts';
@@ -377,7 +377,7 @@ export function createGateEvidence({ pluginRoot, draftCut, isCode, decisionForCo
         if (!current) return { ids: [], uncovered: [] };
         const round = resolver(current);
         const { hit, uncovered } = round.union(round.units(units), Boolean(code) || (!cut.markdown && !cut.ranges.length), extra, charge);
-        return { ids: [...hit.keys()].sort(), uncovered: uncovered.map(({ type, value }) => `${type} ${value}`).sort() };
+        return { ids: [...hit.keys()].sort(), uncovered: uncovered.map(citationKey).sort() };
       },
       fingerprint: (id, charge) => {
         if (!prints.has(id)) {

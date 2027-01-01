@@ -322,12 +322,12 @@ test('gate next screens display unit names in JSON', async t => {
   assert.deepEqual(vaultSnapshot(fixture.root), before);
 });
 
-test('gate next offers MERIT after review and names the unread corrected unit in both places', async t => {
+test('gate next offers MERIT after review and names the unread correction to a refused unit', async t => {
   const fixture = setup(t);
   await fixture.record(await fixture.evidence(), FAILED);
   await fixture.record(await fixture.evidence(), FAILED);
   const final = JSON.parse(await fixture.gate(0, 'evidence', fixture.draft, '--changed', '--final', '--json'));
-  await fixture.record(final);
+  await fixture.record(final, FAILED);
   appendFileSync(fixture.draft, '\nCorrected wording.\n');
   const next = await fixture.next();
   assert.deepEqual(next.reviewUnits, ['sec:draft']);
@@ -336,7 +336,7 @@ test('gate next offers MERIT after review and names the unread corrected unit in
   assert.match(next.commands[1], /gate record .* MERIT/);
   const output = await fixture.gate(1, 'next', fixture.draft);
   assert.match(output, /^unreviewed: sec:draft$/m);
-  writeFileSync(fixture.log, '## Decision\nAccept the corrected wording.\n');
+  writeFileSync(fixture.log, `## Decision\nAccept the corrected wording.\n${next.findings.map(({ id }) => id).join('\n')}\n`);
   const recorded = await fixture.follow(next.commands[1], [], 'Decision');
   assert.match(recorded, /^unreviewed: sec:draft$/m);
   const row = JSON.parse(readFileSync(fixture.ledger, 'utf8').trim().split('\n').at(-1));
