@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Whole and part claims replies accept whitespace other than a line feed in place of the colon after `VERDICT`.
+- Claims replies treat an omitted `evidence` field as an empty list. Schema errors name the place and kind of the first fault.
 
 ## [0.33.0] - 2026-12-31
 

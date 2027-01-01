@@ -59,15 +59,19 @@ function failedRounds(fixture) {
   }
 }
 
-async function recordCommand(t, { root, vault, draft }, round, answer) {
+function prepareRecordCommand(t, { root, vault, draft }, round, answer) {
   writeFileSync(join(root, '.research-vault.json'), JSON.stringify({ vault: 'vault' }));
   const reply = join(root, 'reply.json');
   writeFileSync(reply, answer);
-  const output = captureCommandOutput(t);
-  const status = await run(parseArgs(['gate', 'record', draft, '--vault', vault, '--cwd', root,
-    '--reply', reply, '--expect', round.reviewHash]));
-  return { status, ...output };
+  return async () => {
+    const output = captureCommandOutput(t);
+    const status = await run(parseArgs(['gate', 'record', draft, '--vault', vault, '--cwd', root,
+      '--reply', reply, '--expect', round.reviewHash]));
+    return { status, ...output };
+  };
 }
+
+const recordCommand = (...args) => prepareRecordCommand(...args)();
 
 const provisionalLines = text => text.split('\n').filter(line => line.startsWith('provisional:'));
 
@@ -194,6 +198,48 @@ test('an unread whole reply is refused without writing a ledger row', t => {
   assert.equal(existsSync(fixture.path), false);
   assert.deepEqual(result, { status: 1, text: 'gate: draft.md: the reviewer could not read draft.md; nothing recorded' });
 });
+
+test('the recorder gives unread precedence over faulty units without changing files', async t => {
+  const fixture = setup(t);
+  const round = fixture.plan();
+  const reply = JSON.stringify({ round: round.reply.code, unread: ['draft.md'], units: null, outside: [] });
+  const record = prepareRecordCommand(t, fixture, round, reply);
+  const before = vaultSnapshot(fixture.root);
+  assert.deepEqual(await record(), {
+    status: 1, stdout: '', stderr: 'gate: draft.md: the reviewer could not read draft.md; nothing recorded\n',
+  });
+  assert.deepEqual(vaultSnapshot(fixture.root), before);
+});
+
+const REPLY_MARKER = 'private repository marker';
+for (const [name, claim, fault] of [
+  ['field name', { ...failing.claims[0], [REPLY_MARKER]: true }, 'units[0].claims[0] has an unknown field'],
+  ['wrong value', { ...failing.claims[0], fix: { text: REPLY_MARKER } }, 'units[0].claims[0].fix must be text'],
+]) {
+  test(`the recorder keeps a private ${name} out of the schema diagnostic`, async t => {
+    const fixture = setup(t);
+    const round = fixture.plan();
+    const reply = fixture.bytes(round, { 'sec:first': { ...failing, claims: [claim] } });
+    const record = prepareRecordCommand(t, fixture, round, reply);
+    mkdirSync(join(fixture.vault, '_index'));
+    const otherFiles = () => {
+      const files = vaultSnapshot(fixture.root);
+      delete files[fixture.path];
+      delete files[join(fixture.vault, '_index', 'usage.jsonl')];
+      return files;
+    };
+    const before = otherFiles();
+    const result = await record();
+    const reason = `the reply does not match the reply schema: ${fault}`;
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr.split('\n')[0], `unusable claims reply: ${reason}`);
+    assert.ok(!(result.stdout + result.stderr).includes(REPLY_MARKER));
+    const [row] = fixture.rows();
+    assert.equal(row.event, 'claims-unusable');
+    assert.equal(row.reason, reason);
+    assert.deepEqual(otherFiles(), before);
+  });
+}
 
 test('a corrected copy is recorded for the same round', t => {
   const fixture = setup(t);

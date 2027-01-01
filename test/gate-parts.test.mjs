@@ -577,6 +577,30 @@ test('a reviewed unit needs a claim beyond its open comparison', async t => {
   assert.equal(fixture.state().verdict, null);
 });
 
+test('the recorder keeps the next unit answered when a claim beside a comparison omits evidence', async t => {
+  const fixture = setup(t);
+  await fixture.fill();
+  await flag(fixture);
+  const [reported] = open(fixture);
+  appendFileSync(fixture.draft, `\n# Last\n\nSee ${SECOND}.\n`);
+  const round = fixture.plan();
+  assert.deepEqual(round.asked, ['sec:alpha', 'sec:last']);
+  const reply = JSON.parse(answer(round));
+  reply.units[0].result = 'reviewed';
+  reply.units[0].claims = [comparison(reported.id), { claim: 'The switch has a setting.', verdict: 'supported' }];
+  const path = join(fixture.root, 'comparison-reply.json');
+  writeFileSync(path, JSON.stringify(reply));
+  const result = await fixture.command('record', '--reply', path, '--expect', round.reviewHash);
+  assert.equal(result.status, 0, result.stderr);
+  const row = fixture.rows().at(-1);
+  assert.equal(row.event, 'claims-provisional');
+  assert.equal(Object.hasOwn(row, 'verdict'), false);
+  assert.deepEqual(Object.entries(row.judged).map(([unit, { state, reason }]) => [unit, state, reason]), [
+    ['sec:alpha', 'unanswered', 'a supported claim names no evidence'],
+    ['sec:last', 'answered', undefined],
+  ]);
+});
+
 test('a final reply closes a cross-part finding only with its comparison pin', async t => {
   for (const pinned of [false, true]) {
     const fixture = setup(t);

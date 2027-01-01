@@ -47,7 +47,10 @@ const read = (value, round = ROUND) => readReply(JSON.stringify(value), round);
 const states = reply => reply.units?.map(({ unit, state }) => [unit, state]);
 const NONE_ROUND = { ...ROUND, units: [{ ...FIRST, basis: 'none' }, SECOND] };
 const VERIFY_ROUND = { ...ROUND, units: [{ ...FIRST, verify: [PIN] }, SECOND] };
+const COMPARISON = { claim: 'The passages agree.', verdict: 'supported', pin: 'F-12345678' };
+const COMPARE_ROUND = { ...ROUND, units: [{ ...FIRST, compare: [{ id: COMPARISON.pin }] }, SECOND] };
 const findingAt = (line, finding = 'The entry states the opposite.') => ({ line, finding });
+const schemaProblem = place => ({ problem: `the reply does not match the reply schema: ${place}` });
 
 test('a fenced reply gives each unit its state', () => {
   const reply = readReply(fenced(body([reviewed(contradicted, 'u2'), reviewed()]), 'FAIL-as-sent'), ROUND);
@@ -140,15 +143,60 @@ test('the reader screens unread file names and needs no units or pins', () => {
 });
 
 test('unread values other than arrays of strings are schema problems', () => {
-  for (const unread of ['draft.md', null, ['draft.md', 1]]) {
-    assert.deepEqual(read({ ...body(), unread }), { problem: 'the reply does not match the reply schema' });
+  for (const [unread, place] of [['draft.md', 'unread must be a list'], [null, 'unread must be a list'],
+    [['draft.md', 1], 'unread[1] must be text']]) {
+    assert.deepEqual(read({ ...body(), unread }), schemaProblem(place));
   }
 });
 
 test('blank unread file names are schema problems', () => {
   for (const name of ['', ' \t']) {
-    assert.deepEqual(read({ ...body(), unread: [name] }), { problem: 'the reply does not match the reply schema' });
+    assert.deepEqual(read({ ...body(), unread: [name] }), schemaProblem('unread[0] must not be empty'));
   }
+});
+
+test('a schema fault locates a missing round even with unread files', () => {
+  assert.deepEqual(read({ unread: ['draft.md'] }), schemaProblem('round is missing'));
+});
+
+test('a schema fault locates a round that is not text', () => {
+  assert.deepEqual(read({ ...body(), round: 42 }), schemaProblem('round must be text'));
+});
+
+test('a schema fault locates null claim evidence', () => {
+  assert.deepEqual(read(body([reviewed({ ...supported, evidence: null })])),
+    schemaProblem('units[0].claims[0].evidence must be a list'));
+});
+
+test('a schema fault locates an evidence item that is not an object', () => {
+  assert.deepEqual(read(body([reviewed({ ...supported, evidence: [false] })])),
+    schemaProblem('units[0].claims[0].evidence[0] must be an object'));
+});
+
+test('a schema fault locates a missing fix on a contradicted claim', () => {
+  const { fix, ...claim } = contradicted;
+  assert.deepEqual(read(body([reviewed(claim)])), schemaProblem('units[0].claims[0].fix is missing'));
+});
+
+test('a schema fault locates an empty fix on a contradicted claim', () => {
+  assert.deepEqual(read(body([reviewed({ ...contradicted, fix: ' \t' })])),
+    schemaProblem('units[0].claims[0].fix must not be empty'));
+});
+
+test('a schema fault locates a fractional outside line', () => {
+  assert.deepEqual(read(body(undefined, [findingAt(1.5)])), schemaProblem('outside[0].line must be a whole number'));
+});
+
+test('a schema fault lists the allowed words at an unknown unit result', () => {
+  assert.deepEqual(read(body([{ ...reviewed(), result: 'uncertain' }])),
+    schemaProblem('units[0].result must be one of reviewed, no-claims, needs-evidence'));
+});
+
+test('a schema fault locates the first of two faults', () => {
+  const claim = { ...supported, evidence: [...supported.evidence, { id: SOURCE, quote: true }] };
+  const second = { ...reviewed(supported, 'u2'), claims: [supported, claim] };
+  assert.deepEqual(read(body([reviewed(), second], [findingAt(1.5)])),
+    schemaProblem('units[1].claims[1].evidence[1].quote must be text'));
 });
 
 test('a repeated handle is unusable', () => {
@@ -197,6 +245,19 @@ test('a missing comparison names the finding id as the required pin', () => {
   const round = { ...ROUND, units: [{ ...FIRST, compare: [{ id: 'F-12345678' }] }, SECOND] };
   const reply = read(body(), round);
   assert.equal(reply.units?.[0].reason, "an open finding needs exactly one claim with the finding's id as its pin");
+});
+
+test('a comparison claim with no evidence field answers the unit beside a supported claim', () => {
+  const unit = { ...reviewed(), claims: [COMPARISON, supported] };
+  const reply = read(body([unit, noClaims()]), COMPARE_ROUND);
+  assert.deepEqual(reply.units?.[0], {
+    unit: 'sec:result', state: 'answered', claims: [{ ...COMPARISON, evidence: [] }, supported],
+  });
+});
+
+test('comparison instructions ask for an empty evidence list', () => {
+  const sentence = 'This comparison needs no evidence: give it "evidence": [].';
+  for (const form of ['bare', 'fenced']) assert.ok(replyInstructions(COMPARE_ROUND, form).includes(sentence));
 });
 
 test('a verify line answered with another version is unanswered', () => {

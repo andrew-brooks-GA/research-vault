@@ -479,7 +479,7 @@ test('host review codex saves a contradicted claim with a blank unread file name
   assert.equal(existsSync(options.out), false);
   assert.equal(existsSync(ledgerPath(options.root)), false);
   assert.deepEqual(readFileSync(unusablePath(options.out)), Buffer.from(message));
-  assert.match(result.stderr, /^error: unusable claims reply: the reply does not match the reply schema\n/);
+  assert.match(result.stderr, /^error: unusable claims reply: the reply does not match the reply schema: unread\[0\] must not be empty\n/);
 });
 
 test('the printed command records the unusable reply and a corrected copy records a verdict under the same hash', t => {
