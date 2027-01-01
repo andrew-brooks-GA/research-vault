@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `gate record` prints totals, provisional reasons and findings before the claim table, with contradictions first.
+- `gate record --replies` clears the temporary review copy after a usable recording and keeps the prompts and replies.
 
 ### Fixed
 

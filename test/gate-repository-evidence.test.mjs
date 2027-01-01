@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import fs, { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { run } from '../bin/commands/gate.ts';
@@ -19,6 +20,7 @@ const evidenceLine = '<!-- evidence-file: source facts.md -->\n';
 const facts = 'The fixture switch is on.\n';
 const draftText = (line = evidenceLine) => `# Alpha\n\n${line}First section.\n\n# Beta\n\nSecond section.\n`;
 const units = ['sec:alpha', 'sec:beta'];
+const REVIEW_LIST_LIMIT = 16_777_216;
 
 function setup(t, text = draftText()) {
   const parent = realpathSync(tmpVault('rv-repo-evidence-'));
@@ -372,6 +374,178 @@ async function makeParts(fixture, folder, flags = {}) {
     record: () => fixture.command('record', { replies: folder }),
   };
 }
+
+async function reviewCopyFixture(t) {
+  const fixture = setup(t);
+  const folder = join(fixture.parent, 'parts');
+  const review = await makeParts(fixture, folder, { changed: true });
+  const copy = join(folder, 'review-copy');
+  return {
+    ...fixture, ...review, folder, copy,
+    list: join(folder, 'review-copy.json'),
+    entry: join(copy, 'sources', 'repository-file-1.md'),
+    reply: join(folder, 'part-1-reply.md'),
+  };
+}
+
+function partsSnapshot(folder) {
+  return Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).map(entry => {
+    const path = join(entry.parentPath, entry.name);
+    const name = relative(folder, path).split(sep).join('/');
+    const value = entry.isSymbolicLink() ? { target: readlinkSync(path) } : entry.isDirectory() ? null : readFileSync(path);
+    return [name, value];
+  }));
+}
+
+function promptAndReply({ folder, reply }) {
+  return {
+    'part-1-prompt.md': readFileSync(join(folder, 'part-1-prompt.md')),
+    'part-1-reply.md': readFileSync(reply),
+  };
+}
+
+test('the review copy list gives the SHA-256 of each copied file', async t => {
+  const fixture = await reviewCopyFixture(t);
+  const expected = Object.fromEntries(Object.entries(partsSnapshot(fixture.copy))
+    .filter(([, bytes]) => bytes !== null)
+    .map(([name, bytes]) => [name, createHash('sha256').update(bytes).digest('hex')]));
+  assert.deepEqual(JSON.parse(readFileSync(fixture.list, 'utf8')), expected);
+});
+
+test('a recorded failure removes the review copy and leaves prompts and replies', async t => {
+  const fixture = await reviewCopyFixture(t);
+  fixture.answer({ 'sec:alpha': { result: 'reviewed', claims: [{
+    claim: 'The switch is off.', verdict: 'unsupported', evidence: [], fix: 'Read the switch setting.',
+  }] } });
+  const before = promptAndReply(fixture);
+  const result = await fixture.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^recorded claims FAIL-as-sent /);
+  assert.deepEqual(partsSnapshot(fixture.folder), before);
+});
+
+test('an unusable part keeps the review copy until the corrected part is recorded', async t => {
+  const fixture = await reviewCopyFixture(t);
+  writeFileSync(fixture.reply, '{\n');
+  const original = partsSnapshot(fixture.folder);
+  const unusable = await fixture.record();
+  assert.equal(unusable.status, 1);
+  assert.equal(JSON.parse(readFileSync(fixture.ledger, 'utf8')).event, 'claims-unusable');
+  assert.deepEqual(partsSnapshot(fixture.folder), original);
+
+  fixture.answer();
+  const before = promptAndReply(fixture);
+  const corrected = await fixture.record();
+  assert.equal(corrected.status, 0, corrected.stderr);
+  assert.match(corrected.stdout, /^recorded claims PASS /);
+  assert.deepEqual(partsSnapshot(fixture.folder), before);
+});
+
+test('a provisional part recording removes the review copy', async t => {
+  const fixture = await reviewCopyFixture(t);
+  const answer = partAnswer(fixture.prompt);
+  answer.units.pop();
+  writeFileSync(fixture.reply, JSON.stringify(answer));
+  const before = promptAndReply(fixture);
+  const result = await fixture.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(readFileSync(fixture.ledger, 'utf8')).event, 'claims-provisional');
+  assert.deepEqual(partsSnapshot(fixture.folder), before);
+});
+
+function outsideCopy(fixture, path, type = 'file') {
+  const outside = join(fixture.parent, 'outside-copy');
+  renameSync(path, outside);
+  symlinkSync(outside, path, type);
+}
+
+for (const [label, change, reason] of [
+  ['an added file', ({ copy }) => writeFileSync(join(copy, 'sources', 'zz-added.md'), 'Added.\n'),
+    'review-copy/sources/zz-added.md: is not in the list'],
+  ['a changed file', ({ entry }) => writeFileSync(entry, 'Changed.\n'),
+    'review-copy/sources/repository-file-1.md: differs from the listed SHA-256'],
+  ['a link to an outside file', fixture => outsideCopy(fixture, fixture.entry),
+    'review-copy/sources/repository-file-1.md: must be a regular file'],
+  ['a link to an outside entry folder', fixture => outsideCopy(fixture, join(fixture.copy, 'sources'), 'dir'),
+    'review-copy/sources: must be a real directory'],
+  ['a link in place of the whole copy', fixture => outsideCopy(fixture, fixture.copy, 'dir'),
+    'review-copy: must be a real directory'],
+  ['no list', ({ list }) => rmSync(list, { force: true }),
+    'review-copy has no list'],
+  ['a link in place of the list', fixture => outsideCopy(fixture, fixture.list),
+    'review-copy.json: must be a regular file'],
+  ['an oversized list', ({ list }) => writeFileSync(list, ' '.repeat(REVIEW_LIST_LIMIT) + '{}'),
+    'review-copy.json: must be a regular file of at most 16777216 bytes'],
+]) {
+  test(`the review copy stays when there is ${label}`, async t => {
+    const fixture = await reviewCopyFixture(t);
+    fixture.answer();
+    const outside = join(fixture.parent, 'outside-copy');
+    change(fixture);
+    const snapshot = () => [
+      partsSnapshot(fixture.folder),
+      existsSync(outside) ? (statSync(outside).isDirectory() ? partsSnapshot(outside) : readFileSync(outside)) : undefined,
+    ];
+    const before = snapshot();
+    const result = await fixture.record();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(readFileSync(fixture.ledger, 'utf8')).verdict, 'PASS');
+    assert.deepEqual(snapshot(), before);
+    assert.ok(result.stdout.split('\n').some(line => line.startsWith(`review copy kept: ${reason}`)), result.stdout);
+  });
+}
+
+test('a review copy list entry outside the copy does not remove the reply', async t => {
+  const fixture = await reviewCopyFixture(t);
+  fixture.answer();
+  const before = promptAndReply(fixture);
+  const hashes = JSON.parse(readFileSync(fixture.list, 'utf8'));
+  hashes['../part-1-reply.md'] = createHash('sha256').update(before['part-1-reply.md']).digest('hex');
+  writeFileSync(fixture.list, JSON.stringify(hashes));
+  const result = await fixture.record();
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(partsSnapshot(fixture.folder), before);
+});
+
+test('an already recorded part clears the leftover review copy list', async t => {
+  const fixture = await reviewCopyFixture(t);
+  fixture.answer();
+  const before = promptAndReply(fixture);
+  const list = readFileSync(fixture.list);
+  const first = await fixture.record();
+  assert.equal(first.status, 0, first.stderr);
+  assert.deepEqual(partsSnapshot(fixture.folder), before);
+  const ledger = readFileSync(fixture.ledger);
+  writeFileSync(fixture.list, list);
+  const repeated = await fixture.record();
+  assert.deepEqual(repeated, { status: 0, stdout: 'already recorded\n', stderr: '' });
+  assert.deepEqual(readFileSync(fixture.ledger), ledger);
+  assert.deepEqual(partsSnapshot(fixture.folder), before);
+});
+
+test('a file added during removal keeps its review copy folder and list', async t => {
+  const fixture = await reviewCopyFixture(t);
+  fixture.answer();
+  const before = promptAndReply(fixture);
+  const list = readFileSync(fixture.list);
+  const sources = join(fixture.copy, 'sources');
+  const added = join(sources, 'late.md');
+  const rmdir = fs.rmdirSync;
+  const mock = t.mock.method(fs, 'rmdirSync', path => {
+    if (path === sources) writeFileSync(added, 'Added during removal.\n');
+    rmdir(path);
+  });
+  syncBuiltinESMExports();
+  let result;
+  try { result = await fixture.record(); }
+  finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(readFileSync(fixture.ledger, 'utf8')).verdict, 'PASS');
+  assert.match(result.stdout, /^review copy kept: review-copy\/sources:/m);
+  assert.deepEqual(promptAndReply(fixture), before);
+  assert.deepEqual(readFileSync(fixture.list), list);
+  assert.deepEqual(partsSnapshot(sources), { 'late.md': Buffer.from('Added during removal.\n') });
+});
 
 test('the parts prompt uses a private copy holding every vault entry', async t => {
   const fixture = setup(t);

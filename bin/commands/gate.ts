@@ -16,7 +16,8 @@ import { LEDGER_FILENAME, ledgerReader, ledgerRoot } from '../lib/gate-ledger.ts
 import { draftHistory, listLedgers } from '../lib/gate-history.ts';
 import { teachGate } from '../lib/teach-gate.ts';
 import { REPLAY_LIMIT_REASON } from '../lib/gate-work.ts';
-import { evidenceFileProblems, REVIEW_COPY, writeReviewCopy } from '../lib/evidence-files.ts';
+import { evidenceFileProblems } from '../lib/evidence-files.ts';
+import { removeReviewCopy, REVIEW_COPY, writeReviewCopy } from '../lib/review-copy.ts';
 import { CORRECT_PART_REPLIES, gateInvocation, nextAction, renderNext } from '../lib/gate-next.ts';
 import { shellQuote } from '../lib/host-install.ts';
 import { renderCheckRow } from '../lib/check-render.ts';
@@ -243,7 +244,7 @@ function partsPolicy(directory: string, json: boolean, { cwd, absoluteFile, repo
   try { mkdirSync(folder, files.length ? { mode: PRIVATE_FOLDER } : undefined); }
   catch (error) { return fail(errorCode(error) === 'EEXIST' ? 'the directory already exists' : screenText(error instanceof Error ? error.message : error, ERROR_DISPLAY_MAX)); }
   try {
-    if (files.length) writeReviewCopy(vaultPath, reviewVault, files);
+    if (files.length) writeReviewCopy(vaultPath, reviewVault, files, { list: true });
     for (const { path, text } of prompts) {
       if (mayBeInside(vaultPath, path) || !lstatSync(folder).isDirectory()) throw new Error('the prompt directory changed');
       writeFileSync(path, text, { flag: 'wx' });
@@ -457,6 +458,10 @@ function recordPolicy(request: RecordRequest, context: DraftContext): GateResult
     else lines.push(replies
       ? `reason: ${CORRECT_PART_REPLIES}`
       : 'reason: Resubmit a corrected copy from the reviewer or repair syntax only. Use the same review hash and extra evidence.');
+  }
+  if (replies && recorded.status === EXIT_OK) {
+    const problem = removeReviewCopy(replies);
+    if (problem) lines.push(`review copy kept: ${problem}`);
   }
   if (next) lines.push(`next: ${next}`);
   const text = lines.join('\n');

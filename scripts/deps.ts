@@ -1612,7 +1612,13 @@ export const COUPLINGS: Coupling[] = [
   ['bin/lib/evidence-files.ts', 'docs/REFERENCE.md', 'staged repository evidence dependencies include links on the file path'],
   ...['docs/REFERENCE.md', 'SECURITY.md'].map<Coupling>(file =>
     ['bin/commands/gate.ts', file, 'parts with repository evidence must stay outside the binding, vault and Git top']),
-  ['bin/lib/evidence-files.ts', 'SECURITY.md', 'the review copy holds all vault entries and repository files', 'review-copy'],
+  ['bin/lib/review-copy.ts', 'SECURITY.md', 'the review copy holds all vault entries and repository files', 'review-copy'],
+  ...['SECURITY.md', 'docs/REFERENCE.md', 'test/gate-repository-evidence.test.mjs'].map<Coupling>(file =>
+    ['bin/lib/review-copy.ts', file, 'a parts review copy has a SHA-256 list beside it', 'review-copy.json']),
+  ['bin/lib/review-copy.ts', 'test/gate-repository-evidence.test.mjs', 'the kept-copy reasons for missing, changed and unexpected entries',
+    /has no list|differs from the listed SHA-256|is not in the list/],
+  ...['docs/REFERENCE.md', 'test/gate-repository-evidence.test.mjs'].map<Coupling>(file =>
+    ['bin/commands/gate.ts', file, 'the diagnostic when recording leaves a review copy', 'review copy kept:']),
   ['bin/lib/evidence-files.ts', 'bin/lib/gate-reply.ts', 'the reply explains which file each generated entry represents', 'repository-file-'],
   ['bin/lib/gate-record.ts', 'bin/lib/gate-reply.ts', 'later comparisons use the line numbers and entry IDs kept in a finding', 'open finding'],
   ['bin/lib/gate-record.ts', 'docs/REFERENCE.md', 'the recorder prints provisional reasons and findings before the claim table', /provisional|finding/],

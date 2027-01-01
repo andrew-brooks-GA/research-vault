@@ -1,11 +1,10 @@
 // Files of the bound repository that a draft names as evidence. The reviewer reads them as entries of a
 // throwaway copy of the vault. They never enter the vault, and the ledger keeps only hashes that cover them.
-import { constants, copyFileSync, mkdirSync, readlinkSync, writeFileSync } from 'node:fs';
+import { readlinkSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { evidenceFileDeclarations } from './citations.ts';
 import { compareContainment, isInside, mayBeInside, realLocation } from './containment.ts';
 import type { EvidenceFile, GateCut } from './gate-contract.ts';
-import { ENTRY_FOLDERS, TYPE_FOLDER, walkEntries } from './fsutil.ts';
 import { serializeFrontmatter } from './frontmatter.ts';
 import { contentHash } from './gate-format.ts';
 import { LEDGER_FILENAME } from './gate-ledger.ts';
@@ -16,7 +15,6 @@ import { fencedBlock, sourceHeading } from './stored-body.ts';
 import { isoDay } from './time.ts';
 import { errorCode } from './unknowns.ts';
 
-export const REVIEW_COPY = 'review-copy';
 const EVIDENCE_FILE_MAX_BYTES = 1_000_000;
 const NOT_EVIDENCE = new Set(['NOTES.md', 'MISSION.md', 'GATE-LOG.md', LEDGER_FILENAME]);
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -156,11 +154,4 @@ export function evidenceFileEntry({ id, type, path, sha256, bytes }: EvidenceFil
     ...(type === 'source' && { verifications: [{ date: isoDay(new Date()), method: 'refetched-source', result: 'confirmed',
       notes: 'read from this file of the repository when this copy was made' }] }) };
   return serializeFrontmatter(data, `${sourceHeading(title)}${type === 'experiment' ? '\n## Result\n\n' : '\n'}${fencedBlock(decoder.decode(bytes))}\n`);
-}
-
-// The reviewer searches the whole vault for contradictions, so the copy holds every entry.
-export function writeReviewCopy(vaultPath: string, folder: string, files: readonly EvidenceFile[]): void {
-  for (const name of ENTRY_FOLDERS) mkdirSync(join(folder, name), { recursive: true });
-  for (const path of walkEntries(vaultPath)) copyFileSync(path, join(folder, relative(vaultPath, path)), constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-  for (const file of files) writeFileSync(join(folder, TYPE_FOLDER[file.type], `${file.id}.md`), evidenceFileEntry(file), { flag: 'wx' });
 }
