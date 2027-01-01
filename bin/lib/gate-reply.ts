@@ -275,7 +275,7 @@ function unitState(unit: AskedUnit, answer: UnitAnswer | undefined, outside: Rea
 }
 
 // Only the fenced form carries a verdict line. Keep other text out of the parsed object.
-const FENCED_REPLY = /^```json[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```[^\S\n]*(?:(?:\n[^\S\n]*)+VERDICT:[^\S\n]*(\S[^\n]*))?$/;
+const FENCED_REPLY = /^```json[^\S\n]*\n([\s\S]*?)\n[^\S\n]*```[^\S\n]*(?:(?:\n[^\S\n]*)+VERDICT(?::[^\S\n]*|[^\S\n]+)(\S[^\n]*))?$/;
 
 export function readReplyFile(path: string, maxBytes: number, reportLink?: (path: string) => void): Buffer {
   const problem = `must be a regular file of at most ${maxBytes} bytes`;

@@ -54,6 +54,50 @@ test('a fenced reply gives each unit its state', () => {
   assert.deepEqual(states(reply), [['sec:result', 'answered'], ['sec:detail', 'failing']]);
 });
 
+test('a non-breaking space after the verdict colon is accepted', () => {
+  assert.deepEqual(states(readReply(`${fenced(body())}\nVERDICT:\u00A0PASS`, ROUND)),
+    [['sec:result', 'answered'], ['sec:detail', 'answered']]);
+});
+
+test('a verdict without a colon can mark a unit failing', () => {
+  const block = fenced(body([reviewed(contradicted), noClaims()]));
+  assert.deepEqual(states(readReply(`${block}\nVERDICT FAIL-as-sent`, ROUND)),
+    [['sec:result', 'failing'], ['sec:detail', 'answered']]);
+});
+
+test('a verdict without a colon can mark a unit answered', () => {
+  const block = fenced(body());
+  for (const space of [' ', '\t', ' \t']) {
+    assert.deepEqual(states(readReply(`${block}\nVERDICT${space}PASS`, ROUND)),
+      [['sec:result', 'answered'], ['sec:detail', 'answered']]);
+  }
+});
+
+test('an unknown verdict without a colon gives the unknown verdict reason', () => {
+  assert.deepEqual(readReply(`${fenced(body())}\nVERDICT MERIT`, ROUND),
+    { problem: 'the reply gives an unknown VERDICT' });
+});
+
+test('a conflicting verdict without a colon gives the disagreement reason', () => {
+  assert.deepEqual(readReply(`${fenced(body())}\nVERDICT FAIL-as-sent`, ROUND),
+    { problem: 'the FAIL-as-sent line disagrees with the JSON reply' });
+});
+
+test('prose after a verdict without a colon is refused', () => {
+  assert.deepEqual(readReply(`${fenced(body())}\nVERDICT PASS\nThe review is complete.`, ROUND),
+    { problem: 'the reply must give one JSON object, bare or in one json fence' });
+});
+
+test('a second verdict without a colon is refused', () => {
+  assert.deepEqual(readReply(`${fenced(body())}\nVERDICT PASS\nVERDICT PASS`, ROUND),
+    { problem: 'the reply must give one JSON object, bare or in one json fence' });
+});
+
+test('a verdict without a separator is refused', () => {
+  assert.deepEqual(readReply(`${fenced(body())}\nVERDICTPASS`, ROUND),
+    { problem: 'the reply must give one JSON object, bare or in one json fence' });
+});
+
 test('a bare JSON reply is read', () => {
   assert.deepEqual(states(read(body())), [['sec:result', 'answered'], ['sec:detail', 'answered']]);
 });
@@ -484,9 +528,11 @@ test('a malformed reply with blank lines is rejected without searching them repe
 test('a malformed fenced reply scans verdict padding once', () => {
   assertScanCompletes(({ assert, readReply }) => {
     const spaces = ' '.repeat(250_000);
-    for (let i = 0; i < 4; i += 1) {
-      const reply = readReply('```json\n{}\n```\nVERDICT:' + spaces + '\nx' + i, {});
-      assert.match(reply.problem, /one JSON object/);
+    for (const separator of [':', ' ']) {
+      for (let i = 0; i < 4; i += 1) {
+        const reply = readReply('```json\n{}\n```\nVERDICT' + separator + spaces + '\nx' + i, {});
+        assert.match(reply.problem, /one JSON object/);
+      }
     }
   });
 });

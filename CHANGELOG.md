@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Whole and part claims replies accept whitespace other than a line feed in place of the colon after `VERDICT`.
+
 ## [0.33.0] - 2026-12-31
 
 A draft can now name files of its own repository as evidence, short lessons explain a term where it is used again, and many everyday faults of capture, lint, the hooks and the teaching commands are fixed. Before the first draft names a repository file, update the plugin, run `host install codex` again for each Codex installation, and update the commit hook of everyone who reviews or commits: an older version does not read the file and can approve the draft without it.
