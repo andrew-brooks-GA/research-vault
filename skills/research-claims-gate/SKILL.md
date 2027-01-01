@@ -7,7 +7,7 @@ argument-hint: "<draft path> [snippet and experiment ids]"
 
 A fresh reviewer checks changed units (all initially) against listed and omitted evidence. The ledger `.research-vault-ledger.jsonl` keys verdicts to the draft's content hash. It lives at the repo root or in the vault for an unbound entry. Changes to units, referenced images or scripts reopen affected units. Run `gate status <file> --check` and `gate staged --check` before committing.
 
-The Stop hook blocks the first stop each turn for changed gated files or existing changed dependencies (images or scripts) without `PASS` or `MERIT`. It names the file and `gate next` command, allows the next stop and reports errors as skips. Reminders end with a verdict or when the file stops differing. Background notifications start new turns. While review runs, report it pending and stop.
+The Stop hook blocks once per session for each unresolved finding. It names the draft and `gate next` command, then allows the next stop. On later turns the same content gives the user a message. A passing verdict ends the draft reminder. Background notifications start new turns. While review runs, report it pending and stop.
 
 ## Paths
 

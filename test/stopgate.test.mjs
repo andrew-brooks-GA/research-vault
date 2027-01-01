@@ -1,7 +1,7 @@
 import { claimsFixture, reopenClaimsFixture } from './helpers.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync, existsSync, readlinkSync, rmSync, symlinkSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, utimesSync, cpSync, realpathSync, readdirSync, statSync, existsSync, readlinkSync, rmSync, symlinkSync, chmodSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -15,6 +15,9 @@ import { missingGates, sinceFrom, TWELVE_HOURS } from '../hooks/stop-gate.ts';
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'hooks', 'stop-gate.mjs');
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'research-vault.mjs');
+const HOOK_TIMEOUT = 20_000;
+const SESSION_TEST_TIMEOUT = 60_000;
+const DAY_MS = 86_400_000;
 
 // A bound repo with one workspace holding two lessons.
 function repo() {
@@ -29,8 +32,8 @@ function repo() {
   return { root, vault };
 }
 
-function hook(evt) {
-  const r = spawnSync(process.execPath, [HOOK], { env: testEnv(), input: JSON.stringify(evt), encoding: 'utf8', timeout: 20000 });
+function hook(evt, overrides) {
+  const r = spawnSync(process.execPath, [HOOK], { env: testEnv(overrides), input: JSON.stringify(evt), encoding: 'utf8', timeout: HOOK_TIMEOUT });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
@@ -79,9 +82,8 @@ test('CLI exits 0 with no output when stop_hook_active is true', () => {
   assert.equal(r.out, '');
 });
 
-// R-16 (issue 86): Stop is a reminder, not the gate. Claude Code sets stop_hook_active on the stop
-// that follows a block in the same turn, so the hook blocks once per turn and keeps no state of its own.
-test('CLI blocks the first stop of each turn until a verdict is recorded', () => {
+// A host without a session id still gets the reminder on the first stop of each turn.
+test('CLI without a session id blocks the first stop of each turn until a verdict is recorded', () => {
   const { root } = repo();
   claimsFixture(teachGate, root, join(root, 'learn/short/0001-b.html'), 'PASS');
   const transcript = join(root, 't.jsonl');
@@ -100,6 +102,160 @@ test('CLI blocks the first stop of each turn until a verdict is recorded', () =>
   assert.deepEqual(stop(false), first, 'the first stop of the next turn blocks again, byte for byte');
   claimsFixture(teachGate, root, 'learn/short/0001-a.html', 'PASS');
   assert.deepEqual(stop(false), { code: 0, out: '' }, 'a recorded verdict ends the reminder');
+});
+
+const FIRST_LESSON = 'learn/short/0001-a.html';
+const SECOND_LESSON = 'learn/short/0001-b.html';
+const SESSION = 'first stop session';
+
+function oneOpenDraft() {
+  const { root } = repo();
+  claimsFixture(teachGate, root, SECOND_LESSON, 'PASS');
+  return root;
+}
+
+function sessionStops(t, root) {
+  const configHome = tmpVault('rv-stop-config-');
+  t.after(() => rmSync(configHome, { recursive: true, force: true }));
+  const appConfig = process.platform === 'darwin' ? join(configHome, 'Library', 'Application Support') : configHome;
+  const folder = join(appConfig, 'research-vault', 'stop-reminders');
+  const overrides = { HOME: configHome, USERPROFILE: configHome, APPDATA: configHome, XDG_CONFIG_HOME: configHome };
+  function stop(session = SESSION) {
+    const { code, out, err } = hook({ cwd: root, session_id: session }, overrides);
+    assert.equal(code, 0, err);
+    return out ? JSON.parse(out) : undefined;
+  }
+  return { stop, folder };
+}
+
+function reminderFor(file) {
+  return { systemMessage: `research-vault: unresolved gate findings for ${file}. They were reported once for this content and are reported again when it changes.` };
+}
+
+test('Stop reminders name a draft without blocking the next turn', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const { stop } = sessionStops(t, oneOpenDraft());
+  assert.equal(stop().decision, 'block');
+  assert.deepEqual(stop(), reminderFor(FIRST_LESSON));
+});
+
+test('Stop reminders block again after a draft edit', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const root = oneOpenDraft();
+  const { stop } = sessionStops(t, root);
+  assert.equal(stop().decision, 'block');
+  assert.deepEqual(stop(), reminderFor(FIRST_LESSON));
+  appendFileSync(join(root, FIRST_LESSON), 'edit\n');
+  assert.equal(stop().decision, 'block');
+});
+
+test('Stop reminders block again after only a loaded script changes', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const root = oneOpenDraft();
+  const { stop } = sessionStops(t, root);
+  mkdirSync(join(root, 'learn/assets'));
+  const script = join(root, 'learn/assets/a.js');
+  writeFileSync(script, 'one');
+  writeFileSync(join(root, FIRST_LESSON), '<div data-block="note">one</div><script src="../assets/a.js"></script>');
+  assert.equal(stop().decision, 'block');
+  assert.deepEqual(stop(), reminderFor(FIRST_LESSON));
+  writeFileSync(script, 'two');
+  assert.equal(stop().decision, 'block');
+});
+
+test('Stop reminders block for the same content in a different session', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const { stop } = sessionStops(t, oneOpenDraft());
+  assert.equal(stop().decision, 'block');
+  assert.deepEqual(stop(), reminderFor(FIRST_LESSON));
+  assert.equal(stop('another stop session').decision, 'block');
+});
+
+test('Stop reminders identify a stale pin by its declared version', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const { root } = codeRepo();
+  const { stop } = sessionStops(t, root);
+  claimsFixture(teachGate, root, 'src/a.lua', 'MERIT');
+  utimesSync(join(root, 'src/b.lua'), new Date(0), new Date(0));
+  const versions = join(root, 'deps.txt');
+  writeFileSync(versions, 'dep 2.0.0\n');
+  assert.match(stop().reason, /pinned dep=1\.2\.3, declared 2\.0\.0/);
+  assert.deepEqual(stop(), reminderFor('src/b.lua'));
+  writeFileSync(versions, 'dep 3.0.0\n');
+  assert.match(stop().reason, /pinned dep=1\.2\.3, declared 3\.0\.0/);
+});
+
+test('Stop reminders name every open draft when one is new', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const root = oneOpenDraft();
+  const { stop } = sessionStops(t, root);
+  assert.equal(stop().decision, 'block');
+  assert.deepEqual(stop(), reminderFor(FIRST_LESSON));
+  appendFileSync(join(root, SECOND_LESSON), 'edit\n');
+  const block = stop();
+  assert.equal(block.decision, 'block');
+  assert.match(block.reason, /^- learn\/short\/0001-a\.html:/m);
+  assert.match(block.reason, /^- learn\/short\/0001-b\.html:/m);
+});
+
+test('Stop reminders are silent after a passing verdict is recorded', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const root = oneOpenDraft();
+  const { stop } = sessionStops(t, root);
+  assert.equal(stop().decision, 'block');
+  claimsFixture(teachGate, root, FIRST_LESSON, 'PASS');
+  assert.equal(stop(), undefined);
+});
+
+test('Stop reminders block twice with one response each when the state folder is unwritable', {
+  timeout: SESSION_TEST_TIMEOUT, skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, (t) => {
+  const { stop, folder } = sessionStops(t, oneOpenDraft());
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'keep.txt'), 'unchanged\n');
+  const before = vaultSnapshot(folder);
+  chmodSync(folder, 0o500);
+  try {
+    const first = stop();
+    assert.equal(first.decision, 'block');
+    assert.deepEqual(stop(), first);
+  } finally {
+    chmodSync(folder, 0o700);
+    assert.deepEqual(vaultSnapshot(folder), before);
+  }
+});
+
+test('Stop reminders block and leave the target of a linked state folder untouched', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const { stop, folder } = sessionStops(t, oneOpenDraft());
+  const outside = tmpVault('rv-stop-outside-');
+  mkdirSync(dirname(folder), { recursive: true });
+  writeFileSync(join(outside, 'keep.txt'), 'unchanged\n');
+  symlinkSync(outside, folder, 'junction');
+  const before = vaultSnapshot(outside);
+  try {
+    const first = stop();
+    assert.equal(first.decision, 'block');
+    assert.deepEqual(stop(), first);
+  } finally {
+    assert.equal(readlinkSync(folder), outside);
+    assert.deepEqual(readdirSync(dirname(folder)), ['stop-reminders']);
+    assert.deepEqual(vaultSnapshot(outside), before);
+  }
+});
+
+test('Stop reminders prune only old session files when they create one', { timeout: SESSION_TEST_TIMEOUT }, (t) => {
+  const { stop, folder } = sessionStops(t, oneOpenDraft());
+  const oldSession = 'a'.repeat(32) + '.txt';
+  const youngSession = 'b'.repeat(32) + '.txt';
+  const unrelated = 'unrelated.txt';
+  mkdirSync(folder, { recursive: true });
+  for (const name of [oldSession, youngSession, unrelated]) {
+    const path = join(folder, name);
+    const age = name === youngSession ? 29 : 31;
+    const stamp = new Date(Date.now() - age * DAY_MS);
+    writeFileSync(path, 'c'.repeat(64) + '\n');
+    utimesSync(path, stamp, stamp);
+  }
+  const before = vaultSnapshot(folder);
+  assert.equal(stop().decision, 'block');
+  assert.equal(existsSync(join(folder, oldSession)), false);
+  for (const name of [youngSession, unrelated]) {
+    const path = join(folder, name);
+    assert.deepEqual(readFileSync(path), before[path]);
+  }
 });
 
 test('CLI exits 0 with no output outside a bound repo', () => {

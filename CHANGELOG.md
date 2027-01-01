@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `gate record` prints totals, provisional reasons and findings before the claim table, with contradictions first.
 - `gate record --replies` clears the temporary review copy after a usable recording and keeps the prompts and replies.
+- The Stop hook blocks once per session for each draft or pin finding. Later stops show repeat findings to the user and block again when the content changes.
 
 ### Fixed
 

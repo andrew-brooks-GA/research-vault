@@ -41,6 +41,10 @@ export type GateSetup = {
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+function snapshotState({ sha256, units }: Pick<GateSnapshot, 'sha256' | 'units'>): DraftState {
+  return withReviewHash({ sha256, units: Object.fromEntries(units.map(({ id, hash }) => [id, hash])) });
+}
+
 export function createGate(setup: GateSetup) {
   const { acceptsLegacyWholePass, files } = setup;
   const { referencedImages, referencedScripts } = setup.dependencies;
@@ -157,9 +161,7 @@ export function createGate(setup: GateSetup) {
 
   function draftReview(repoRoot: string, filePath: string, opts: GateOptions) {
     const review = draftDecision(repoRoot, filePath, opts, true);
-    const { snapshot } = review;
-    const units = Object.fromEntries(snapshot.units.map(({ id, hash }) => [id, hash]));
-    return { ...review, state: withReviewHash({ sha256: snapshot.sha256, units }) };
+    return { ...review, state: snapshotState(review.snapshot) };
   }
 
   function changedUnits(repoRoot: string, filePath: string, opts?: GateOptions | null): string[] {
@@ -182,11 +184,13 @@ export function createGate(setup: GateSetup) {
 
   // `opts.content` stands in for the file on disk, and `opts.code` supplies the code context when already resolved.
   function gateStatus(repoRoot: string, filePath: string, opts?: GateOptions | null): GateStatus {
-    const { snapshot: { file, sha256, damaged, rows }, cut: { evidenceFiles }, decision, replayLimited, sharedReplayLimited, superseded } = draftDecision(repoRoot, filePath, opts);
+    const { snapshot, cut: { evidenceFiles }, decision, replayLimited, sharedReplayLimited, superseded } = draftDecision(repoRoot, filePath, opts);
+    const { file, sha256, damaged, rows } = snapshot;
     const { approval, verdict, freshness, verification } = decision;
     const { ts, pending, reviewerChanged, ended } = approval;
+    const reviewHash = replayLimited ? sha256 : snapshotState(snapshot).reviewHash;
     return {
-      file, sha256, verdict, ts, units: verdict ? approval.units : decision.units, pending,
+      file, sha256, reviewHash, verdict, ts, units: verdict ? approval.units : decision.units, pending,
       ...(!verdict && damaged !== undefined && { damaged }), ...(replayLimited && { replayLimited }),
       ...(reviewerChanged && { reviewerChanged }), ...(ended && { ended }),
       ...(!verdict && superseded.length && { superseded }),

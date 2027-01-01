@@ -27,12 +27,12 @@ type GateConfig = {
   code?: Pick<NonNullable<ProjectConfig['code']>, 'globs'> & Partial<Pick<NonNullable<ProjectConfig['code']>, 'languages' | 'versions'>> | null;
 };
 export type GateStatus = {
-  file: string; sha256: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
+  file: string; sha256: string; reviewHash: string; verdict: unknown; ts: unknown; units: string[]; reviewerChanged?: true; ended?: string[];
   pending: string[]; damaged?: number; replayLimited?: boolean; sharedReplayLimited?: true;
   superseded?: SupersededBasis[]; evidenceFiles?: readonly string[];
   content?: unknown; unfresh?: GateDecision['freshness']; unverified?: GateDecision['verification'];
 };
-type StagedGate = Omit<GateStatus, 'sha256' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };
+type StagedGate = Omit<GateStatus, 'sha256' | 'reviewHash' | 'ts' | 'units' | 'pending'> & { missing?: number; differs?: string[] };
 
 // A path matches as expandFiles finds it on disk: relative to the root
 // it is expanded at (a pattern's leading ./ dropped, an absolute pattern against the absolute path), with no folder
@@ -290,7 +290,8 @@ export function createGateFiles({ pluginRoot, files, pageDeps, evidenceFilePaths
       const { root, cache, getVault, codeContext } = bindingOf(pagePath);
       const vault = getVault();
       const code = codeContext(pagePath);
-      const { verdict, units, pending: _pending, sha256: _sha256, ts: _ts, evidenceFiles, ...status } = gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger, now, vaultViews });
+      const { verdict, units, pending: _pending, sha256: _sha256, reviewHash: _reviewHash, ts: _ts, evidenceFiles, ...status } =
+        gateStatus(root, pagePath, { content, vaultPath: vault, code, ledger, now, vaultViews });
       const missing = verdict || code || status.replayLimited ? 0 : missingEvidence(root, pagePath, vault, units, cache, content, now, vaultViews);
       const { page, evidence } = depsOf(pagePath);
       const evidenceDiffers = evidence.filter(file => dirty.has(file) || (affected.has(file) && !indexPaths.has(file) && existsSync(file)));

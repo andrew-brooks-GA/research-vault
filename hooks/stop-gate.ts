@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Stop hook: block the end of a turn while a gated draft changed this session has no
-// PASS or MERIT recorded for its current content, or while a code.versions file changed this
-// session affects a pin that is stale or still needs a record. Silent
+// Stop hook: remind the session about changed drafts without a verdict and pins
+// affected by a changed versions file. Block once for each finding's content. Silent
 // outside a bound repo; always exits 0, and says so in a systemMessage when it fails open.
 // gate next names the next step.
 import type { VaultViews } from '../bin/lib/gate-evidence.ts';
@@ -9,7 +8,7 @@ import type { SupersededBasis } from '../bin/lib/gate-contract.ts';
 import { REPLAY_LIMIT_REASON, stopReplayBudget } from '../bin/lib/gate-work.ts';
 import { GATE_NEXT_COMMAND, isPrintableCommand } from '../bin/lib/gate-next.ts';
 import { startTrace } from '../bin/lib/trace.ts';
-import { statSync, readFileSync } from 'node:fs';
+import { statSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveVault } from '../bin/lib/resolve.ts';
@@ -26,6 +25,8 @@ import { isRecord, parseJson } from '../bin/lib/unknowns.ts';
 import { EXIT_OK } from '../bin/lib/exit-codes.ts';
 import { MS_PER_HOUR } from '../bin/lib/time.ts';
 import { supersededCause } from '../bin/lib/stale.ts';
+import { sha256Hex } from '../bin/lib/hash.ts';
+import { stopReminders } from '../bin/lib/stop-reminders.ts';
 
 type StopConfig = NonNullable<Parameters<typeof teachGate.gatedSelections>[2]> & NonNullable<Parameters<typeof readVersions>[0]>
   & { gates?: { ready_marker?: unknown } | null | undefined };
@@ -40,16 +41,27 @@ type OutdatedPin = {
 };
 type UnverifiedPin = Omit<OutdatedPin, 'declared'> & { unit: string };
 type MissingGate = MissingVerdict | OutdatedPin | UnverifiedPin;
+type GateFinding = { finding: MissingGate; identity: readonly (string | null | undefined)[] };
 
 const PLUGIN_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 // Allow long version values and error messages in the hook's text.
 const OUTPUT_TEXT_MAX = 4096;
+const REMINDER_FILE_LIMIT = 5;
 
 const CHANGE_WINDOW_HOURS = 12;
 export const TWELVE_HOURS: number = CHANGE_WINDOW_HOURS * MS_PER_HOUR;
 
-// Findings cover changed drafts and pins affected by a changed versions file.
 export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date = new Date()): MissingGate[] {
+  return gateFindings(repoRoot, vaultPath, cfg, since, now).map(({ finding }) => finding);
+}
+
+function pinFinding(finding: OutdatedPin | UnverifiedPin, declared: string | undefined, unit?: string): GateFinding {
+  const { symbol, id, key, version } = finding;
+  return { finding, identity: [symbol, id, key, version, declared, unit] };
+}
+
+// Findings cover changed drafts and pins affected by a changed versions file.
+function gateFindings(repoRoot: string, vaultPath: string, cfg: StopConfig | null | undefined, since: number, now: Date): GateFinding[] {
   const pages = teachGate.gatedSelections(repoRoot, vaultPath, cfg).map(({ file, globOnly }) => ({
     file, globOnly, paths: [file, ...teachGate.referencedImages(file), ...teachGate.referencedScripts(file)],
   }));
@@ -63,7 +75,7 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
   const cache: Parameters<typeof teachGate.missingEvidence>[4] = {};
   const marker = cfg?.gates?.ready_marker;
   const changedPages = pages.filter(({ paths }) => paths.some(path => changed.has(path)));
-  const out: MissingGate[] = [];
+  const out: GateFinding[] = [];
   const ledger = ledgerReader();
   const chargeReplay = stopReplayBudget();
   const vaultViews: VaultViews = new Map();
@@ -72,13 +84,13 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
     if (globOnly && typeof marker === 'string' && !readFileSync(gatedFile, 'utf8').includes(marker)) continue;
     const status = teachGate.gateStatus(repoRoot, gatedFile, { vaultPath, ledger, now, vaultViews, chargeReplay });
     changedStatuses.set(gatedFile, status);
-    const { verdict, sha256, units, replayLimited, sharedReplayLimited, superseded } = status;
+    const { verdict, sha256, reviewHash, units, replayLimited, sharedReplayLimited, superseded } = status;
     const file = relativeFile(repoRoot, gatedFile);
     if (!verdict) {
       // Issue 72 item 12: cite ids this vault lacks, so the reader rebuilds that evidence before gating.
       const missing = replayLimited ? 0 : teachGate.missingEvidence(repoRoot, gatedFile, vaultPath, units, cache, null, now, vaultViews);
-      out.push({ file, sha256, ...(missing && { missing }), ...(superseded && { superseded }),
-        ...(replayLimited && { replayLimited }), ...(sharedReplayLimited && { sharedReplayLimited }) });
+      out.push({ identity: [reviewHash], finding: { file, sha256, ...(missing && { missing }), ...(superseded && { superseded }),
+        ...(replayLimited && { replayLimited }), ...(sharedReplayLimited && { sharedReplayLimited }) } });
     }
   }
   const keys = versionFiles.filter(({ file }) => changed.has(file)).map(({ key }) => key);
@@ -94,15 +106,16 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
       // The original versions scan also warned about pins awaiting a declaration.
       for (const link of extractCodeLinks(text, lang)) {
         if (link.symbol || link.key === null || !keys.includes(link.key) || pinProblem({ key: link.key, version: link.version }, versions) === null) continue;
-        out.push({ file, line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared: versions[link.key] });
+        const declared = versions[link.key];
+        out.push(pinFinding({ file, line: link.line, symbol: link.symbol, id: link.id, key: link.key, version: link.version, declared }, declared));
       }
       if (!candidates.length) continue;
       const status = changedStatuses.get(codeFile) ?? teachGate.gateStatus(repoRoot, codeFile, { content, vaultPath, ledger, now, vaultViews, chargeReplay, code: { lang, versions } });
       // The generic finding already asks for a claims round and record.
-      const hasGenericFinding = out.some(item => item.file === file && 'sha256' in item);
+      const hasGenericFinding = out.some(({ finding }) => finding.file === file && 'sha256' in finding);
       if (status.replayLimited && !hasGenericFinding) {
-        const { sha256, replayLimited, sharedReplayLimited } = status;
-        out.push({ file, sha256, replayLimited, ...(sharedReplayLimited && { sharedReplayLimited }) });
+        const { sha256, reviewHash, replayLimited, sharedReplayLimited } = status;
+        out.push({ identity: [reviewHash], finding: { file, sha256, replayLimited, ...(sharedReplayLimited && { sharedReplayLimited }) } });
         continue;
       }
       for (const { unit, link } of candidates) {
@@ -110,10 +123,11 @@ export function missingGates(repoRoot: string, vaultPath: string, cfg: StopConfi
         if (key === null) continue;
         const matches = (pin: { unit: string; id: string; key: string; version: string }) =>
           pin.unit === unit && pin.id === id && pin.key === key && pin.version === version;
+        const declared = versions[key];
         if (status.unfresh?.some(matches)) {
-          out.push({ file, line, symbol, id, key, version, declared: versions[key] });
+          out.push(pinFinding({ file, line, symbol, id, key, version, declared }, declared, unit));
         } else if (!hasGenericFinding && status.unverified?.some(matches)) {
-          out.push({ file, line, symbol, id, key, version, unit });
+          out.push(pinFinding({ file, line, symbol, id, key, version, unit }, declared, unit));
         }
       }
     }
@@ -148,6 +162,28 @@ export function reasonLine(finding: MissingGate): string {
   return formatReasonLine(finding);
 }
 
+function remind(missing: GateFinding[], repoRoot: string, session: unknown, now: Date): void {
+  const reminders = stopReminders(session, now);
+  const bindingFolder = reminders && realpathSync.native(repoRoot);
+  const added = reminders && missing.map(({ finding, identity }) =>
+    sha256Hex(JSON.stringify([bindingFolder, finding.file, ...identity]))).filter(key => !reminders.keys.has(key));
+  if (added && !added.length) {
+    const files = [...new Set(missing.map(({ finding }) => finding.file))];
+    const names = files.slice(0, REMINDER_FILE_LIMIT).map(screenName).join(', ');
+    const rest = files.length > REMINDER_FILE_LIMIT ? ` and ${files.length - REMINDER_FILE_LIMIT} more` : '';
+    const systemMessage = `research-vault: unresolved gate findings for ${names}${rest}. They were reported once for this content and are reported again when it changes.`;
+    process.stdout.write(JSON.stringify({ systemMessage }) + '\n');
+    return;
+  }
+  const header = 'Gated drafts changed without a claims verdict for their current content:';
+  const launcher = installedLauncher(PLUGIN_ROOT);
+  const codex = launcher ? { launcher, repoRoot } : undefined;
+  const reason = [header, ...missing.map(({ finding }) => formatReasonLine(finding, codex))].join('\n');
+  // Finish writing the block before marking its content reported.
+  writeFileSync(1, JSON.stringify({ decision: 'block', reason }) + '\n');
+  if (added) reminders?.save(added);
+}
+
 // Session start from the transcript's birth time. A filesystem without birth time reports
 // 0 (which would gate every file ever touched), so fall back to the last twelve hours.
 export function sinceFrom(transcriptPath: string, now: number = Date.now(), stat: (path: string) => { birthtimeMs: number } = statSync): number {
@@ -165,7 +201,7 @@ export function main(): never {
     const now = new Date();
     const evt = parseJson(readFileSync(0, 'utf8') || '{}');
     if (evt === null) throw new Error('hook input is not a JSON object');
-    const { cwd: eventCwd, stop_hook_active: active, transcript_path: transcriptPath } = isRecord(evt) ? evt : {};
+    const { cwd: eventCwd, stop_hook_active: active, transcript_path: transcriptPath, session_id: session } = isRecord(evt) ? evt : {};
     const cwd = eventCwd || process.cwd();
     if (active) process.exit(EXIT_OK);
     const schema = loadSchema(PLUGIN_ROOT);
@@ -175,14 +211,8 @@ export function main(): never {
       const since = sinceFrom(typeof transcriptPath === 'string' ? transcriptPath : '', now.getTime());
       const { path: vaultPath } = resolveVault({ cwd });
       const repoRoot = dirname(hit.path);
-      const missing = missingGates(repoRoot, vaultPath, hit.config, since, now);
-      if (missing.length) {
-        const header = 'Gated drafts changed without a claims verdict for their current content:';
-        const launcher = installedLauncher(PLUGIN_ROOT);
-        const codex = launcher ? { launcher, repoRoot } : undefined;
-        const reason = [header, ...missing.map(finding => formatReasonLine(finding, codex))].join('\n');
-        process.stdout.write(JSON.stringify({ decision: 'block', reason }) + '\n');
-      }
+      const missing = gateFindings(repoRoot, vaultPath, hit.config, since, now);
+      if (missing.length) remind(missing, repoRoot, session, now);
     }
   } catch (error) {
     // Never crash a session: no decision, a systemMessage so the user sees the skip.
